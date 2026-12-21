@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.5.0"
-description = "Atajos y rendimiento · R para girar, V para mover y Enter para colocar planos de hasta 1024 bloques."
+version = "0.6.0"
+description = "Grandes construcciones · Planos por tandas, entidades y deshacer o rehacer con Ctrl+Z y Ctrl+Y."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

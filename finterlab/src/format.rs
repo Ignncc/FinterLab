@@ -1,18 +1,18 @@
-//! Bounded Java edition NBT. Only the block layer is portable.
+//! Bounded Java edition NBT. Import only the portable subset of entity data.
 use std::{collections::BTreeMap,io::{Read,Write}};
 use flate2::{bufread::GzDecoder,write::GzEncoder,Compression};
-use crate::blueprint::{Blueprint,volume,NAME};
+use crate::blueprint::{Actor,Blueprint,volume,NAME,PARTS,FLAGS};
 
-pub const FILE_MAX:usize=128*1024;
-const DECODED:usize=256*1024;
+pub const FILE_MAX:usize=16*1024*1024;
+const DECODED:usize=64*1024*1024;
 const BAD:&str="Archivo NBT incompleto o incompatible.";
-const EXTRA:&str="Esta versión admite bloques sin entidades, inventarios ni eventos pendientes.";
+const EXTRA:&str="El plano contiene datos de bloque o eventos pendientes que no se pueden conservar.";
 const LARGE:&str="Archivo demasiado grande o complejo para FinterLab.";
 type Result<T>=std::result::Result<T,&'static str>;
 type Fields=BTreeMap<String,Tag>;
 
 enum Tag {
-    Num(i32), Text(String), Bytes(Vec<u8>), Longs(Vec<u64>),
+    Num(i32), Real(f64), Text(String), Bytes(Vec<u8>), Longs(Vec<u64>),
     List(Vec<Tag>), Map(Fields), Other,
 }
 impl Tag {
@@ -22,7 +22,7 @@ impl Tag {
 }
 fn get<'a>(m:&'a Fields,key:&str)->Result<&'a Tag> {m.get(key).ok_or(BAD)}
 fn simple(m:&Fields)->Result<()> {
-    for key in ["Entities","TileEntities","BlockEntities","PendingBlockTicks","PendingFluidTicks"] {
+    for key in ["TileEntities","BlockEntities","PendingBlockTicks","PendingFluidTicks"] {
         if let Some(t)=m.get(key) {
             if !matches!(t,Tag::List(v) if v.is_empty()) {return Err(EXTRA);}
         }
@@ -52,8 +52,9 @@ impl<'a> Reader<'a> {
             1=>Tag::Num(self.byte()? as i8 as i32),
             2=>Tag::Num(self.short()? as i16 as i32),
             3=>Tag::Num(self.int()?),
-            4|6=>{self.take(8)?;Tag::Other}
-            5=>{self.take(4)?;Tag::Other}
+            4=>{self.take(8)?;Tag::Other}
+            5=>Tag::Real(f32::from_be_bytes(self.take(4)?.try_into().unwrap()) as f64),
+            6=>Tag::Real(f64::from_be_bytes(self.take(8)?.try_into().unwrap())),
             7=>{let n=self.len()?;Tag::Bytes(self.take(n)?.to_vec())}
             8=>Tag::Text(self.text()?),
             9=>{
@@ -86,6 +87,45 @@ impl<'a> Reader<'a> {
     }
 }
 
+fn vector<const N:usize>(field:&Tag)->Result<[f64;N]> {
+    let Tag::List(list)=field else {return Err(BAD)};
+    if list.len()!=N {return Err(BAD);}
+    let mut v=[0.;N];
+    for (i,t) in list.iter().enumerate() {
+        v[i]=match t {Tag::Real(x) if x.is_finite()=>*x,Tag::Num(x)=>*x as f64,_=>return Err(BAD)};
+    }
+    Ok(v)
+}
+fn actors(m:&Fields,offset:[f64;3])->Result<(Vec<Actor>,usize)> {
+    let Some(entries)=m.get("Entities") else {return Ok((vec![],0))};
+    let Tag::List(entries)=entries else {return Err(BAD)};
+    let mut actors=Vec::new();
+    for entry in entries {
+        let outer=entry.map()?;
+        let data=outer.get("Data").or_else(||outer.get("EntityData")).map(Tag::map).transpose()?.unwrap_or(outer);
+        let id=outer.get("Id").or_else(||outer.get("id")).or_else(||data.get("id")).ok_or(BAD)?.text()?;
+        if !Actor::supported(id){continue;}
+        let raw=vector::<3>(outer.get("Pos").or_else(||data.get("Pos")).ok_or(BAD)?)?;
+        let pos=std::array::from_fn(|i|raw[i]+offset[i]);
+        let rot=data.get("Rotation").map(vector::<2>).transpose()?.unwrap_or_default().map(|v|v as f32);
+        let mut flags=0;
+        for (i,key) in FLAGS.iter().enumerate() {
+            if let Some(v)=data.get(*key) {if v.num()?!=0 {flags|=1<<i;}}
+        }
+        let pose=if id=="minecraft:armor_stand" && data.contains_key("Pose") {
+            let fields=data["Pose"].map()?;
+            let mut p=[[0.,0.,0.],[0.,0.,0.],[-10.,0.,-10.],[-15.,0.,10.],[-1.,0.,-1.],[1.,0.,1.]];
+            for (i,k) in PARTS.iter().enumerate() {
+                if let Some(v)=fields.get(*k){p[i]=vector::<3>(v)?.map(|x|x as f32);}
+            }
+            Some(p)
+        } else {None};
+        actors.push(Actor{kind:id.to_owned(),pos,rot,flags,pose});
+    }
+    let omitted=entries.len()-actors.len();
+    Ok((actors,omitted))
+}
+
 fn sponge(m:&Fields)->Result<Blueprint> {
     let m=match m.get("Schematic"){Some(t)=>t.map()?,None=>m};
     simple(m)?;
@@ -103,8 +143,9 @@ fn sponge(m:&Fields)->Result<Blueprint> {
     }
     let Tag::Bytes(data)=get(blocks,key)? else {return Err(BAD)};
     let mut bytes=data.iter().copied();
-    let mut states=Vec::with_capacity(count);
-    for _ in 0..count {
+    if count>data.len(){return Err(BAD);}
+    let (actors,omitted)=actors(m,[0.;3])?;
+    let states=(0..count).map(|_| {
         let mut id=0_i32;
         for shift in (0..=28).step_by(7) {
             let b=bytes.next().ok_or(BAD)?;
@@ -112,10 +153,11 @@ fn sponge(m:&Fields)->Result<Blueprint> {
             id|=i32::from(b&127)<<shift;
             if b<128 {break;}
         }
-        states.push((*palette.get(&id).ok_or(BAD)?).clone());
-    }
+        Ok(palette.get(&id).ok_or(BAD)?.as_str())
+    });
+    let clip=Blueprint::indexed(span,states,actors,omitted)?;
     if bytes.next().is_some(){return Err(BAD);}
-    Blueprint::from_names(span,states)
+    Ok(clip)
 }
 
 fn litematic(m:&Fields)->Result<Blueprint> {
@@ -143,16 +185,21 @@ fn litematic(m:&Fields)->Result<Blueprint> {
         palette.push(name);
     }
     let bits=((usize::BITS-(palette.len()-1).leading_zeros()) as usize).max(2);
-    if words.len()!=(count*bits).div_ceil(64){return Err(BAD);}
-    let mut names=Vec::with_capacity(count);
-    for i in 0..count {
+    if words.len()!=count.checked_mul(bits).ok_or(BAD)?.div_ceil(64){return Err(BAD);}
+    let names=(0..count).map(|i| {
         let (j,s)=(i*bits/64,i*bits%64);
         let mut id=words[j]>>s;
         if s+bits>64 {id|=words[j+1]<<(64-s);}
         let id=(id&((1<<bits)-1)) as usize;
-        names.push(palette.get(id).ok_or(BAD)?.clone());
+        Ok(palette.get(id).ok_or(BAD)?.as_str())
+    });
+    // Litematica stores entity offsets from the first (signed) corner.
+    let mut offset=[0.;3];
+    for (i,k) in ["x","y","z"].iter().enumerate() {
+        if get(dims,k)?.num()?<0 {offset[i]=(span[i]-1) as f64;}
     }
-    Blueprint::from_names(span,names)
+    let (actors,omitted)=actors(r,offset)?;
+    Blueprint::indexed(span,names,actors,omitted)
 }
 
 pub fn decode(input:&[u8],lite:bool)->Result<Blueprint> {
@@ -165,7 +212,7 @@ pub fn decode(input:&[u8],lite:bool)->Result<Blueprint> {
         if !gz.into_inner().is_empty(){return Err(BAD);}
         &buf[..]
     } else {input};
-    let mut reader=Reader{rest,budget:8192};
+    let mut reader=Reader{rest,budget:262144};
     if reader.byte()?!=10 {return Err(BAD);}
     reader.text()?;
     let root=reader.read(10,0)?;
@@ -187,7 +234,7 @@ pub fn encode(clip:&Blueprint,version:i32)->Result<Vec<u8>> {
     int(&mut out,"DataVersion",version);
     for (key,n) in ["Width","Height","Length"].into_iter().zip(clip.span) {
         tag(&mut out,2,key);
-        out.extend_from_slice(&(n as i16).to_be_bytes());
+        out.extend_from_slice(&i16::try_from(n).map_err(|_|"Sponge admite hasta 32767 por eje.")?.to_be_bytes());
     }
     tag(&mut out,10,"Blocks");
     tag(&mut out,10,"Palette");
@@ -195,10 +242,39 @@ pub fn encode(clip:&Blueprint,version:i32)->Result<Vec<u8>> {
     for (i,name) in clip.palette.iter().enumerate(){int(&mut out,name,i as i32+1);}
     out.push(0);
     tag(&mut out,7,"Data");
-    // Each palette ID fits into a single unsigned VarInt byte.
-    out.extend_from_slice(&(clip.data.len() as i32).to_be_bytes());
-    out.extend_from_slice(&clip.data);
-    out.extend_from_slice(&[0,0,0]);
+    let start=out.len();
+    out.extend([0;4]);
+    for &cell in &clip.data {
+        let mut v=cell;
+        while v>=128 {out.push((v as u8 & 127)|128);v>>=7;}
+        out.push(v as u8);
+    }
+    let len=i32::try_from(out.len()-start-4).map_err(|_|LARGE)?;
+    out[start..start+4].copy_from_slice(&len.to_be_bytes());
+    out.push(0);
+    tag(&mut out,9,"Entities");out.push(10);out.extend((clip.actors.len() as i32).to_be_bytes());
+    for a in &clip.actors {
+        tag(&mut out,8,"Id");string(&mut out,&a.kind);
+        tag(&mut out,9,"Pos");out.extend([6,0,0,0,3]);
+        for x in a.pos {out.extend(x.to_be_bytes());}
+        tag(&mut out,10,"Data");
+        tag(&mut out,9,"Rotation");out.extend([5,0,0,0,2]);
+        for x in a.rot {out.extend(x.to_be_bytes());}
+        for (i,key) in FLAGS.iter().enumerate() {
+            if a.flags & (1<<i)!=0 {tag(&mut out,1,key);out.push(1);}
+        }
+        if let Some(parts)=a.pose {
+            tag(&mut out,10,"Pose");
+            for (key,angles) in PARTS.iter().zip(parts) {
+                tag(&mut out,9,key);out.extend([5,0,0,0,3]);
+                for f in angles {out.extend(f.to_be_bytes());}
+            }
+            out.push(0);
+        }
+        out.extend([0,0]);
+    }
+    out.extend([0,0]);
+    if out.len()>DECODED {return Err(LARGE);}
     let mut gz=GzEncoder::new(Vec::new(),Compression::fast());
     gz.write_all(&out).map_err(|_|BAD)?;
     gz.finish().map_err(|_|BAD)
@@ -266,7 +342,52 @@ mod tests {
         for _ in 0..25 {tag(&mut v,10,"");}
         assert_eq!(decode(&v,false),Err(LARGE));
         let mut gz=GzEncoder::new(Vec::new(),Compression::fast());
-        gz.write_all(&vec![0;DECODED+1]).unwrap();
+        for _ in 0..=DECODED/65536 {gz.write_all(&[0;65536]).unwrap();}
         assert_eq!(decode(&gz.finish().unwrap(),true),Err(LARGE));
+    }
+
+    #[test]
+    fn large_schematic_and_multibyte_palette_roundtrip() {
+        let palette=(0..300).map(|i|format!("mod:variant_{i}")).collect();
+        let cells=(0..120000).map(|i|1+(i%300) as u16).collect();
+        let c=Blueprint::new([150,20,40],palette,cells).unwrap();
+        let bytes=encode(&c,4000).unwrap();
+        assert_eq!(decode(&bytes,false).unwrap(),c);
+        assert_eq!(Blueprint::unpack(&c.pack()).unwrap(),c);
+    }
+    #[test]
+    fn armor_stand_keeps_pose_position_and_rotation_without_uuid() {
+        let a=Actor{kind:"minecraft:armor_stand".into(),pos:[0.5,0.,1.25],rot:[20.,0.],flags:3,pose:Some([[1.,2.,3.];6])};
+        let c=Blueprint::build([3,1,2],vec![],vec![0;6],vec![a],0).unwrap();
+        let p=crate::scene::Pose::new([0;3],1,true).unwrap();
+        let d=c.oriented(p,vec![]).unwrap();
+        assert_eq!(d.actors[0].pos,[0.75,0.,2.5]);
+        assert_eq!(d.actors[0].rot,[70.,0.]);
+        assert_eq!(d.actors[0].pose.unwrap()[0],[1.,-2.,-3.]);
+        assert_eq!(decode(&encode(&d,4000).unwrap(),false).unwrap(),d);
+        assert_eq!(Blueprint::unpack(&d.pack()).unwrap(),d);
+        assert!(c.oriented(p.rotated(0,1),vec![]).is_err());
+        assert!(!Actor::supported("minecraft:player"));
+        assert!(!Actor::supported("minecraft:command_block_minecart"));
+    }
+    #[test]
+    fn signed_litematic_actors_skip_unhandled_types() {
+        let mut v=Vec::new();
+        for k in ["","Regions","Home","Size"] {tag(&mut v,10,k);}
+        int(&mut v,"x",-3);int(&mut v,"y",1);int(&mut v,"z",1);v.push(0);
+        tag(&mut v,9,"BlockStatePalette");v.extend([10,0,0,0,1]);
+        tag(&mut v,8,"Name");string(&mut v,"minecraft:stone");v.push(0);
+        tag(&mut v,12,"BlockStates");v.extend([0,0,0,1]);v.extend(0u64.to_be_bytes());
+        tag(&mut v,9,"Entities");v.extend([10,0,0,0,2]);
+        for id in ["minecraft:pig","minecraft:player"]{
+            tag(&mut v,8,"id");string(&mut v,id);
+            tag(&mut v,9,"Pos");v.extend([6,0,0,0,3]);
+            for x in [-1.5_f64,0.,0.5]{v.extend(x.to_be_bytes());}
+            v.push(0);
+        }
+        v.extend([0,0,0]);
+        let c=decode(&v,true).unwrap();
+        assert_eq!(c.actors[0].pos,[0.5,0.,0.5]);
+        assert_eq!((c.count,c.actors.len(),c.omitted),(3,1,1));
     }
 }

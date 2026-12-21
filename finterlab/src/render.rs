@@ -23,6 +23,7 @@ pub struct Report {
     pub frames: u32,
     pub copies: usize,
     pub interior:usize,
+    pub sampled:usize,
     pub approximate:usize,
     pub incompatible:bool,
     pub missing: u8,
@@ -50,6 +51,7 @@ impl Report {
             if self.rejected & (1<<i)!=0 {s.push_str(&format!(" · rechazado {id}"));}
         }
         if self.interior>0 {s.push_str(&format!(" · {} visibles · {} interiores omitidos",self.copies.saturating_sub(self.interior),self.interior));}
+        if self.sampled>0 {s.push_str(&format!(" · vista reducida · {} fuera de muestra",self.sampled));}
         if self.approximate>0 {s.push_str(&format!(" · {} aproximados solo en pantalla",self.approximate));}
         if self.incompatible {s.push_str(" · vista incompleta");}
         if self.lines_error {s.push_str(" · error de bordes");}
@@ -159,6 +161,8 @@ pub struct Prepared {
     pub approximate:usize,
     interior:usize,
     batches:Vec<(ModelRef,Vec<ModelInstance>)>,
+    actors:Vec<V>,
+    sampled:usize,
 }
 
 impl Prepared {
@@ -205,7 +209,7 @@ fn occluded(clip:&crate::blueprint::Blueprint,full:&[bool],at:Pos)->u8 {
 pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint,
                pose:crate::scene::Pose)->Prepared {
     use mod_api::{HostBlockStates,Identifier};
-    let mut out=Prepared{pose,error:None,approximate:0,interior:0,batches:Vec::new()};
+    let mut out=Prepared{pose,error:None,approximate:0,interior:0,batches:Vec::new(),actors:vec![],sampled:0};
     let clip=match crate::clipboard::oriented(host,source,pose) {
         Ok(clip)=>clip,
         Err(e)=>{out.error=Some(e);return out;}
@@ -241,24 +245,41 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
         styles.push((proxy,approx,color,group));
         full.push(proxy || state.and_then(|s|facts.is_solid_render(s)).unwrap_or(false));
     }
+    out.actors=clip.actors.iter().map(|a|a.pos).collect();
+    // A view has a shared 16384 instance budget. Deterministic reservoir
+    // sampling covers all faces and materials, even the last rows of a plan.
+    let mut visible=0usize;
+    let mut sample=Vec::new();
     for (i,&id) in clip.data.iter().enumerate() {
         if id==0 {continue;}
         let m=usize::from(id)-1;
         let pos=crate::blueprint::local(clip.span,i);
-        let (proxy,approx,color,group)=styles[m];
-        if approx {out.approximate+=1;}
+        if styles[m].1 {out.approximate+=1;}
+        let mask=if full[m]{occluded(&clip,&full,pos)}else{0};
+        if mask==0x3f {out.interior+=1;continue;}
+        visible+=1;
+        let slot=sample_slot(visible);
+        if slot<sample.len(){sample[slot]=(pos,m,mask);}
+        else if sample.len()<16384 {sample.push((pos,m,mask));}
+    }
+    out.sampled=visible-sample.len();
+    for (pos,m,mask) in sample {
+        let (proxy,_,color,group)=styles[m];
         let mut copy=ModelInstance::at(pos.map(f64::from),if proxy {0xffff_ffff} else {color})
             .with_color(if proxy {color} else {0xffff_ffff});
-        if full[m] {
-            copy.hidden_faces=occluded(&clip,&full,pos);
-            // Only skip completely surrounded solid cubes. Keep the original
-            // blueprint intact for file export, obstacle checks and placement.
-            if copy.hidden_faces==0x3f {out.interior+=1;continue;}
-        }
+        copy.hidden_faces=mask;
         if !proxy {orient_model(&mut copy,&clip.palette[m]);}
         out.batches[group].1.push(copy);
     }
     out
+}
+
+fn sample_slot(n:usize)->usize {
+    if n<=16384{return n-1;}
+    let mut x=n as u32;
+    x=(x^(x>>16)).wrapping_mul(0x7feb352d);
+    x=(x^(x>>15)).wrapping_mul(0x846ca68b);
+    ((x^(x>>16)) as usize)%n
 }
 
 fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:bool) {
@@ -279,9 +300,20 @@ fn blueprint(draw:&mut dyn WorldDrawContext,scene:&Scene,view:&Prepared,mode:Mod
     r.incompatible=view.error.is_some();
     r.interior=view.interior;
     r.copies=view.interior;
+    r.sampled=view.sampled;
+    let usage=draw.usage();
+    let remaining=usage.instances_capacity.saturating_sub(usage.instances_used) as usize;
+    let total:usize=view.batches.iter().map(|g|g.1.len()).sum();
+    if remaining==0 && total!=0 {r.incompatible=true;return;}
+    let mut seen=0usize;
     for (handle,block_set) in &view.batches {
         if block_set.is_empty(){continue;}
-        stage(batch,block_set,scene.min,eye,mode==Mode::Solid);
+        let start=seen;
+        seen+=block_set.len();
+        let keep=if remaining>=total {block_set.len()} else {seen*remaining/total-start*remaining/total};
+        r.sampled+=block_set.len()-keep;
+        if keep==0 {continue;}
+        stage(batch,&block_set[..keep],scene.min,eye,mode==Mode::Solid);
         if draw.draw_model_instances(*handle,batch).is_ok() {r.copies+=batch.len();}
         else {r.incompatible=true;}
     }
@@ -395,6 +427,15 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
     }
     let mut lines=Vec::new();
     let mut quads=Vec::new();
+    if let Some(view)=view {
+        for point in view.actors.iter().take(128) {
+            let p:V=std::array::from_fn(|i|scene.min[i]+point[i]);
+            for axis in 0..3 {
+                let (a,b)=if axis==1 {(0.,0.85)}else{(-0.22,0.22)};
+                lines.push(WorldLine::new(shift(p,axis,a),shift(p,axis,b),0xffffcd68,2.4,DEPTH));
+            }
+        }
+    }
     if mode.faces() { surfaces(scene,&mut quads); }
     if mode.edges() { borders(scene,&mut lines); }
     offset_selection(&mut lines,&mut quads,eye);

@@ -4,25 +4,30 @@ use mod_api::{ClientHost,KeyAction,KeyRegistration,KeyConflictContext,Registrar}
 use crate::{State,scene::Mode,shelf::ID};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Shortcut { Rings, Move, Place }
-const KEYS:[(Shortcut,&str,&str,&str);3]=[
+pub enum Shortcut { Rings, Move, Place, Undo, Redo }
+const KEYS:[(Shortcut,&str,&str,&str);5]=[
     (Shortcut::Rings,"rings","key.keyboard.r","Anillos de rotación"),
     (Shortcut::Move,"move","key.keyboard.v","Flechas de movimiento"),
     (Shortcut::Place,"place","key.keyboard.enter","Colocar plano"),
+    (Shortcut::Undo,"undo","key.keyboard.z","Deshacer"),
+    (Shortcut::Redo,"redo","key.keyboard.y","Rehacer"),
 ];
+fn default_mods(action:Shortcut)->u32 {
+    if matches!(action,Shortcut::Undo|Shortcut::Redo){2}else{0}
+}
 
 pub fn register(r:&mut dyn Registrar) {
-    for (_,id,key,label) in KEYS {
-        r.register_key_mapping(KeyRegistration::new(id,key).label(label).context(KeyConflictContext::InGame));
+    for (action,id,key,label) in KEYS {
+        r.register_key_mapping(KeyRegistration::new(id,key).label(label).modifiers(mod_api::ClientModifiers::new(default_mods(action))).context(KeyConflictContext::InGame));
     }
 }
 
 #[derive(Clone,Debug)]
-pub struct Bindings([(String,u32);3]);
+pub struct Bindings([(String,u32);5]);
 impl Bindings {
     pub fn read(host:&dyn ClientHost)->Self {
-        Self(KEYS.map(|(_,id,default,_)|host.mod_key(ID,id)
-            .map(|(key,mods)|(key,mods.bits)).unwrap_or_else(||(default.into(),0))))
+        Self(KEYS.map(|(action,id,default,_)|host.mod_key(ID,id)
+            .map(|(key,mods)|(key,mods.bits)).unwrap_or_else(||(default.into(),default_mods(action)))))
     }
 
     fn resolve(&self,key:&str,bits:u32)->Option<Shortcut> {
@@ -84,6 +89,7 @@ impl State {
             Shortcut::Rings=>Mode::Rings(None),
             Shortcut::Move=>Mode::All,
             Shortcut::Place=>return mode.models(),
+            Shortcut::Undo|Shortcut::Redo=>return false,
         };
         if mode!=target {
             scene.release();
@@ -100,7 +106,7 @@ mod tests {
     use crate::scene::{Action,Operation,Ray,Scene};
     fn keys()->Keyboard {
         let mut k=Keyboard::default();
-        k.configure(Bindings(KEYS.map(|(_,_,key,_)|(key.to_string(),0))));
+        k.configure(Bindings(KEYS.map(|(op,_,key,_)|(key.to_string(),default_mods(op)))));
         k.armed=true;
         k
     }
@@ -115,7 +121,7 @@ mod tests {
     #[test]
     fn default_shortcuts_only_fire_on_fresh_unmodified_gameplay_presses() {
         let k=keys();
-        for (op,_,key,_) in KEYS {
+        for (op,_,key,_) in KEYS[..3].iter().copied() {
             assert_eq!(k.press(key,KeyAction::Press,0,true),Some(op));
             for a in [KeyAction::Release,KeyAction::Repeat] {
                 assert_eq!(k.press(key,a,0,true),None);
@@ -125,6 +131,21 @@ mod tests {
         }
         assert_eq!(k.press("key.keyboard.keypad.enter",KeyAction::Press,0,true),Some(Shortcut::Place));
         assert_eq!(k.press("key.keyboard.t",KeyAction::Press,0,true),None);
+    }
+
+    #[test]
+    fn history_ignores_chat_repeats_and_unmodified_letters() {
+        for (key,op) in [("key.keyboard.z",Shortcut::Undo),("key.keyboard.y",Shortcut::Redo)] {
+            let mut k=keys();
+            for mods in 0..16 {
+                assert_eq!(k.press(key,KeyAction::Press,mods,true),(mods==2).then_some(op));
+            }
+            assert_eq!(k.press(key,KeyAction::Repeat,2,true),None);
+            assert_eq!(k.press(key,KeyAction::Release,2,true),None);
+            assert_eq!(k.press(key,KeyAction::Press,2,false),None);
+            k.suspend();
+            assert_eq!(k.press(key,KeyAction::Press,2,true),None);
+        }
     }
 
     #[test]

@@ -1,12 +1,12 @@
-//! Limited clipboard protocol. The integrated server validates every palette
+//! Fragmented clipboard protocol. The integrated server validates every palette
 //! entry, the full footprint and the owner before any block can change.
 use std::sync::{Arc, Mutex};
 use mod_api::{
     BlockState, BlockUpdateFlags, ClientHost, GameMode, IPayloadContext, LevelRef, PayloadCodec,
     PayloadId, PlayerRef, Registrar, ServerHost, ToClient, ToServer,
 };
-use crate::{State, placement::{Bounds, Failure, History, Outcome, World},
-            blueprint::{Blueprint,SOLIDS}, clipboard, scene::{Operation, Pos, Pose}};
+use crate::{State, placement::{Bounds, Failure, History, Outcome, Task, World},
+            blueprint::{Blueprint,Actor,FLAGS,PARTS}, clipboard, scene::{Operation, Pos, Pose}};
 
 const CHECK:i32=1;
 const PLACE:i32=2;
@@ -15,6 +15,9 @@ const REDO:i32=4;
 const PLACED:i32=10;
 const READY:i32=11;
 const OBSTACLE:i32=20;
+const FRAGMENT:i32=30;
+const CHUNK:usize=12_000;
+const BUDGET:usize=4096;
 
 #[derive(PayloadCodec)]
 struct Packet {
@@ -32,12 +35,20 @@ impl Packet {
 }
 
 type Journal=History<BlockState,LevelRef>;
-static HISTORY:Mutex<Option<(u128,Journal)>>=Mutex::new(None);
+struct Job {
+    player:PlayerRef,
+    task:Task<BlockState,LevelRef>,
+    packet:Packet,
+    paused:bool,
+}
+struct Session {owner:u128,history:Journal,job:Option<Job>,partial:Option<Packet>}
+static SESSION:Mutex<Option<Session>>=Mutex::new(None);
+static UPLOAD:Mutex<Option<(Packet,usize)>>=Mutex::new(None);
 static UP:Mutex<Option<ToServer<Packet>>>=Mutex::new(None);
 static DOWN:Mutex<Option<ToClient<Packet>>>=Mutex::new(None);
 
 pub fn register(r:&mut dyn Registrar, state:Arc<Mutex<State>>) {
-    let (up,down)=r.payload_handlers().registrar("3").optional().play_bidirectional_typed(
+    let (up,down)=r.payload_handlers().registrar("4").optional().play_bidirectional_typed(
         PayloadId("finterlab:arch".into()), receive,
         move |packet:Packet,cx:&mut dyn IPayloadContext|{
             let Ok(host)=cx.client_host() else {return Ok(());};
@@ -51,13 +62,9 @@ pub fn register(r:&mut dyn Registrar, state:Arc<Mutex<State>>) {
             match packet.code {
                 PLACED=>view.clear(),
                 READY=>view.blocked=None,
-                code if (OBSTACLE..OBSTACLE+SOLIDS as i32).contains(&code)=>{
-                    let index=(code-OBSTACLE) as usize;
-                    let at=match view.active() {
-                        Some(clip)=>clip.cells(pose).nth(index).map(|c|c.0),
-                        None=>pose.cells().get(index).map(|c|c.0),
-                    };
-                    view.blocked=at;
+                OBSTACLE if packet.data.len()==12=>{
+                    view.blocked=Some(std::array::from_fn(|i|i32::from_le_bytes(
+                        packet.data[i*4..i*4+4].try_into().unwrap())));
                 }
                 _=>{},
             }
@@ -88,19 +95,75 @@ pub fn request(host:&mut dyn ClientHost, op:Operation, pose:Option<Pose>, serial
     let data=pose.and(clip).map(Blueprint::pack).unwrap_or_default();
     let Pose{min:[x,y,z],turn,mirrored,..}=pose.unwrap_or_else(||Pose::new([0;3],0,false).unwrap());
     let packet=Packet{code,serial,dimension,x,y,z,turn:turn.into(),mirrored,data};
-    let up=UP.lock().unwrap_or_else(|p|p.into_inner()).clone()
-        .ok_or("El canal de FinterLab no está disponible.")?;
-    up.send(host,&packet).map(drop).map_err(|e|format!("No se pudo enviar la solicitud ({e:?})."))
+    if UPLOAD.lock().unwrap_or_else(|e|e.into_inner()).is_some(){
+        return Err("Ya se está enviando un plano.".into());
+    }
+    if packet.data.len()<=CHUNK {return send(host,&packet);}
+    let first=fragment(&packet,0);
+    send(host,&first)?;
+    *UPLOAD.lock().unwrap_or_else(|e|e.into_inner())=Some((packet,CHUNK));
+    let _=host.chat_line(crate::line("Enviando el plano por partes. Mantén el mundo abierto.".into()));
+    Ok(())
 }
-
+fn send(host:&mut dyn ClientHost,p:&Packet)->Result<(),String>{
+    let up=UP.lock().unwrap_or_else(|e|e.into_inner()).clone().ok_or("Canal no disponible.")?;
+    up.send(host,p).map(drop).map_err(|e|format!("No se pudo enviar el plano ({e:?})."))
+}
+pub fn reset_upload(){*UPLOAD.lock().unwrap_or_else(|e|e.into_inner())=None;}
+fn fragment(p:&Packet,at:usize)->Packet {
+    let mut data=Vec::with_capacity(CHUNK+9);
+    data.push(p.code as u8);
+    data.extend((at as u32).to_le_bytes());
+    data.extend((p.data.len() as u32).to_le_bytes());
+    data.extend(&p.data[at..(at+CHUNK).min(p.data.len())]);
+    Packet{code:FRAGMENT,serial:p.serial,dimension:p.dimension.clone(),x:p.x,y:p.y,z:p.z,
+        turn:p.turn,mirrored:p.mirrored,data}
+}
+pub fn pump(host:&mut dyn ClientHost) {
+    let pending=UPLOAD.lock().unwrap_or_else(|e|e.into_inner()).take();
+    let Some((p,mut at))=pending else{return};
+    if dimension(host).as_deref()!=Some(&p.dimension){return;}
+    for _ in 0..4 {
+        if let Err(e)=send(host,&fragment(&p,at)){let _=host.chat_line(crate::line(e));return;}
+        at+=CHUNK;
+        if at>=p.data.len(){return;}
+    }
+    *UPLOAD.lock().unwrap_or_else(|e|e.into_inner())=Some((p,at));
+}
+fn assemble(partial:&mut Option<Packet>,mut p:Packet)->Result<Option<Packet>,&'static str>{
+    const BAD:&str="Transferencia interrumpida. Vuelve a enviar el plano.";
+    if p.code!=FRAGMENT{*partial=None;return Ok(Some(p));}
+    if p.data.len()<=9 || p.data.len()>CHUNK+9 {return Err(BAD);}
+    p.code=p.data[0].into();
+    if !matches!(p.code,CHECK|PLACE){return Err(BAD);}
+    let at=u32::from_le_bytes(p.data[1..5].try_into().unwrap()) as usize;
+    let total=u32::from_le_bytes(p.data[5..9].try_into().unwrap()) as usize;
+    let payload=std::mem::take(&mut p.data);
+    let mut whole=if at==0 {p} else {
+        let last=partial.take().ok_or(BAD)?;
+        if p.serial!=last.serial || p.dimension!=last.dimension || p.pose()!=last.pose() ||
+            last.code!=p.code || last.data.len()!=at || last.data.capacity()<total {return Err(BAD);}
+        last
+    };
+    if at==0 {
+        if total<=CHUNK || total>isize::MAX as usize{return Err(BAD);}
+        whole.data.try_reserve_exact(total).map_err(|_|BAD)?;
+    }
+    let end=at.checked_add(payload.len()-9).ok_or(BAD)?;
+    if end>total || (end<total && payload.len()!=CHUNK+9) {return Err(BAD);}
+    whole.data.extend(&payload[9..]);
+    if end==total { *partial=None;Ok(Some(whole)) }
+    else {*partial=Some(whole);Ok(None)}
+}
 pub fn logout(id:u128) {
-    let mut storage=HISTORY.lock().unwrap_or_else(|p|p.into_inner());
-    if storage.as_ref().is_some_and(|(owner,_)|*owner==id) {*storage=None;}
+    let mut storage=SESSION.lock().unwrap_or_else(|e|e.into_inner());
+    if storage.as_ref().is_some_and(|s|s.owner==id) {*storage=None;}
 }
 
 struct Level<'a> {
     host:&'a mut dyn ServerHost,
     level:LevelRef,
+    dimension:&'a str,
     air:[Option<BlockState>;3],
     // Only lives for this synchronous main-thread operation. The game
     // cannot stream in another chunk or tick between these reads.
@@ -123,6 +186,17 @@ impl World<BlockState> for Level<'_> {
             | BlockUpdateFlags::SKIP_ON_PLACE | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS;
         matches!(self.level.set_block(self.host,p,state,flags),Ok(true))
     }
+    fn spawn(&mut self,a:&Actor)->Option<u128>{
+        let id=self.host.summon(self.dimension,&a.kind,a.pos,spawn_data(a))?;
+        let entity=self.host.entity(id)?;
+        let uuid=entity.uuid(self.host);
+        if uuid.is_none(){let _=entity.discard(self.host);}
+        uuid
+    }
+    fn remove(&mut self,id:u128)->bool{
+        let Some(e)=self.level.entity_by_uuid(self.host,mod_api::EntityUuid(id)) else{return false;};
+        e.discard(self.host)
+    }
     fn air(&self,state:BlockState)->bool {self.air.contains(&Some(state))}
 }
 
@@ -130,97 +204,139 @@ fn permitted(owner:bool, creative:bool, players:usize)->bool {
     owner && creative && players==1
 }
 
-fn execute(host:&mut dyn ServerHost,player:PlayerRef,packet:&Packet)
-    -> Result<(String, Option<i32>), &'static str>
-{
-    let op=packet.op().ok_or("Acción desconocida.")?;
-    if !permitted(player.is_singleplayer_owner(host),player.game_mode(host)==Some(GameMode::Creative),
-                  host.players().server_players().len()) {
+fn spawn_data(a:&Actor)->mod_api::Compound {
+    use mod_api::{Tag,Compound};
+    let floats=|v:&[f32]|Tag::List(v.iter().copied().map(Tag::Float).collect());
+    let mut nbt=Compound::new();
+    nbt.insert("Rotation".into(),floats(&a.rot));
+    for (i,&key) in FLAGS.iter().enumerate() {
+        if a.flags&(1<<i)!=0 {nbt.insert(key.into(),Tag::Byte(1));}
+    }
+    if let Some(p)=a.pose {
+        let mut pose=Compound::new();
+        for (key,angles) in PARTS.into_iter().zip(p){pose.insert(key.into(),floats(&angles));}
+        nbt.insert("Pose".into(),Tag::Compound(pose));
+    }
+    nbt
+}
+fn validate(host:&dyn ServerHost,p:PlayerRef,dim:&str)->Result<LevelRef,&'static str>{
+    if !permitted(p.is_singleplayer_owner(host),p.game_mode(host)==Some(GameMode::Creative),
+        host.players().server_players().len()){
         return Err("Solo el dueño del mundo en creativo y sin otros jugadores puede editar.");
     }
-    let level=player.level(host).ok_or("No hay un mundo activo.")?;
-    let dim=player.dimension(host).ok_or("Dimensión no disponible.")?.to_string();
-    if dim!=packet.dimension {return Err("Cambiaste de dimensión. Vuelve a usar /flab all.");}
-    let pose=packet.pose().ok_or("Posición o giro no válido.")?;
-    let bounds=Bounds{
-        player:player.entity().bounding_box(host).ok_or("No se pudo ubicar al jugador.")?,
-        border:level.world_border(host).ok_or("No se pudo leer el borde del mundo.")?,
-    };
-    let air=["minecraft:air","minecraft:cave_air","minecraft:void_air"].map(|s|host.block_state_id(s));
-    let blocks=if !matches!(op,Operation::Check|Operation::Place) {
-        Vec::new()
-    } else if packet.data.is_empty() {
-        let palette=pose.names().map(|name|host.block_state_id(name));
-        let [Some(a),Some(b),Some(c),Some(d),Some(e)]=palette else {
-            return Err("Falta un estado de bloque del arco en el registro.");
-        };
-        let states=[a,b,c,d,e];
-        pose.cells().map(|(pos,m)|(pos,states[m])).to_vec()
-    } else {
-        let clip=Blueprint::unpack(&packet.data)?;
-        let states=match clipboard::resolve(host,&clip,pose) {
-            Ok(states)=>states,Err(message)=>return Ok((message,None)),
-        };
-        clip.cells(pose).map(|(pos,m)|(pos,states[m])).collect()
-    };
-    let mut world=Level{host,level,air,loaded:Default::default()};
-    let id=player.uuid();
-    // Main-thread payload. Never hold a Rust lock through a call back into Horizon.
-    let mut journal=HISTORY.lock().unwrap_or_else(|p|p.into_inner()).take()
-        .filter(|(uuid,_)|*uuid==id).map(|(_,j)|j).unwrap_or_default();
-    let result=match op {
-        Operation::Check|Operation::Place=>journal.place(&mut world,bounds,level,&blocks,op==Operation::Place),
-        Operation::Undo|Operation::Redo=>journal.replay(&mut world,bounds,level,op),
-    };
-    *HISTORY.lock().unwrap_or_else(|p|p.into_inner())=Some((id,journal));
-    let show=matches!(op,Operation::Place|Operation::Check);
-    let (message,reply)=match result {
-        Ok(Outcome{count,skipped})=>{
-            let message=match op {
-                Operation::Check=>format!("Zona lista · {count} por colocar · {skipped} ya coinciden. Usa /flab place."),
-                Operation::Place if count==0=>"La construcción ya estaba completa. Historial sin cambios.".into(),
-                Operation::Place=>format!("Plano colocado · {count} nuevos · {skipped} ya estaban. /flab undo"),
-                Operation::Undo=>format!("Deshechos {count} · conservados {skipped}."),
-                Operation::Redo=>format!("Rehechos {count} · conservados {skipped}."),
-            };
-            (message,show.then_some(if op==Operation::Place {PLACED} else {READY}))
-        }
-        Err(err)=>{
-            let message=match err {
-                Failure::Unavailable(_)=>"Fuera del mundo o zona sin cargar.",
-                Failure::Obstacle(_)=>"Hay un bloque en el camino. Mueve la vista y prueba /flab check.",
-                Failure::Overlap(_)=>"La construcción te atravesaría. Apártate e inténtalo de nuevo.",
-                Failure::Distance(_)=>"Acércate a menos de 64 bloques de la construcción.",
-                Failure::Reverted(_)=>"Falló una escritura. Se restauró la zona.",
-                Failure::Incomplete(_)=>"Atención, no se pudo restaurar toda la zona. Revisa el mundo de prueba.",
-                Failure::NoHistory=>"No hay más pasos en este historial de FinterLab.",
-                Failure::WrongLevel=>"Vuelve a la dimensión de la última colocación.",
-            };
-            let marker=err.marker();
-            let code=marker.and_then(|p|blocks.iter().position(|c|c.0==p))
-                .map(|i|OBSTACLE+i as i32).filter(|_|show);
-            let coords=marker.map(|[x,y,z]|format!(" ({x}, {y}, {z})")).unwrap_or_default();
-            (format!("{message}{coords}"),code)
-        }
-    };
-    Ok((message,reply))
+    if p.dimension(host).is_none_or(|id|id.to_string()!=dim){return Err("Regresa a la dimensión de la edición.");}
+    p.level(host).ok_or("No hay un mundo activo.")
 }
-
-fn receive(mut packet:Packet,cx:&mut dyn IPayloadContext)->Result<(),String> {
-    let Ok(player)=cx.player() else {return Ok(());};
-    let Ok(host)=cx.server_host() else {return Ok(());};
-    let (message,ack)=execute(host,player,&packet).unwrap_or_else(|e|(e.into(),None));
-    let _=player.tell(host,crate::line(message));
-    if let Some(code)=ack {
-        packet.code=code;
-        packet.data.clear();
-        let down=DOWN.lock().unwrap_or_else(|p|p.into_inner()).clone();
-        // An absent visual acknowledgement must never replay a write.
-        if let Some(token)=down {let _=token.reply(cx,&packet);}
+fn problem(err:Failure)->&'static str {
+    match err {
+        Failure::Unavailable(_)=>"Fuera del mundo o zona sin cargar.",
+        Failure::Obstacle(_)=>"Hay un bloque en el camino. Mueve la vista y prueba /flab check.",
+        Failure::Overlap(_)=>"La construcción te atravesaría. Apártate e inténtalo de nuevo.",
+        Failure::Distance(_)=>"Posición del jugador no válida.",
+        Failure::Reverted(_)=>"Falló una escritura. Se restauraron los cambios.",
+        Failure::Incomplete(_)=>"No se pudo restaurar toda la zona. Revisa el mundo de prueba.",
+        Failure::NoHistory=>"No hay más pasos en este historial de FinterLab.",
+        Failure::WrongLevel=>"Vuelve a la dimensión de la última colocación.",
+        Failure::Memory=>"No hay memoria disponible para esta edición.",
     }
+}
+fn start(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:Packet)->Result<(),String> {
+    let level=validate(host,p,&packet.dimension)?;
+    if s.job.is_some(){return Err("Hay una edición en curso. Espera a que termine.".into());}
+    let Some(mut packet)=assemble(&mut s.partial,packet)? else{return Ok(())};
+    let op=packet.op().ok_or("Acción desconocida.")?;
+    let pose=packet.pose().ok_or("Posición o giro no válido.")?;
+    let mut actors=Vec::new();
+    let mut blocks=Vec::new();
+    if matches!(op,Operation::Check|Operation::Place) {
+        if packet.data.is_empty() {
+            let states=pose.names().map(|name|host.block_state_id(name));
+            for (pos,m) in pose.cells(){blocks.push((pos,states[m].ok_or("Falta un bloque del arco.")?));}
+        }else{
+            let clip=Blueprint::unpack(&packet.data)?;
+            packet.data=vec![];
+            let states=clipboard::resolve(host,&clip,pose)?;
+            blocks.try_reserve_exact(clip.count).map_err(|_|"Sin memoria para la construcción.")?;
+            blocks.extend(clip.cells(pose).map(|(pos,m)|(pos,states[m])));
+            for a in &clip.actors {actors.push(a.transform(pose.with_span(clip.span))?);}
+        }
+    }else if !packet.data.is_empty(){return Err("Petición de historial no válida.".into());}
+    let task=Task::new(&s.history,op,level,blocks,actors).map_err(problem)?;
+    s.job=Some(Job{player:p,task,packet,paused:false});
+    advance(s,host);
+    if s.job.is_some(){let _=p.tell(host,crate::line("Edición en curso. Espera el resultado antes de salir.".into()));}
     Ok(())
 }
-
+fn advance(s:&mut Session,host:&mut dyn ServerHost) {
+    let Some(job)=s.job.as_mut() else{return};
+    let p=job.player;
+    let level=job.task.level;
+    if validate(host,p,&job.packet.dimension)!=Ok(level) {
+        if !job.paused {let _=p.tell(host,crate::line("Edición en pausa. Regresa al mundo en creativo sin otros jugadores.".into()));}
+        job.paused=true;return;
+    }
+    job.paused=false;
+    let Some(player)=p.entity().bounding_box(host) else{return};
+    let Some(border)=level.world_border(host) else{return};
+    let air=["minecraft:air","minecraft:cave_air","minecraft:void_air"].map(|n|host.block_state_id(n));
+    let mut w=Level{host,level,dimension:&job.packet.dimension,air,loaded:Default::default()};
+    let result=job.task.step(&mut s.history,&mut w,Bounds{player,border},BUDGET);
+    if matches!(result,Ok(None)){return;}
+    let Job{task,mut packet,..}=s.job.take().unwrap();
+    let show=matches!(task.op,Operation::Check|Operation::Place);
+    let message=match result {
+        Ok(Some(Outcome{count,skipped}))=>{
+            let verb=match task.op {
+                Operation::Place=>"Plano colocado · Ctrl+Z para deshacer",
+                Operation::Check=>"Zona lista · Enter para colocar",
+                Operation::Undo=>"Deshecho · Ctrl+Y para rehacer",
+                Operation::Redo=>"Rehecho · Ctrl+Z para deshacer",
+            };
+            packet.code=if task.op==Operation::Place {PLACED}else{READY};
+            let mut msg=format!("{verb} · {count} bloques · {skipped} sin cambios");
+            if task.actor_count+task.actor_skipped>0 {
+                msg.push_str(&format!(" · {} entidades · {} omitidas",task.actor_count,task.actor_skipped));
+            }
+            msg
+        }
+        Err(e)=>{
+            packet.code=OBSTACLE;
+            let pos=e.marker().map(|pos|{
+                for v in pos {packet.data.extend(v.to_le_bytes());}
+                format!(" {pos:?}")
+            }).unwrap_or_default();
+            format!("{}{pos}",problem(e))
+        }
+        Ok(None)=>return,
+    };
+    let _=p.tell(host,crate::line(message));
+    if show {
+        let down=DOWN.lock().unwrap_or_else(|e|e.into_inner()).clone();
+        if let Some(token)=down {let _=token.send(host,p,&packet);}
+    }
+}
+pub fn tick(host:&mut dyn ServerHost){
+    let mut s={
+        let mut slot=SESSION.lock().unwrap_or_else(|e|e.into_inner());
+        if !slot.as_ref().is_some_and(|s|s.job.is_some()){return;}
+        slot.take().unwrap()
+    };
+    advance(&mut s,host);
+    *SESSION.lock().unwrap_or_else(|e|e.into_inner())=Some(s);
+}
+fn receive(packet:Packet,cx:&mut dyn IPayloadContext)->Result<(),String>{
+    let Ok(p)=cx.player() else{return Ok(())};
+    let Ok(host)=cx.server_host() else{return Ok(())};
+    if let Err(e)=validate(host,p,&packet.dimension){
+        let _=p.tell(host,crate::line(e.into()));return Ok(());
+    }
+    let owner=p.uuid();
+    let mut s=SESSION.lock().unwrap_or_else(|e|e.into_inner()).take()
+        .filter(|s|s.owner==owner).unwrap_or_else(||Session{owner,history:Journal::default(),job:None,partial:None});
+    if let Err(e)=start(&mut s,host,p,packet){let _=p.tell(host,crate::line(e));}
+    *SESSION.lock().unwrap_or_else(|e|e.into_inner())=Some(s);
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,5 +405,28 @@ mod tests {
         let received=mod_api::decode_payload::<Packet>(&wire).unwrap();
         assert_eq!(Blueprint::unpack(&received.data).unwrap(),c);
         assert_eq!(c.cells(received.pose().unwrap()).count(),1024);
+    }
+
+    #[test]
+    fn fragmented_build_rejects_missing_or_mixed_parts() {
+        let c=Blueprint::new([100,20,10],vec!["minecraft:stone".into()],vec![1;20000]).unwrap();
+        let mut p=Packet{code:PLACE,serial:5,dimension:"minecraft:overworld".into(),x:0,y:0,z:0,turn:0,mirrored:false,data:c.pack()};
+        let mut pending=None;
+        assert!(assemble(&mut pending,fragment(&p,CHUNK)).is_err());
+        assert!(assemble(&mut pending,fragment(&p,0)).unwrap().is_none());
+        p.serial+=1;
+        assert!(assemble(&mut pending,fragment(&p,CHUNK)).is_err());
+        let mut packets=0;
+        for at in (0..p.data.len()).step_by(CHUNK) {
+            let part=fragment(&p,at);
+            let encoded=mod_api::encode_payload(&part,16384).unwrap();
+            let wire=mod_api::decode_payload::<Packet>(&encoded).unwrap();
+            if let Some(full)=assemble(&mut pending,wire).unwrap() {
+                packets+=1;
+                assert_eq!(at/CHUNK,3);
+                assert_eq!(Blueprint::unpack(&full.data).unwrap(),c);
+            }
+        }
+        assert_eq!(packets,1);
     }
 }

@@ -18,7 +18,7 @@ with zipfile.ZipFile(package) as archive:
     wasm = archive.read("mod.wasm")
     assert manifest["id"] == "finterlab"
     assert manifest["side"] == "both" and manifest["api"] == "0.2"
-    assert manifest["version"] == cargo["version"] == "0.5.0"
+    assert manifest["version"] == cargo["version"] == "0.6.0"
     assert manifest["capabilities"] == ["registries"]
     assert uses["made_for"] == cargo["metadata"]["horizon"]["sdk"] == os.environ["HORIZON"]
     assert not {"internals", "native"}.intersection(manifest)
@@ -38,6 +38,6 @@ with zipfile.ZipFile(package) as archive:
 digest = hashlib.sha256(package.read_bytes()).hexdigest()
 out = Path("dist")
 out.mkdir(exist_ok=True)
-destination = out / "finterlab-0.5.0.hmod"
+destination = out / "finterlab-0.6.0.hmod"
 destination.write_bytes(package.read_bytes())
 print("SHA256", digest, destination.name)

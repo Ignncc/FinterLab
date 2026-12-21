@@ -83,7 +83,7 @@ impl Sample {
     fn new(host:&dyn Host,name:String,clip:Blueprint)->Result<Arc<Self>,String> {
         let p=Pose::new([0;3],0,false).unwrap();
         let palette=clipboard::resolve(host,&clip,p)?;
-        let blocks=clip.cells(p).map(|(pos,m)|SceneBlock::new(pos,palette[m],None)).collect();
+        let blocks=clip.cells(p).step_by(clip.count.div_ceil(1024).max(1)).map(|(pos,m)|SceneBlock::new(pos,palette[m],None)).collect();
         Ok(Arc::new(Self{name,clip:Arc::new(clip),model:mod_api::Scene::new(blocks)}))
     }
 }

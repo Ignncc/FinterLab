@@ -1,4 +1,4 @@
-//! Small transactional editor for small structures, independent of the game API.
+//! Incremental preflight, commit and rollback. One journal record per user action.
 use crate::scene::{Operation, Pos, V};
 #[cfg(test)]
 use crate::scene::{MATERIALS,Pose};
@@ -8,7 +8,7 @@ const LIMIT: usize = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
     Unavailable(Pos), Obstacle(Pos), Overlap(Pos), Distance(Pos),
-    Reverted(Pos), Incomplete(Pos), NoHistory, WrongLevel,
+    Reverted(Pos), Incomplete(Pos), NoHistory, WrongLevel, Memory,
 }
 impl Failure {
     pub fn marker(&self) -> Option<Pos> {
@@ -33,6 +33,8 @@ pub trait World<S> {
     fn read(&self, pos:Pos) -> Option<S>;
     fn set(&mut self, pos:Pos, state:S) -> bool;
     fn air(&self, state:S) -> bool;
+    fn spawn(&mut self,_:&Actor)->Option<u128>{None}
+    fn remove(&mut self,_:u128)->bool{false}
 }
 
 #[derive(Clone, Copy)]
@@ -54,7 +56,7 @@ impl Bounds {
             let d=p[i]+0.5-(a[i]+b[i])*0.5;
             distance+=d*d;
         }
-        if !distance.is_finite() || distance>64.*64. {return Err(Failure::Distance(pos));}
+        if !distance.is_finite() {return Err(Failure::Distance(pos));}
         if solid && (0..3).all(|i| p[i]<b[i] && p[i]+1.>a[i]) {
             return Err(Failure::Overlap(pos));
         }
@@ -65,94 +67,178 @@ impl Bounds {
 #[derive(Clone, Copy)]
 struct Change<S> { pos:Pos, before:S, after:S }
 
-struct Entry<S,L> { level:L, changes:Vec<Change<S>> }
+use crate::blueprint::Actor;
+#[derive(Clone)]
+struct Instance { spec:Actor, uuid:Option<u128> }
+struct Entry<S,L> { level:L, changes:Vec<Change<S>>, actors:Vec<Instance> }
 
 pub struct History<S,L> {
-    done: Vec<Entry<S,L>>,
-    undone: Vec<Entry<S,L>>,
+    done:Vec<Entry<S,L>>,
+    undone:Vec<Entry<S,L>>,
 }
 impl<S,L> Default for History<S,L> {
     fn default()->Self {Self{done:Vec::new(),undone:Vec::new()}}
 }
 
-impl<S:Copy+Eq,L:Copy+Eq> History<S,L> {
-    /// No destination is written until every occupied cell has passed preflight.
-    #[cfg(test)]
-    pub fn arch(&mut self, world:&mut impl World<S>, bounds:Bounds, level:L,
-                pose:Pose, palette:[S;MATERIALS], commit:bool) -> Result<Outcome> {
-        let blocks=pose.cells().map(|(pos,index)|(pos,palette[index]));
-        self.place(world,bounds,level,&blocks,commit)
-    }
-
-    pub fn place(&mut self, world:&mut impl World<S>, bounds:Bounds, level:L,
-                 blocks:&[(Pos,S)],commit:bool)->Result<Outcome> {
-        let mut changes=Vec::new();
-        for &(pos,after) in blocks {
-            bounds.check(pos,false)?;
-            let before=world.read(pos).ok_or(Failure::Unavailable(pos))?;
-
-            if before==after {continue;}
-            if !world.air(before) {return Err(Failure::Obstacle(pos));}
-            bounds.check(pos,true)?;
-            changes.push(Change{pos,before,after});
-        }
-        let count=changes.len();
-        if commit && count>0 {
-            apply(world,&changes)?;
-            if self.done.len()==LIMIT {self.done.remove(0);}
-            self.done.push(Entry{level,changes});
-            self.undone.clear();
-        }
-        Ok(Outcome{count,skipped:blocks.len()-count})
-    }
-
-    /// Each entry stores the inverse of the last successful replay. Replaying
-    /// never claims blocks changed by hand or present before the initial paste.
-    pub fn replay(&mut self, world:&mut impl World<S>, bounds:Bounds, level:L,
-                  op:Operation) -> Result<Outcome> {
-        let (src,dst)=match op {
-            Operation::Undo=>(&mut self.done,&mut self.undone),
-            Operation::Redo=>(&mut self.undone,&mut self.done),
-            _=>return Err(Failure::NoHistory),
-        };
-        let entry=src.last().ok_or(Failure::NoHistory)?;
-        if entry.level!=level {return Err(Failure::WrongLevel);}
-        let mut changes=Vec::new();
-        for &Change{pos,before,after} in &entry.changes {
-            bounds.check(pos,false)?;
-            let now=world.read(pos).ok_or(Failure::Unavailable(pos))?;
-            if now!=after {continue;}
-            bounds.check(pos,!world.air(before))?;
-            changes.push(Change{pos,before:after,after:before});
-        }
-        let count=changes.len();
-        let skipped=entry.changes.len()-count;
-        apply(world,&changes)?;
-        src.pop();
-        if count>0 {dst.push(Entry{level,changes});}
-        Ok(Outcome{count,skipped})
-    }
+#[derive(PartialEq,Eq)]
+enum Phase { Scan, Entities, Write, Spawn, Rollback }
+pub struct Task<S,L> {
+    pub op:Operation,
+    pub level:L,
+    blocks:Vec<(Pos,S)>,
+    actors:Vec<Instance>,
+    phase:Phase,
+    cursor:usize,
+    changes:Vec<Change<S>>,
+    applied:Vec<Instance>,
+    failed:Option<Pos>,
+    partial:bool,
+    pub actor_count:usize,
+    pub actor_skipped:usize,
+    skipped:usize,
 }
-
-fn apply<S:Copy+Eq>(world:&mut impl World<S>, changes:&[Change<S>])->Result<()> {
-    for (i,c) in changes.iter().enumerate() {
-        // A failed write can have taken effect. Inspect this position too.
-        if world.read(c.pos)==Some(c.before) && world.set(c.pos,c.after)
-            && world.read(c.pos)==Some(c.after) {continue;}
-        let mut ok=true;
-        for undo in changes[..=i].iter().rev() {
-            match world.read(undo.pos) {
-                Some(actual) if actual==undo.before=>{},
-                Some(actual) if actual==undo.after=>{
-                    world.set(undo.pos,undo.before);
-                    ok &= world.read(undo.pos)==Some(undo.before);
+impl<S:Copy+Eq,L:Copy+Eq> Task<S,L> {
+    pub fn new(history:&History<S,L>,op:Operation,level:L,blocks:Vec<(Pos,S)>,actors:Vec<Actor>)->Result<Self> {
+        let actors=if matches!(op,Operation::Undo|Operation::Redo){
+            let e=history.source(op)?;
+            if e.level!=level{return Err(Failure::WrongLevel);}
+            e.actors.clone()
+        }else{actors.into_iter().map(|spec|Instance{spec,uuid:None}).collect()};
+        Ok(Self{op,level,blocks,actors,phase:Phase::Scan,cursor:0,changes:vec![],applied:vec![],
+            failed:None,partial:false,actor_count:0,actor_skipped:0,skipped:0})
+    }
+    pub fn step(&mut self,h:&mut History<S,L>,w:&mut impl World<S>,bounds:Bounds,budget:usize)
+        ->Result<Option<Outcome>>
+    {
+        let replay=matches!(self.op,Operation::Undo|Operation::Redo);
+        let mut left=budget;
+        loop {
+            match self.phase {
+                Phase::Scan=>{
+                    let old=if replay {Some(h.source(self.op)?)}else{None};
+                    let len=old.map_or(self.blocks.len(),|e|e.changes.len());
+                    while self.cursor<len {
+                        if left==0{return Ok(None);}
+                        left-=1;
+                        let i=self.cursor;self.cursor+=1;
+                        let (pos,after)=match old {
+                            Some(entry)=>{let c=entry.changes[i];(c.pos,c.before)}
+                            None=>self.blocks[i],
+                        };
+                        bounds.check(pos,false)?;
+                        let before=w.read(pos).ok_or(Failure::Unavailable(pos))?;
+                        if let Some(e)=old {
+                            if before!=e.changes[i].after {self.skipped+=1;continue;}
+                        } else {
+                            if before==after {self.skipped+=1;continue;}
+                            if !w.air(before) {return Err(Failure::Obstacle(pos));}
+                        }
+                        bounds.check(pos,!w.air(after))?;
+                        if self.changes.try_reserve(1).is_err(){return Err(Failure::Memory);}
+                        self.changes.push(Change{pos,before,after});
+                    }
+                    self.blocks=vec![];
+                    self.phase=Phase::Entities;self.cursor=0;
                 }
-                _=>ok=false,
+                Phase::Entities=>{
+                    while self.cursor<self.actors.len() {
+                        if left==0{return Ok(None);}
+                        left-=1;
+                        let pos=self.actors[self.cursor].spec.pos.map(|n|n.floor() as i32);
+                        bounds.check(pos,false)?;
+                        w.read(pos).ok_or(Failure::Unavailable(pos))?;
+                        self.cursor+=1;
+                    }
+                    if self.op==Operation::Check {
+                        self.actor_count=self.actors.len();
+                        return Ok(Some(Outcome{count:self.changes.len(),skipped:self.skipped}));
+                    }
+                    self.phase=Phase::Write;self.cursor=0;
+                }
+                Phase::Write=>{
+                    while self.cursor<self.changes.len() {
+                        if left==0{return Ok(None);}
+                        left=left.saturating_sub(4);
+                        let c=self.changes[self.cursor];
+                        // Never roll back an unrelated edit made between ticks.
+                        if bounds.check(c.pos,!w.air(c.after)).is_err() || w.read(c.pos)!=Some(c.before) {
+                            self.failed=Some(c.pos);break;
+                        }
+                        self.cursor+=1;
+                        if !w.set(c.pos,c.after) || w.read(c.pos)!=Some(c.after) {
+                            self.failed=Some(c.pos);break;
+                        }
+                    }
+                    if self.failed.is_some(){self.phase=Phase::Rollback;continue;}
+                    self.phase=Phase::Spawn;self.cursor=0;
+                }
+                Phase::Rollback=>{
+                    while self.cursor>0 {
+                        if left==0{return Ok(None);}
+                        left=left.saturating_sub(4);self.cursor-=1;
+                        let c=self.changes[self.cursor];
+                        match w.read(c.pos) {
+                            Some(v) if v==c.before=>{},
+                            Some(v) if v==c.after=>{
+                                w.set(c.pos,c.before);self.partial|=w.read(c.pos)!=Some(c.before);
+                            }
+                            _=>self.partial=true,
+                        }
+                    }
+                    let p=self.failed.unwrap();
+                    return Err(if self.partial {Failure::Incomplete(p)}else{Failure::Reverted(p)});
+                }
+                Phase::Spawn=>{
+                    while self.cursor<self.actors.len() {
+                        if left==0{return Ok(None);}
+                        left=left.saturating_sub(128);
+                        let mut a=self.actors[self.cursor].clone();
+                        self.cursor+=1;
+                        if self.op==Operation::Undo {
+                            if !a.uuid.take().is_some_and(|uuid|w.remove(uuid)) {self.actor_skipped+=1;continue;}
+                        }else{
+                            let Some(uuid)=w.spawn(&a.spec) else {self.actor_skipped+=1;continue;};
+                            a.uuid=Some(uuid);
+                        }
+                        self.applied.push(a);
+                    }
+                    self.actor_count=self.applied.len();
+                    let count=self.changes.len();
+                    if replay {h.stack(self.op).pop();}
+                    if count+self.actor_count>0 {
+                        if self.op==Operation::Place {h.undone.clear();}
+                        let dest=if self.op==Operation::Undo {&mut h.undone}else{&mut h.done};
+                        if dest.len()==LIMIT {dest.remove(0);}
+                        dest.push(Entry{level:self.level,changes:std::mem::take(&mut self.changes),
+                            actors:std::mem::take(&mut self.applied)});
+                    }
+                    return Ok(Some(Outcome{count,skipped:self.skipped}));
+                }
             }
         }
-        return Err(if ok {Failure::Reverted(c.pos)} else {Failure::Incomplete(c.pos)});
     }
-    Ok(())
+}
+impl<S:Copy+Eq,L:Copy+Eq> History<S,L> {
+    fn stack(&mut self,op:Operation)->&mut Vec<Entry<S,L>> {
+        if op==Operation::Undo {&mut self.done}else{&mut self.undone}
+    }
+    fn source(&self,op:Operation)->Result<&Entry<S,L>> {
+        let stack=if op==Operation::Undo {&self.done}else{&self.undone};
+        stack.last().ok_or(Failure::NoHistory)
+    }
+    #[cfg(test)]
+    fn arch(&mut self,w:&mut impl World<S>,b:Bounds,l:L,p:Pose,pal:[S;MATERIALS],commit:bool)->Result<Outcome>{
+        self.place(w,b,l,&p.cells().map(|(pos,i)|(pos,pal[i])),commit)
+    }
+    #[cfg(test)]
+    fn place(&mut self,w:&mut impl World<S>,b:Bounds,l:L,blocks:&[(Pos,S)],commit:bool)->Result<Outcome>{
+        let op=if commit{Operation::Place}else{Operation::Check};
+        Ok(Task::new(self,op,l,blocks.to_vec(),vec![])?.step(self,w,b,usize::MAX)?.unwrap())
+    }
+    #[cfg(test)]
+    fn replay(&mut self,w:&mut impl World<S>,b:Bounds,l:L,op:Operation)->Result<Outcome>{
+        Ok(Task::new(self,op,l,vec![],vec![])?.step(self,w,b,usize::MAX)?.unwrap())
+    }
 }
 
 #[cfg(test)]
@@ -245,7 +331,7 @@ mod tests {
         let mut w=Map::default();
         let mut h=Journal::default();
         for b in [Bounds{border:[0.,0.,30.,50.],..B},
-                  Bounds{player:[[100.;3];2],..B},Bounds{player:[[f64::NAN;3];2],..B}] {
+                  Bounds{player:[[f64::NAN;3];2],..B}] {
             assert!(h.arch(&mut w,b,1,pose(),PAL,true).is_err());
         }
         assert_eq!(w.writes,0);
@@ -314,7 +400,7 @@ mod tests {
     #[test]
     fn largest_clip_preserves_existing_blocks_and_holes_after_rotate_and_replay() {
         let c=crate::blueprint::Blueprint::new([16,8,16],vec!["minecraft:stone".into()],
-            (0..2048).map(|i|(i%2) as u8).collect()).unwrap();
+            (0..2048).map(|i|(i%2) as u16).collect()).unwrap();
         for turn in 0..24 {
             let p=Pose::new([26,-60,14],turn,true).unwrap().with_span(c.span);
             let blocks=c.cells(p).map(|(pos,_)|(pos,1)).collect::<Vec<_>>();
@@ -334,5 +420,63 @@ mod tests {
             h.replay(&mut w,B,1,Operation::Redo).unwrap();
             assert_eq!(w.data,placed);
         }
+    }
+
+    #[test]
+    fn many_ticks_form_one_edit_with_no_partial_write_on_late_obstacle() {
+        let mut h=Journal::default();
+        let mut w=Map::default();
+        let blocks=(0..20000).map(|i|([i%200,63,i/200],1)).collect::<Vec<_>>();
+        w.data.insert(blocks.last().unwrap().0,9);
+        let initial=w.data.clone();
+        let run=|w:&mut Map,h:&mut Journal,op:Operation|{
+            let mut task=Task::new(h,op,1,blocks.clone(),vec![]).unwrap();
+            let mut ticks=0;
+            loop {
+                let before=w.writes;
+                let x=task.step(h,w,B,137);
+                assert!(w.writes-before<=35);
+                ticks+=1;
+                if !matches!(x,Ok(None)){assert!(ticks>100);return x;}
+                assert!(ticks<3000);
+            }
+        };
+        w.data.insert(blocks.last().unwrap().0,3);
+        assert!(matches!(run(&mut w,&mut h,Operation::Place),Err(Failure::Obstacle(_))));
+        assert_eq!(w.writes,0);
+        w.data=initial.clone();
+        w.fail=vec![7001];
+        assert!(matches!(run(&mut w,&mut h,Operation::Place),Err(Failure::Reverted(_))));
+        assert_eq!(w.data,initial);
+        run(&mut w,&mut h,Operation::Place).unwrap();
+        assert_eq!((w.data.len(),h.done.len()),(20000,1));
+        run(&mut w,&mut h,Operation::Undo).unwrap();
+        assert_eq!(w.data,initial);
+        run(&mut w,&mut h,Operation::Redo).unwrap();
+        assert_eq!(w.data.len(),20000);
+    }
+    #[test]
+    fn history_only_removes_created_entities_and_rebinds_on_redo(){
+        struct Entities(u128,BTreeMap<u128,Actor>);
+        impl World<u8> for Entities {
+            fn read(&self,_:Pos)->Option<u8>{Some(0)}
+            fn air(&self,v:u8)->bool{v==0}
+            fn set(&mut self,_:Pos,_:u8)->bool{panic!()}
+            fn spawn(&mut self,a:&Actor)->Option<u128>{self.0+=1;self.1.insert(self.0,a.clone());Some(self.0)}
+            fn remove(&mut self,id:u128)->bool{self.1.remove(&id).is_some()}
+        }
+        let a=Actor{kind:"minecraft:pig".into(),pos:[0.;3],rot:[10.,0.],flags:0,pose:None};
+        let mut w=Entities(8,BTreeMap::from([(8,a.clone())]));
+        let mut h=Journal::default();
+        let mut task=Task::new(&h,Operation::Place,1,vec![],vec![a]).unwrap();
+        assert!(task.step(&mut h,&mut w,B,500).unwrap().is_some());
+        w.1.get_mut(&9).unwrap().pos=[11.,2.,7.];
+        h.replay(&mut w,B,1,Operation::Undo).unwrap();
+        assert_eq!(w.1.len(),1);
+        assert!(w.1.contains_key(&8));
+        h.replay(&mut w,B,1,Operation::Redo).unwrap();
+        assert_eq!(w.1[&10].pos,[0.;3]);
+        h.replay(&mut w,B,1,Operation::Undo).unwrap();
+        assert_eq!(w.1.len(),1);
     }
 }

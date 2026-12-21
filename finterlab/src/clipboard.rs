@@ -12,44 +12,69 @@ fn allowed(host:&dyn Host,state:BlockState)->Result<(),String> {
     Ok(())
 }
 
-pub fn capture(host:&dyn ClientHost,a:Pos,b:Pos)->Result<Blueprint,String> {
-    let (min,span)=blueprint::corners(a,b)?;
-    let level=host.client_session().client_level().ok_or("Entra en un mundo local.")?;
-    let n=blueprint::volume(span)?;
-    let mut cache=HashMap::new();
-    let mut data=Vec::with_capacity(n);
-    let mut palette=Vec::new();
-    let mut solids=0;
-    for i in 0..n {
-        let rel=blueprint::local(span,i);
-        let pos=std::array::from_fn(|j|min[j]+rel[j]);
-        // Vanilla may report air for missing chunks. Probe each intersected
-        // chunk at the lowest and highest layer before accepting such reads.
-        if (rel[0]==0 || pos[0].rem_euclid(16)==0) && (rel[2]==0 || pos[2].rem_euclid(16)==0)
-            && (rel[1]==0 || rel[1]==span[1]-1) && !level.is_loaded(host,pos) {
-            return Err(format!("Zona sin cargar en {pos:?}."));
-        }
-        let state=level.block_state(host,pos).ok_or_else(||format!("Zona sin cargar en {pos:?}."))?;
-        // Resolve each distinct local state once. The cuboid stores bytes,
-        // including air, without allocating a string for every voxel.
-        let id=match cache.entry(state) {
-            std::collections::hash_map::Entry::Occupied(e)=>*e.get(),
-            std::collections::hash_map::Entry::Vacant(e)=>{
-                let name=host.block_state_string(state).ok_or("Estado desconocido.")?;
-                let index=if blueprint::air(&name) {0} else {
-                    if palette.len()==blueprint::STATES {return Err(blueprint::LIMIT.into());}
-                    allowed(host,state)?;
-                    palette.push(name);
-                    palette.len() as u8
-                };
-                *e.insert(index)
-            }
-        };
-        if id!=0 {solids+=1;}
-        if solids>blueprint::SOLIDS {return Err(blueprint::LIMIT.into());}
-        data.push(id);
+pub struct Capture {
+    min:Pos,span:Pos,
+    cache:HashMap<BlockState,u16>,
+    palette:Vec<String>,
+    data:Vec<u16>,
+}
+impl Capture {
+    pub fn new(a:Pos,b:Pos)->Result<Self,String>{
+        let (min,span)=blueprint::corners(a,b)?;
+        Ok(Self{min,span,cache:HashMap::new(),palette:vec![],data:vec![]})
     }
-    Blueprint::new(span,palette,data).map_err(Into::into)
+    pub fn step(&mut self,host:&dyn ClientHost)->Result<Option<Blueprint>,String>{
+        let level=host.client_session().client_level().ok_or("Entra en un mundo local.")?;
+        let Self{min,span,cache,palette,data}=self;
+        let n=blueprint::volume(*span)?;
+        let end=(data.len()+4096).min(n);
+        data.try_reserve(end-data.len()).map_err(|_|blueprint::LIMIT)?;
+        for i in data.len()..end {
+            let rel=blueprint::local(*span,i);
+            let pos=std::array::from_fn(|j|min[j]+rel[j]);
+            if (i%4096==0 || (rel[0]==0 || pos[0].rem_euclid(16)==0) &&
+               (rel[2]==0 || pos[2].rem_euclid(16)==0)) && !level.is_loaded(host,pos) {
+                return Err(format!("Zona sin cargar en {pos:?}."));
+            }
+            let state=level.block_state(host,pos).ok_or_else(||format!("Zona sin cargar en {pos:?}."))?;
+            let id=match cache.entry(state) {
+                std::collections::hash_map::Entry::Occupied(e)=>*e.get(),
+                std::collections::hash_map::Entry::Vacant(e)=>{
+                    let name=host.block_state_string(state).ok_or("Estado desconocido.")?;
+                    let index=if blueprint::air(&name){0}else{
+                        allowed(host,state)?;
+                        palette.push(name);
+                        u16::try_from(palette.len()).map_err(|_|"Demasiados materiales diferentes.")?
+                    };
+                    *e.insert(index)
+                }
+            };
+            data.push(id);
+        }
+        if data.len()<n{return Ok(None);}
+        let low=min.map(f64::from);
+        let high=std::array::from_fn(|i|low[i]+span[i] as f64);
+        let mut actors=Vec::new();
+        let mut omitted=0;
+        for e in level.entities_in(host,low,high).ok_or("No se pudieron comprobar las entidades.")? {
+            let Some(world)=e.position(host) else {continue};
+            if !(0..3).all(|i|(low[i]..high[i]).contains(&world[i])) {continue;}
+            let Some(kind)=e.kind(host).map(|k|k.id(host)) else {continue};
+            if kind=="minecraft:player" {continue;}
+            if !blueprint::Actor::supported(&kind){omitted+=1;continue;}
+            let mut flags=0;
+            if let Some(f)=e.armor_stand_flags(host) {
+                flags=u8::from(f.small)|(u8::from(f.show_arms)<<1)|(u8::from(!f.show_base_plate)<<2)|(u8::from(f.marker)<<3);
+            }
+            if e.no_gravity(host)==Some(true){flags|=16;}
+            if e.is_invisible(host)==Some(true){flags|=32;}
+            if e.is_silent(host)==Some(true){flags|=128;}
+            let pose=e.armor_stand_pose(host).map(|p|[p.head,p.body,p.left_arm,p.right_arm,p.left_leg,p.right_leg]);
+            let pos=std::array::from_fn(|i|world[i]-low[i]);
+            actors.push(blueprint::Actor{kind,pos,rot:e.rotation(host).unwrap_or_default(),flags,pose});
+        }
+        Ok(Some(Blueprint::build(*span,std::mem::take(palette),std::mem::take(data),actors,omitted)?))
+    }
 }
 
 // A tilt can turn a vertical log sideways, but a sideways door has no valid state.
@@ -103,10 +128,10 @@ pub fn oriented(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Blueprint,String>
     let result=clip.oriented(p,names)?;
     let mut seen=std::collections::HashSet::new();
     if result.palette.iter().all(|s|seen.insert(s.as_str())) {return Ok(result);}
-    let names=result.data.iter().map(|&i|if i==0 {"minecraft:air".into()} else {
-        result.palette[usize::from(i)-1].clone()
-    }).collect();
-    Blueprint::from_names(result.span,names).map_err(Into::into)
+    let names=result.data.iter().map(|&i|Ok(if i==0 {"minecraft:air"} else {
+        result.palette[usize::from(i)-1].as_str()
+    }));
+    Blueprint::indexed(result.span,names,result.actors,result.omitted).map_err(Into::into)
 }
 
 fn path(name:&str)->Result<ConfigPath,String> {ConfigPath::new(name).map_err(|e|e.to_string())}
@@ -152,7 +177,7 @@ pub fn read_plan(host:&dyn Host,name:&str,lite:bool)->Result<Blueprint,String> {
     let files=host.data_files();
     let stat=files.stat(&file).map_err(|e|e.to_string())?
         .ok_or_else(||format!("Falta horizon-mod-data/finterlab/{name}"))?;
-    if stat.len>format::FILE_MAX as u64 {return Err("El archivo supera 128 KiB.".into());}
+    if stat.len>format::FILE_MAX as u64 {return Err("El archivo supera 16 MiB.".into());}
     let bytes=files.read(&file).map_err(|e|e.to_string())?;
     let clip=format::decode(&bytes,lite)?;
     oriented(host,&clip,Pose::new([0;3],0,false).unwrap())

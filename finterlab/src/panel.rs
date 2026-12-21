@@ -107,6 +107,9 @@ impl Ui<'_> {
         self.button([ax+aw-15.,ay+(ah-18.)/2.,14.,18.],">",View(1),TILE);
         let [a,b,c]=clip.span;
         let count=if w<155. {format!("{} bl.",clip.count)}else{format!("{} bloques",clip.count)};
+        if !clip.actors.is_empty() || clip.omitted>0 {
+            self.label(&format!("{} ent. · {} omitidas",clip.actors.len(),clip.omitted),[ax,ay+2.,aw,12.],LILAC,true);
+        }
         self.label(&format!("{a}×{b}×{c}  ·  {count}"),[x,y+h-17.,w,17.],LILAC,true);
     }
     fn placeholder(&mut self,[x,y,w,h]:Rect,headline:&str,hint:&str) {

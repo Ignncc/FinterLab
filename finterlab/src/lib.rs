@@ -23,7 +23,7 @@ use mod_api::{
 use scene::{Tool, Action, Mode, Ray, Scene, AXES, MODES, CONTROLS, Operation, Pos};
 use render::{MODELS, Palette, Report};
 
-const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\nR · Anillos   V · Mover   Enter · Colocar en el mundo\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab check · place (coloca bloques reales) · undo · redo";
+const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\nR · Anillos   V · Mover   Enter · Colocar en el mundo\nCtrl+Z · Deshacer   Ctrl+Y · Rehacer\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab check · place (coloca bloques reales) · undo · redo";
 
 fn line(message:String)->Text {
     let mut text=Text::literal(format!("FinterLab · {message}"));
@@ -35,6 +35,7 @@ const MIDDLE:i32=2;
 #[derive(Default)]
 struct State {
     keys:shortcuts::Keyboard,
+    capture:Option<clipboard::Capture>,
     scratch:Vec<mod_api::ModelInstance>,
     palette: Palette,
     corners:[Option<Pos>;2],
@@ -60,6 +61,7 @@ impl State {
     fn clear(&mut self) {
         self.invalidate();
         self.keys.suspend();
+        self.capture=None;
         self.mode=None;
         self.preview=None;
         self.corners=[None,None];
@@ -70,7 +72,7 @@ impl State {
     fn prepare(&mut self,op:Operation)->Result<(Option<scene::Pose>,i64),String> {
         let pose=if matches!(op,Operation::Place|Operation::Check) {
             if let Some(e)=self.preview.as_ref().and_then(|v|v.error.clone()) {return Err(e);}
-            let valid=self.mode.is_some_and(Mode::models) && self.report.copies==self.expected() && !self.report.incompatible
+            let valid=self.mode.is_some_and(Mode::models) && self.report.copies+self.report.sampled==self.expected() && !self.report.incompatible
                 && !self.report.no_camera && self.report.frames>0;
             let snapshot=self.scene.filter(|s|valid && !s.dragging()).and_then(|s|s.pose())
                 .ok_or("Usa /flab all y suelta el control cuando veas el plano completo.")?;
@@ -172,7 +174,11 @@ impl FinterLab {
                 let [Some(a),Some(b)]=self.state().corners else {
                     return Err("Marca dos esquinas con /flab pos1 y /flab pos2.".into());
                 };
-                Arc::new(clipboard::capture(host,a,b)?)
+                let mut job=clipboard::Capture::new(a,b)?;
+                if let Some(result)=job.step(host)? {Arc::new(result)} else {
+                    self.state().capture=Some(job);
+                    return Ok("Copiando por partes. Conserva la zona cargada.".into());
+                }
             }
             Tool::Paste=>self.state().clip.clone().ok_or("Copia o carga un plano primero.")?,
             Tool::Demo=>{
@@ -207,8 +213,10 @@ impl FinterLab {
             Tool::Import(n,lite)=>format!("{n}.{}",if lite {"litematic"}else{"schem"}),
             _=>"Mi copia".to_owned(),
         };
+        let actors=clip.actors.len();
+        let omitted=clip.omitted;
         self.show_clip(clip,name);
-        Ok(format!("Plano · {w}×{h}×{d} · {count} bloques · F8 para guardar o colocar"))
+        Ok(format!("Plano · {w}×{h}×{d} · {count} bloques · {actors} entidades · {omitted} omitidas · F8"))
     }
 
     fn show_clip(&self,clip:Arc<blueprint::Blueprint>,name:String) {
@@ -240,6 +248,11 @@ impl Hooks for FinterLab {
         bridge::register(r,self.inner.clone());
     }
 
+    fn server_tick(&self,host:&mut dyn ServerHost,event:&mut mod_api::ServerTickEvent<'_>) {
+        if matches!(event.phase,mod_api::ServerTickPhase::ServerTickEnd{world_running:true,..}) {
+            bridge::tick(host);
+        }
+    }
     fn player_logged_out(&self,_:&mut dyn ServerHost,event:&mut PlayerLoggedOutEvent<'_>) {
         bridge::logout(event.player);
     }
@@ -292,6 +305,7 @@ impl Hooks for FinterLab {
     }
 
     fn client_level_unload(&self,_:&mut dyn ClientHost,_:&mut ClientLevelUnloadEvent<'_>) {
+        bridge::reset_upload();
         *self.desk()=shelf::Desk::default();
         let mut state=self.state();
         state.clear();
@@ -311,13 +325,19 @@ impl Hooks for FinterLab {
             self.desk().open=5;
             return;
         }
-        let place={
+        let operation={
             let mut state=self.state();
             let Some(action)=state.keys.press(event.key,event.action,event.modifiers,true) else {return};
-            state.shortcut(action)
+            if state.scene.is_some_and(|s|s.dragging()) {return;}
+            match action {
+                shortcuts::Shortcut::Undo=>Operation::Undo,
+                shortcuts::Shortcut::Redo=>Operation::Redo,
+                _ if state.shortcut(action)=>Operation::Place,
+                _=>return,
+            }
         };
-        if place {
-            if let Err(message)=self.request(host,Operation::Place) {
+        {
+            if let Err(message)=self.request(host,operation) {
                 let _=host.chat_line(line(message));
             }
         }
@@ -325,6 +345,19 @@ impl Hooks for FinterLab {
 
     fn client_tick_pre(&self,host:&mut dyn ClientHost,_:&mut ClientTickPreEvent) {
         self.tick_library(host);
+        bridge::pump(host);
+        let pending=self.state().capture.take();
+        if let Some(mut job)=pending {
+            match job.step(host) {
+                Ok(None)=>self.state().capture=Some(job),
+                Ok(Some(c))=>{
+                    let msg=format!("Copia lista · {} bloques · {} entidades · {} omitidas.",c.count,c.actors.len(),c.omitted);
+                    self.show_clip(Arc::new(c),"Mi copia".into());
+                    let _=host.chat_line(line(msg));
+                }
+                Err(e)=>{let _=host.chat_line(line(e));}
+            }
+        }
     }
 
     fn screen_render_post(&self,host:&dyn ClientHost,event:&mut ScreenRenderPostEvent<'_>) {
@@ -382,7 +415,20 @@ impl Hooks for FinterLab {
     }
 
     fn submit_custom_geometry(&self,host:&dyn ClientHost,event:&mut SubmitCustomGeometryEvent<'_>) {
-        let Some(mode)=self.state().mode else {return};
+        // The placement acknowledgement clears the ghost. Keep history keys
+        // armed on ordinary world frames even when there is no active scene.
+        let playing=host.playing() && host.mouse_grabbed() && host.mod_screen().is_none()
+            && host.window_focused() && self.desk().open==0;
+        let configure=playing && self.state().keys.bindings.is_none();
+        let bindings=configure.then(||shortcuts::Bindings::read(host));
+        let mode={
+            let mut state=self.state();
+            if let Some(bindings)=bindings {state.keys.configure(bindings);}
+            if !playing {state.keys.suspend();}
+            state.keys.armed=playing;
+            state.mode
+        };
+        let Some(mode)=mode else {return};
         let ray=host.camera().and_then(|cam|Ray::from_view(event.view.camera,&cam.view));
         let Some(ray)=ray else {
             let mut state=self.state();
@@ -391,11 +437,7 @@ impl Hooks for FinterLab {
             state.report.no_camera=true;
             return;
         };
-        let playing=host.playing() && host.mouse_grabbed() && host.mod_screen().is_none()
-            && host.window_focused() && self.desk().open==0;
         let interactive=mode.axes() && playing;
-        let configure=playing && self.state().keys.bindings.is_none();
-        let bindings=configure.then(||shortcuts::Bindings::read(host));
         // No host calls while the state mutex is held.
         let (scene,palette,frames,blocked,clip,cache,serial,mut scratch)={
             let mut state=self.state();
@@ -421,20 +463,16 @@ impl Hooks for FinterLab {
         let mut state=self.state();
         state.scratch=scratch;
         if state.serial==serial {
-            if playing {
-                if let Some(bindings)=bindings {state.keys.configure(bindings);}
-                state.keys.armed=true;
-            } else {state.keys.suspend();}
             state.report=next;
             state.preview=view;
         }
     }
 
     fn render_gui_post(&self,host:&dyn ClientHost,event:&mut RenderGuiPostEvent<'_>) {
-        let (mode,scene,report,expected,second,hints)={
+        let (mode,scene,report,expected,second,hints,actors,omitted)={
             let state=self.state();
             let Some(mode)=state.mode else {return};
-            (mode,state.scene,state.report,state.expected(),state.corners[1].is_some(),state.keys.hints.clone())
+            (mode,state.scene,state.report,state.expected(),state.corners[1].is_some(),state.keys.hints.clone(),state.active().map_or(0,|c|c.actors.len()),state.active().map_or(0,|c|c.omitted))
         };
         if !host.playing() || host.mod_screen()==Some(shelf::ID) {return;}
         let draw=&mut *event.draw;
@@ -468,6 +506,8 @@ impl Hooks for FinterLab {
             } else if mode.models() {
                 format!("{}  ·  {}/{} bloques",mode.label(),report.copies,expected)
             } else {mode.label().to_string()};
+            let suffix=if report.sampled>0 {format!("Vista reducida · {expected} bloques")}else{suffix};
+            let suffix=if actors+omitted>0 {format!("{suffix} · {actors} ent. · {omitted} omitidas")}else{suffix};
             let suffix=if report.approximate>0 {
                 format!("{suffix} · {} aprox.",report.approximate)
             } else {suffix};
