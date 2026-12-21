@@ -1,51 +1,51 @@
-# FinterLab 0.3.0 · Visual & Gizmo Update
+# FinterLab 0.4.0 · Blueprints Update
 
-Experimento independiente para Horizon Nightly `c666da0`. Incluye tres anillos de rotación y un ajuste visual para reducir el parpadeo cuando coinciden bloques reales y fantasma. Solo se usa el arco de prueba de 15 bloques.
+Copia una construcción de tu mundo, ajústala como fantasma y guárdala para reutilizarla en otra partida. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, sustituye el archivo anterior de FinterLab por `finterlab-0.3.0.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior. Deja intacto el `.hmod`. Para colocar bloques, entra en una copia de un mundo de un jugador en creativo.
+Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.4.0.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador en creativo.
 
-## Girar con el mouse
+## Tu primera copia
 
-1. Mira al horizonte y escribe `/flab rings`. Si ya tienes el arco en pantalla, conservará su posición y orientación. El aro rojo gira en X, el verde en Y y el azul en Z.
-2. Apunta a un tramo del aro hasta que se ponga amarillo. Un clic con el botón central de la rueda gira 90°. También puedes mantenerlo pulsado y mover la mira siguiendo el aro en cualquiera de los dos sentidos. El indicador muestra el giro en pasos de 90°. Suelta el botón para conservarlo en la vista previa.
-3. Si los aros se cruzan, aísla uno con `/flab rings y`, `/flab rings x` o `/flab rings z`. Para arrastrar con precisión, mira el aro de frente. Para volver a mover el arco con las flechas, usa `/flab all` o `/flab rings off`.
-4. Usa `/flab check` para comprobar el espacio. **Solo `/flab place` coloca el arco nuevo.** Puedes quitarlo con `/flab undo` y recuperarlo con `/flab redo`.
+1. Construye una L de piedra y añade un tronco horizontal en un extremo. Apunta a un bloque de una esquina y escribe `/flab pos1`. El marco marca ese bloque.
+2. Apunta a la esquina opuesta y usa `/flab pos2`. El marco incluye las dos esquinas. Comprueba las dimensiones en pantalla.
+3. Usa `/flab copy`. Aparecerá una copia translúcida frente a ti con las flechas XYZ. Mantén el botón central sobre una flecha y desplaza la mira para moverla.
+4. Escribe `/flab rings y`. Cuando el aro verde se ilumine, haz clic con el botón central para girar 90°. También puedes arrastrar siguiendo el aro. Usa `/flab all` para volver a las flechas.
+5. Guarda el giro con `/flab save 1`. Usa `/flab check` para revisar el destino. Si hay un obstáculo, se marcará en rojo. Solo `/flab place` coloca la copia. Prueba `/flab undo` y `/flab redo`.
+6. Abre otro mundo en creativo y usa `/flab load 1`. Comprueba la orientación de la L y del tronco. Los huecos del plano dejan intactos los bloques del destino.
 
-Los anillos giran sobre los ejes del mundo. El texto de orientación resume la posición final con un giro en Y y, si hace falta, una inclinación. Cuando se intercambian dimensiones pares e impares, el centro geométrico puede cambiar medio bloque para mantener cada pieza sobre la cuadrícula. Cuatro giros en el mismo eje recuperan el origen exacto.
+## Planos y archivos
 
-## Pruebas de esta versión
+Hay nueve ranuras compartidas entre mundos de la misma instancia. Cambia el 1 de los comandos por cualquier número del 1 al 9. La carpeta es `horizon-mod-data/finterlab/` dentro de la carpeta de juego de la instancia.
 
-| Prueba | Qué mirar |
+| Comando | Qué hace |
 | --- | --- |
-| Superficies coincidentes | Haz coincidir un bloque de tierra con un pie del arco. Compara `/flab ghost`, `/flab faces`, `/flab box` y `/flab all`. Camina a su alrededor y aléjate. Busca parpadeos, rayas o rendijas entre piezas. |
-| Profundidad | Mira el arco desde detrás de una pared sólida y asómate por el borde. La pared debería ocultar la parte de la vista previa que queda detrás. |
-| Giros y reflejos | Prueba cuatro clics en un aro, un arrastre en sentido contrario y `/flab flip x`. El oro marca una esquina y los dos troncos deben apuntar a lo largo de la viga, también cuando queda vertical. |
-| Colocación | Deja un bloque bajo una pieza fantasma. El primer obstáculo debe quedar marcado en rojo al comprobar y la colocación debe detenerse. Despeja la zona y comprueba que el arco coincide con la vista al colocarlo. |
-| Historial | Deshaz y rehace una colocación inclinada. Si cambias una pieza a mano, debe conservarse al deshacer las demás. |
+| `/flab slots` | Muestra las ranuras ocupadas. |
+| `/flab save 1` | Guarda la orientación visible en `slot-1.schem` en formato Sponge v3. Sin vista activa guarda la copia original. |
+| `/flab overwrite 1` | Permite reemplazar el plano de esa ranura. |
+| `/flab load 1` | Recupera el plano guardado como fantasma. |
+| `/flab import schem 1` | Abre `1.schem` en formato Sponge v2 o v3. |
+| `/flab import litematic 1` | Abre `1.litematic` de una sola región. |
 
-La separación de profundidad se aplica al dibujo de cada capa respecto a la cámara. Las coordenadas reales del arco, los huecos y la detección de obstáculos se calculan siempre con bloques enteros. Si ves parpadeo, indica el modo y la distancia aproximada junto a una captura de `/flab status`.
+Para importar, coloca una copia del archivo con ese nombre en la carpeta indicada. Puedes guardar el resultado en una ranura. La importación conserva los bloques y sus estados compatibles con el registro actual. Omite el origen absoluto, biomas, metadatos y puntos de anclaje del archivo. El contenido reaparece frente a ti. Para exportar, copia el archivo `slot-1.schem` fuera de esa carpeta.
 
-## Comandos
+## Controles
 
 | Comando | Función |
 | --- | --- |
-| `/flab all` | Arco translúcido, caras, bordes y flechas XYZ. Mantén pulsado el botón central sobre una flecha para mover. |
-| `/flab rings` | Arco, contorno y tres anillos. Acepta `x`, `y`, `z` y `off`. |
-| `/flab ghost` · `/flab solid` | Arco translúcido u opaco. Puedes atravesar ambas vistas. |
-| `/flab box` · `/flab faces` · `/flab gizmo` | Solo bordes, caras o flechas con bordes. |
-| `/flab rotate 90` · `/flab rotate x 90` | Gira en Y por defecto o en el eje X, Y o Z que indiques. Admite 90°, 180° y 270°. |
-| `/flab flip x` · `/flab flip z` | Refleja la vista en X o Z. |
-| `/flab move up` | Desplaza un bloque. También admite `down`, `east`, `west`, `north` y `south`. |
-| `/flab here` | Reinicia la posición y orientación frente a la cámara. |
-| `/flab check` | Comprueba el espacio sin escribir. Es opcional y se repite al colocar. |
-| `/flab place` | Coloca las piezas faltantes del arco visible. Solo ocupa aire. |
-| `/flab undo` · `/flab redo` | Deshace o repite una colocación de FinterLab. |
-| `/flab clear` · `/flab status` | Quita la vista o consulta el origen, los modelos y los errores de dibujo. |
+| `/flab paste` | Recupera el fantasma original frente a ti, también después de colocar. |
+| `/flab demo` | Muestra el arco de prueba. Vuelve a tu plano con `/flab paste`. |
+| `/flab here` · `/flab clear` | Recentra con la orientación inicial o quita la vista y las esquinas. Conservas la copia en memoria hasta salir del mundo. |
+| `/flab rings` | Anillos rojo X, verde Y y azul Z. Admite `x`, `y`, `z` y `off`. |
+| `/flab rotate y 90` · `/flab flip x` | Giro de 90, 180 o 270 grados en X, Y o Z. Reflejo en X o Z. |
+| `/flab move up` | Un bloque por paso. Admite `down`, `east`, `west`, `north` y `south`. |
+| `/flab all` · `/flab ghost` · `/flab solid` | Vista completa, translúcida u opaca. |
+| `/flab gizmo` · `/flab box` · `/flab faces` | Ejes, bordes o caras. Vuelve a la vista completa antes de colocar. |
+| `/flab status` · `/flab help` | Diagnóstico de la vista y ayuda. |
 
 ## Límites del experimento
 
-La edición y la comprobación requieren al dueño del mundo en creativo, sin otros jugadores y a un máximo de 64 bloques de cada pieza. Se comprueban el borde, la altura, los bloques cargados y la caja del jugador. Elige un área sin criaturas ni mecanismos.
-
-El servidor integrado reconstruye el arco de 15 piezas. Los huecos y los bloques idénticos quedan intactos. Se guardan hasta ocho colocaciones durante la sesión. Una colocación nueva descarta los pasos pendientes de rehacer. Regresa a la dimensión de la última colocación para deshacerla. Al salir se pierde el historial y se conservan los bloques reales. Si falla una escritura se intenta restaurar la zona y se avisa si queda alguna pieza sin recuperar.
-
-El mod funciona por separado de FinterEdit. Los modelos usan los recursos activos del juego. La validación automática cubre las transformaciones, las entradas del mouse y los cambios en un mundo simulado. Para evaluar el parpadeo en pantalla se necesita Horizon en ejecución.
+- Hasta 32 bloques por eje, 1.024 celdas contando el aire, 512 bloques ocupados y 48 estados distintos. Archivos de hasta 128 KiB y hasta 256 KiB descomprimidos.
+- Solo se copian bloques. Los animales y otras entidades del mundo quedan fuera. Se rechazan bloques con datos adicionales como cofres y carteles, archivos con entidades o eventos pendientes y materiales que faltan en el registro local.
+- Para escaleras y otros bloques direccionales usa Y. Las inclinaciones X y Z admiten cubos simples y troncos. Si una propiedad es incompatible, vuelve a `/flab paste`.
+- El HUD indica cuántos bloques usan una representación aproximada, por ejemplo una escalera de esquina o un cubo de color para un modelo ausente. Al colocar se usa el estado registrado en Horizon.
+- Se comprueba cada destino a menos de 64 bloques, dentro del mundo, en zona cargada y fuera del jugador. Un bloque diferente detiene la operación. Los que ya coinciden quedan fuera del historial. Solo edita el dueño en creativo sin otros jugadores. Hay ocho pasos de historial en la sesión. Las modificaciones manuales posteriores se respetan al deshacer.

@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.3.0"
-description = "Visual & Gizmo Update - Rotate the preview with XYZ rings and reduce flicker on overlapping faces. Try /flab rings."
+version = "0.4.0"
+description = "Blueprints Update · Copia construcciones, gira la vista previa y guarda tus planos. Empieza con /flab pos1."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

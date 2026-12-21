@@ -13,17 +13,17 @@ pub const MODES: [(&str, Mode); 10] = [
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Mode { Ghost, Solid, Box, Faces, Gizmo, All, Rings(Option<usize>) }
+pub enum Mode { Ghost, Solid, Box, Faces, Gizmo, All, Selection, Rings(Option<usize>) }
 impl Mode {
     pub fn models(self) -> bool { matches!(self, Self::Ghost | Self::Solid | Self::All | Self::Rings(_)) }
-    pub fn edges(self) -> bool { matches!(self, Self::Box | Self::Gizmo | Self::All | Self::Rings(_)) }
+    pub fn edges(self) -> bool { matches!(self, Self::Box | Self::Selection | Self::Gizmo | Self::All | Self::Rings(_)) }
     pub fn faces(self) -> bool { matches!(self, Self::Faces | Self::All) }
     pub fn axes(self) -> bool { matches!(self, Self::Gizmo | Self::All | Self::Rings(_)) }
     pub fn label(self) -> &'static str {
         match self {
             Self::Ghost => "Fantasma", Self::Solid => "Opaco", Self::Box => "Bordes",
             Self::Faces => "Caras", Self::Gizmo => "Ejes", Self::All => "Conjunto",
-            Self::Rings(_) => "Anillos",
+            Self::Rings(_) => "Anillos", Self::Selection => "Selección",
         }
     }
 }
@@ -34,10 +34,19 @@ pub enum Operation { Check, Place, Undo, Redo }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Show(Mode), Here, Clear, Status, Help, Rotate(u8), Turn(usize,u8), Flip(usize),
-    Move(usize, i32), Request(Operation),
+    Move(usize, i32), Request(Operation), Library(Tool),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Corner(usize), Copy, Paste, Demo, Slots, Save(u8,bool), Load(u8), Import(u8,bool),
+}
+pub const FILE_COMMANDS:[&str;5]=["save","overwrite","load","import schem","import litematic"];
+
 pub const CONTROLS: &[(&str, Action)] = &[
+    ("pos1",Action::Library(Tool::Corner(0))), ("pos2",Action::Library(Tool::Corner(1))),
+    ("copy",Action::Library(Tool::Copy)), ("paste",Action::Library(Tool::Paste)),
+    ("demo",Action::Library(Tool::Demo)), ("slots",Action::Library(Tool::Slots)),
     ("clear", Action::Clear), ("here", Action::Here), ("status", Action::Status),
     ("help", Action::Help), ("rotate", Action::Rotate(1)), ("rotate 90", Action::Rotate(1)),
     ("rotate 180", Action::Rotate(2)), ("rotate 270", Action::Rotate(3)),
@@ -57,6 +66,19 @@ pub fn parse(command: &str) -> Option<Action> {
     let mut words = command.split_whitespace();
     if words.next()? != "flab" { return None; }
     let args = words.collect::<Vec<_>>().join(" ");
+    if let Some((name,id))=args.rsplit_once(' ') {
+        if id.len()==1 && matches!(id.as_bytes()[0],b'1'..=b'9') {
+            let n=id.as_bytes()[0]-b'0';
+            return Some(match name {
+                "save"=>Action::Library(Tool::Save(n,false)),
+                "overwrite"=>Action::Library(Tool::Save(n,true)),
+                "load"=>Action::Library(Tool::Load(n)),
+                "import schem"=>Action::Library(Tool::Import(n,false)),
+                "import litematic"=>Action::Library(Tool::Import(n,true)),
+                _=>Action::Help,
+            });
+        }
+    }
     Some(CONTROLS.iter().find(|(name,_)| *name == args).map(|&(_,action)| action)
         .or_else(|| MODES.iter().find(|(name,_)| *name == args).map(|&(_,m)| Action::Show(m)))
         .unwrap_or(Action::Help))
@@ -89,8 +111,11 @@ fn basis(code:u8, mirrored:bool)->[i8;3] {
     rotate_rows(rotate_rows(local,1,code%4),axis,steps)
 }
 
-fn extent(turn:u8)->V {
-    basis(turn,false).map(|r|f64::from(EXTENTS[r.unsigned_abs() as usize-1]))
+#[cfg(test)]
+fn extent(turn:u8)->V { size_for(turn,EXTENTS) }
+
+fn size_for(turn:u8,span:Pos)->V {
+    basis(turn,false).map(|r|f64::from(span[r.unsigned_abs() as usize-1]))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +123,7 @@ pub struct Pose {
     pub min: Pos,
     pub turn: u8,
     pub mirrored: bool,
+    pub span: Pos,
 }
 
 impl Pose {
@@ -105,7 +131,24 @@ impl Pose {
         if !(0..24).contains(&turn) || !(-30_000_000..30_000_000).contains(&x)
             || !(-30_000_000..30_000_000).contains(&z)
             || !(-20_000_000..20_000_000).contains(&y) { return None; }
-        Some(Self { min:[x,y,z], turn:turn as u8, mirrored })
+        Some(Self { min:[x,y,z], turn:turn as u8, mirrored, span:EXTENTS })
+    }
+
+    pub fn with_span(mut self,span:Pos)->Self {self.span=span;self}
+
+    pub fn output_size(self)->Pos {size_for(self.turn,self.span).map(|n|n as i32)}
+
+    pub fn remap(self,local:Pos)->Pos {
+        let rows=basis(self.turn,self.mirrored);
+        std::array::from_fn(|i|{
+            let j=rows[i].unsigned_abs() as usize-1;
+            self.min[i]+if rows[i]>0 {local[j]} else {self.span[j]-1-local[j]}
+        })
+    }
+
+    pub fn mapped_axis(self,axis:usize)->usize {
+        let rows=basis(self.turn,false);
+        rows.iter().position(|r|r.unsigned_abs() as usize==axis+1).unwrap_or(axis)
     }
 
     pub fn log_axis(self)->usize {
@@ -114,14 +157,7 @@ impl Pose {
     }
 
     pub fn cells(self) -> [(Pos, usize); COUNT] {
-        let rows=basis(self.turn,self.mirrored);
-        ARCH.map(|(local, material)| {
-            let p=std::array::from_fn(|i| {
-                let j=rows[i].unsigned_abs() as usize-1;
-                self.min[i]+if rows[i]>0 {local[j]} else {EXTENTS[j]-1-local[j]}
-            });
-            (p,material)
-        })
+        ARCH.map(|(p,k)|(self.remap(p),k))
     }
 
     pub fn names(self) -> [&'static str; MATERIALS] {
@@ -144,10 +180,10 @@ impl Pose {
         let Some(turn)=(0..24).find(|&n|basis(n,mirrored)==rows) else {return self;};
         // Odd and even widths cannot always share an exact centre on the grid.
         // Pick the same centre cell on every turn to prevent accumulated drift.
-        let old=extent(self.turn);
-        let new=extent(turn);
+        let old=size_for(self.turn,self.span);
+        let new=size_for(turn,self.span);
         let min=std::array::from_fn(|i|self.min[i]+(old[i] as i32)/2-(new[i] as i32)/2);
-        Self::new(min,turn.into(),mirrored).unwrap_or(self)
+        Self::new(min,turn.into(),mirrored).map(|p|p.with_span(self.span)).unwrap_or(self)
     }
 }
 
@@ -212,7 +248,7 @@ pub struct Hit { pub axis: usize, along: f64 }
 pub struct Drag { hit: Hit, pivot: V }
 #[derive(Clone,Copy,Debug)]
 pub struct Scene {
-    pub min: V, turn: u8, mirrored: bool, hover: Option<Hit>, drag: Option<Drag>,
+    pub min: V, turn: u8, mirrored: bool, span:Pos, hover: Option<Hit>, drag: Option<Drag>,
     ring_hover:Option<RingHit>, pub spin:Option<Spin>,
 }
 
@@ -229,10 +265,28 @@ impl Scene {
         let base=ray.eye[1].floor()-1.0+(y.max(0.0)*6.0).round();
         let min=[mid_x-if wide_x {2.0} else {1.0},base,mid_z-if wide_x {1.0} else {2.0}];
         let turn=if wide_x { if z>=0. {0} else {2} } else if x<0. {1} else {3};
-        Self{ min, turn, mirrored:false, hover:None, drag:None, ring_hover:None, spin:None }
+        Self{ min, turn, mirrored:false, span:EXTENTS, hover:None, drag:None, ring_hover:None, spin:None }
     }
 
-    pub fn size(&self) -> V { extent(self.turn) }
+    fn from_box(min:Pos,span:Pos)->Self {
+        Self{min:min.map(f64::from),turn:0,mirrored:false,span,
+             hover:None,drag:None,ring_hover:None,spin:None}
+    }
+    pub fn selection(a:Pos,b:Pos)->Self {
+        Self::from_box(std::array::from_fn(|i|a[i].min(b[i])),
+                       std::array::from_fn(|i|(a[i]-b[i]).abs()+1))
+    }
+    pub fn for_clip(ray:Ray,span:Pos)->Self {
+        let [x,_,z]=ray.dir;
+        let len=x.hypot(z);
+        let (x,z)=if len<1e-5 {(0.,1.)} else {(x/len,z/len)};
+        let distance=8.+0.5*f64::from(span[0].max(span[2]));
+        let base=Self::in_front(ray).min[1] as i32;
+        let min=[(ray.eye[0]+x*distance).floor() as i32-span[0]/2,
+                 base,(ray.eye[2]+z*distance).floor() as i32-span[2]/2];
+        Self::from_box(min,span)
+    }
+    pub fn size(&self) -> V { size_for(self.turn,self.span) }
     pub fn pivot(&self) -> V {
         let extent=self.size();
         std::array::from_fn(|i| self.min[i]+extent[i]*0.5)
@@ -298,7 +352,7 @@ impl Scene {
 
     pub fn pose(&self) -> Option<Pose> {
         if !self.min.iter().all(|v| v.fract()==0.) { return None; }
-        Pose::new(self.min.map(|v|v as i32),self.turn.into(),self.mirrored)
+        Pose::new(self.min.map(|v|v as i32),self.turn.into(),self.mirrored).map(|p|p.with_span(self.span))
     }
     pub fn orientation(&self) -> String {
         let yaw=90*u16::from(self.turn%4);
@@ -312,6 +366,7 @@ impl Scene {
         self.min=pose.min.map(f64::from);
         self.turn=pose.turn;
         self.mirrored=pose.mirrored;
+        self.span=pose.span;
     }
 
     pub fn transform(&mut self, action:Action) {
@@ -577,5 +632,34 @@ mod tests {
             assert_eq!(p.names()[LOG],format!("minecraft:oak_log[axis={}]",AXES[a].to_lowercase()));
             assert_eq!(p.blocks().iter().map(|b|b.2.count_ones()).sum::<u32>(),28);
         }}
+    }
+
+    #[test]
+    fn arbitrary_sizes_respect_the_grid_and_have_no_drift() {
+        for span in [[1,1,1],[4,5,8],[1,4,9],[3,6,2]] {
+            for turn in 0..24 {for mirrored in [false,true] {
+                let start=Pose::new([-12,-60,34],turn,mirrored).unwrap().with_span(span);
+                let mut seen=std::collections::HashSet::new();
+                for x in 0..span[0] {for y in 0..span[1] {for z in 0..span[2] {
+                    let p=start.remap([x,y,z]);
+                    assert!(seen.insert(p));
+                    for i in 0..3 {assert!((0..start.output_size()[i]).contains(&(p[i]-start.min[i])));}
+                }}}
+                for a in 0..3 {
+                    let q=start.rotated(a,1);
+                    assert_eq!(q.rotated(a,3),start);
+                }
+            }}
+        }
+    }
+
+    #[test]
+    fn file_controls_use_fixed_slots_only() {
+        for name in FILE_COMMANDS { for i in 1..=9 {
+            assert!(matches!(parse(&format!("flab {name} {i}")),Some(Action::Library(_))));
+        }}
+        for bad in ["save 0","save 10","load -1","import schem ../x","overwrite 1 now","copy 1"] {
+            assert_eq!(parse(&format!("flab {bad}")),Some(Action::Help));
+        }
     }
 }

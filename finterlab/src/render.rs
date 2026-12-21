@@ -19,6 +19,8 @@ pub type Palette = [Option<ModelRef>;MATERIALS];
 pub struct Report {
     pub frames: u32,
     pub copies: usize,
+    pub approximate:usize,
+    pub incompatible:bool,
     pub missing: u8,
     pub rejected: u8,
     pub lines: usize,
@@ -31,7 +33,7 @@ pub struct Report {
 
 impl Report {
     pub fn failed(&self) -> bool {
-        self.no_camera || self.missing!=0 || self.rejected!=0 ||
+        self.no_camera || self.incompatible || self.missing!=0 || self.rejected!=0 ||
             self.lines_error || self.faces_error || self.text_error
     }
     pub fn details(&self) -> String {
@@ -43,6 +45,8 @@ impl Report {
             if self.missing & (1<<i)!=0 {s.push_str(&format!(" · falta {id}"));}
             if self.rejected & (1<<i)!=0 {s.push_str(&format!(" · rechazado {id}"));}
         }
+        if self.approximate>0 {s.push_str(&format!(" · {} aproximados solo en pantalla",self.approximate));}
+        if self.incompatible {s.push_str(" · vista incompleta");}
         if self.lines_error {s.push_str(" · error de bordes");}
         if self.faces_error {s.push_str(" · error de caras");}
         if self.text_error {s.push_str(" · error de etiquetas");}
@@ -113,6 +117,144 @@ fn arch(draw:&mut dyn WorldDrawContext, scene:&Scene, models:Palette, mode:Mode,
         // Ok means accepted for this view, not that any pixel was visible.
         if draw.draw_model_instances(model,&batch).is_ok() {r.copies+=batch.len();}
         else {r.rejected|=1<<index;}
+    }
+}
+
+// Register common construction models once. Never treat opaque BlockState ordinals
+// as runtime model IDs. A missing model uses a coloured visual proxy only.
+pub fn model_paths()->Vec<String> {
+    let mut paths=std::collections::BTreeSet::from(MODELS.map(str::to_owned));
+    for name in "stone cobblestone mossy_cobblestone mossy_stone_bricks cracked_stone_bricks smooth_stone bricks granite polished_granite andesite polished_andesite diorite polished_diorite bedrock dirt coarse_dirt grass_block gravel sand sandstone smooth_sandstone red_sandstone glass tinted_glass iron_block emerald_block netherite_block copper_block coal_block redstone_block lapis_block quartz_block smooth_quartz amethyst_block obsidian netherrack nether_bricks blackstone polished_blackstone basalt deepslate cobbled_deepslate deepslate_bricks deepslate_tiles tuff calcite terracotta prismarine prismarine_bricks dark_prismarine sea_lantern glowstone snow_block ice packed_ice end_stone end_stone_bricks purpur_block".split_whitespace() {
+        paths.insert(format!("minecraft:block/{name}"));
+    }
+    for base in ["oak","spruce","birch","jungle","acacia","dark_oak","cherry","mangrove","pale_oak"] {
+        for suffix in ["planks","log","stairs","slab","slab_top","leaves"] {
+            paths.insert(format!("minecraft:block/{base}_{suffix}"));
+        }
+        paths.insert(format!("minecraft:block/stripped_{base}_log"));
+    }
+    for base in ["stone","cobblestone","stone_brick","brick","quartz","sandstone",
+                 "nether_brick","deepslate_brick","deepslate_tile","cobbled_deepslate"] {
+        for suffix in ["stairs","slab","slab_top"] {
+            paths.insert(format!("minecraft:block/{base}_{suffix}"));
+        }
+    }
+    for dye in ["white","light_gray","gray","black","brown","red","orange","yellow","lime",
+                "green","cyan","light_blue","blue","purple","magenta","pink"] {
+        for suffix in ["wool","concrete","terracotta","stained_glass"] {
+            paths.insert(format!("minecraft:block/{dye}_{suffix}"));
+        }
+    }
+    paths.into_iter().collect()
+}
+
+pub struct Prepared {
+    pub pose:crate::scene::Pose,
+    pub error:Option<String>,
+    pub approximate:usize,
+    batches:Vec<(ModelRef,Vec<ModelInstance>)>,
+}
+
+impl Prepared {
+    pub fn matches(&self,p:crate::scene::Pose)->bool {
+        self.pose.turn==p.turn && self.pose.mirrored==p.mirrored && self.pose.span==p.span
+    }
+}
+
+fn model_name(name:&str)->Option<String> {
+    let id=name.split('[').next()?.strip_prefix("minecraft:")?;
+    if id.ends_with("_slab") && name.contains("type=double") {return None;}
+    let top=if id.ends_with("_slab") && name.contains("type=top") {"_top"} else {""};
+    Some(format!("minecraft:block/{id}{top}"))
+}
+
+fn orient_model(copy:&mut ModelInstance,name:&str) {
+    if name.contains("axis=x") || name.contains("axis=z") {horizontal(copy,name.contains("axis=x"));}
+    if !name.contains("_stairs[") {return;}
+    // The unbaked stair ascends east. Keep the determinant positive on upper stairs.
+    if name.contains("half=top") {
+        copy.transform=[1.,0.,0.,0., 0.,-1.,0.,1., 0.,0.,-1.,1.];
+    }
+    let turns=if name.contains("facing=north") {3} else if name.contains("facing=west"){2}
+        else if name.contains("facing=south"){1} else {0};
+    for _ in 0..turns {
+        let a=copy.transform;
+        copy.transform=[-a[8],-a[9],-a[10],1.-a[11], a[4],a[5],a[6],a[7], a[0],a[1],a[2],a[3]];
+    }
+}
+
+fn occluded(clip:&crate::blueprint::Blueprint,full:&[bool],at:Pos)->u8 {
+    let mut mask=0;
+    for (face,axis) in [1,1,2,2,0,0].into_iter().enumerate() {
+        let mut q=at;
+        q[axis]+=if face%2==0 {-1} else {1};
+        if (0..clip.span[axis]).contains(&q[axis]) {
+            let id=clip.data[crate::blueprint::index(clip.span,q)] as usize;
+            if id>0 && full[id-1] {mask|=1<<face;}
+        }
+    }
+    mask
+}
+
+pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint,
+               pose:crate::scene::Pose)->Prepared {
+    use mod_api::{HostBlockStates,Identifier};
+    let mut out=Prepared{pose,error:None,approximate:0,batches:Vec::new()};
+    let clip=match crate::clipboard::oriented(host,source,pose) {
+        Ok(clip)=>clip,
+        Err(e)=>{out.error=Some(e);return out;}
+    };
+    let facts=host.block_states();
+    let assets=host.render_assets();
+    let lookup=|path:&str|Identifier::parse(path).map(|id|assets.model(&id).ok()).unwrap_or(None);
+    let mut full=Vec::new();
+    let mut styles=Vec::new();
+    for name in &clip.palette {
+        let state=host.block_state_id(name);
+        let model=model_name(name).and_then(|key|lookup(&key));
+        let proxy=model.is_none();
+        let Some(handle)=model.or_else(||lookup("minecraft:block/white_concrete"))
+            .or_else(||lookup(MODELS[0])) else {
+            out.error=Some("Falta el modelo de reserva de la vista previa.".into());return out;
+        };
+        let color=if proxy || name.contains("grass_block") || name.contains("_leaves") {
+            state.and_then(|s|facts.map_color(s)).filter(|&v|v>0 && v<64)
+                .and_then(|v|facts.map_color_rgba(v*4+2))
+                .map(|[r,g,b,_]|u32::from_be_bytes([255,r,g,b])).unwrap_or(0xffde82ff)
+        } else {0xffff_ffff};
+        let approx=proxy || name.contains("shape=inner") || name.contains("shape=outer")
+            || name.contains("waterlogged=true") || name.contains("snowy=true");
+        styles.push((proxy,approx,color));
+        full.push(proxy || state.and_then(|s|facts.is_solid_render(s)).unwrap_or(false));
+        out.batches.push((handle,Vec::new()));
+    }
+    for (i,&id) in clip.data.iter().enumerate() {
+        if id==0 {continue;}
+        let m=usize::from(id)-1;
+        let pos=crate::blueprint::local(clip.span,i);
+        let (proxy,approx,color)=styles[m];
+        if approx {out.approximate+=1;}
+        let mut copy=ModelInstance::at(pos.map(f64::from),if proxy {0xffff_ffff} else {color})
+            .with_color(if proxy {color} else {0xffff_ffff});
+        if full[m] {copy.hidden_faces=occluded(&clip,&full,pos);}
+        if !proxy {orient_model(&mut copy,&clip.palette[m]);}
+        out.batches[m].1.push(copy);
+    }
+    out
+}
+
+fn blueprint(draw:&mut dyn WorldDrawContext,scene:&Scene,view:&Prepared,mode:Mode,eye:V,r:&mut Report) {
+    r.approximate=view.approximate;
+    r.incompatible=view.error.is_some();
+    for (handle,block_set) in &view.batches {
+        let mut batch=block_set.clone();
+        for instance in &mut batch {
+            for axis in 0..3 {instance.origin[axis]+=scene.min[axis];}
+            if mode!=Mode::Solid {instance.color &= GHOST;}
+            offset_model(instance,eye);
+        }
+        if draw.draw_model_instances(*handle,&batch).is_ok() {r.copies+=batch.len();}
+        else {r.incompatible=true;}
     }
 }
 
@@ -216,9 +358,12 @@ fn obstruction(pos:Pos, lines:&mut Vec<WorldLine>) {
     }
 }
 
-pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>, eye:V)->Report {
+pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>, eye:V, view:Option<&Prepared>)->Report {
     let mut report=Report::default();
-    if mode.models() { arch(draw,scene,palette,mode,eye,&mut report); }
+    if mode.models() {
+        if let Some(v)=view {blueprint(draw,scene,v,mode,eye,&mut report);}
+        else {arch(draw,scene,palette,mode,eye,&mut report);}
+    }
     let mut lines=Vec::new();
     let mut quads=Vec::new();
     if mode.faces() { surfaces(scene,&mut quads); }
@@ -401,5 +546,17 @@ mod tests {
         rings(&s,Some(1),&mut lines);
         assert_eq!(lines.len(),SEGMENTS+4);
         assert!(lines.iter().all(|l|l.color==HIGHLIGHT));
+    }
+
+    #[test]
+    fn preview_culls_only_solid_neighbours_and_recognises_slabs() {
+        let clip=crate::blueprint::Blueprint::new([3,1,1],vec!["minecraft:dirt".into(),"minecraft:glass".into()],vec![1,1,2]).unwrap();
+        assert_eq!(occluded(&clip,&[true,false],[1,0,0]),1<<4);
+        assert_eq!(occluded(&clip,&[true,false],[0,0,0]),1<<5);
+        assert_eq!(model_name("minecraft:oak_slab[type=top,waterlogged=false]").unwrap(),"minecraft:block/oak_slab_top");
+        assert!(model_name("custom:oak_planks").is_none());
+        let models=model_paths();
+        assert!(models.len()<256);
+        for id in MODELS {assert!(models.iter().any(|s|s==id));}
     }
 }

@@ -1,5 +1,7 @@
-//! Small transactional editor for the fixed arch, independent of the game API.
-use crate::scene::{MATERIALS, Operation, Pos, Pose, V};
+//! Small transactional editor for small structures, independent of the game API.
+use crate::scene::{Operation, Pos, V};
+#[cfg(test)]
+use crate::scene::{MATERIALS,Pose};
 
 const LIMIT: usize = 8;
 
@@ -74,14 +76,21 @@ impl<S,L> Default for History<S,L> {
 }
 
 impl<S:Copy+Eq,L:Copy+Eq> History<S,L> {
-    /// No destination is written until all 15 cells have been read.
+    /// No destination is written until every occupied cell has passed preflight.
+    #[cfg(test)]
     pub fn arch(&mut self, world:&mut impl World<S>, bounds:Bounds, level:L,
                 pose:Pose, palette:[S;MATERIALS], commit:bool) -> Result<Outcome> {
+        let blocks=pose.cells().map(|(pos,index)|(pos,palette[index]));
+        self.place(world,bounds,level,&blocks,commit)
+    }
+
+    pub fn place(&mut self, world:&mut impl World<S>, bounds:Bounds, level:L,
+                 blocks:&[(Pos,S)],commit:bool)->Result<Outcome> {
         let mut changes=Vec::new();
-        for (pos,index) in pose.cells() {
+        for &(pos,after) in blocks {
             bounds.check(pos,false)?;
             let before=world.read(pos).ok_or(Failure::Unavailable(pos))?;
-            let after=palette[index];
+
             if before==after {continue;}
             if !world.air(before) {return Err(Failure::Obstacle(pos));}
             bounds.check(pos,true)?;
@@ -94,7 +103,7 @@ impl<S:Copy+Eq,L:Copy+Eq> History<S,L> {
             self.done.push(Entry{level,changes});
             self.undone.clear();
         }
-        Ok(Outcome{count,skipped:crate::scene::COUNT-count})
+        Ok(Outcome{count,skipped:blocks.len()-count})
     }
 
     /// Each entry stores the inverse of the last successful replay. Replaying
@@ -300,5 +309,30 @@ mod tests {
         assert_eq!(h.done.len(),LIMIT);
         for _ in 0..LIMIT {h.replay(&mut w,B,1,Operation::Undo).unwrap();}
         assert_eq!(w.data.len(),15);
+    }
+
+    #[test]
+    fn largest_clip_preserves_existing_blocks_and_holes_after_rotate_and_replay() {
+        let c=crate::blueprint::Blueprint::new([16,4,16],vec!["minecraft:stone".into()],
+            (0..1024).map(|i|(i%2) as u8).collect()).unwrap();
+        for turn in 0..24 {
+            let p=Pose::new([26,-60,14],turn,true).unwrap().with_span(c.span);
+            let blocks=c.cells(p).map(|(pos,_)|(pos,1)).collect::<Vec<_>>();
+            let mut w=Map::default();
+            w.data.insert(p.remap([0,0,0]),8);
+            w.data.insert(blocks[0].0,1);
+            let initial=w.data.clone();
+            let mut h=Journal::default();
+            let check=h.place(&mut w,B,1,&blocks,false).unwrap();
+            assert_eq!(check,Outcome{count:511,skipped:1});
+            assert_eq!(w.writes,0);
+            assert_eq!(h.place(&mut w,B,1,&blocks,true).unwrap(),check);
+            let placed=w.data.clone();
+            assert_eq!(placed.len(),513);
+            h.replay(&mut w,B,1,Operation::Undo).unwrap();
+            assert_eq!(w.data,initial);
+            h.replay(&mut w,B,1,Operation::Redo).unwrap();
+            assert_eq!(w.data,placed);
+        }
     }
 }

@@ -1,11 +1,12 @@
 [package]
 name = "mod-finterlab"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 authors = ["Ignncc"]
 publish = false
 
 [dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
 
 [package.metadata.horizon]
