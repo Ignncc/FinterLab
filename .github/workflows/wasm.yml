@@ -47,11 +47,27 @@ jobs:
         with:
           path: ~/.cargo/bin/cargo-horizon-mod
           key: ${{ steps.sdk.outputs.cache-primary-key }}
-      - name: Confirm SDK access and hook availability
+      - name: Test command handling, placement, culling and axis dragging
         run: |
-          cd "$RUNNER_TEMP"
-          cargo horizon-mod new probe --template wasm --horizon "$HORIZON"
-          cd probe
-          for hook in submit_custom_geometry mouse_button_pre standalone_models command; do
-            cargo horizon-mod hooks "$hook" | sed -n '1,8p'
-          done
+          rustc --test --edition=2024 finterlab/src/scene.rs -o "$RUNNER_TEMP/test_scene"
+          "$RUNNER_TEMP/test_scene"
+      - name: Build the WASM mod for Horizon
+        working-directory: finterlab
+        run: cargo horizon-mod build --wasm
+      - name: Check the client hooks and run all Rust tests
+        working-directory: finterlab
+        run: |
+          cargo horizon-mod hooks submit_custom_geometry
+          cargo test --lib
+      - name: Check with the Horizon SDK
+        working-directory: finterlab
+        run: cargo horizon-mod check target/horizon-mod/finterlab.hmod
+      - name: Check manifest, SDK, drawing calls, source and module hash
+        run: python3 ci/check.py
+      - name: Upload the ready-to-use mod
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: finterlab-0.1.0-hmod
+          path: dist/finterlab-0.1.0.hmod
+          if-no-files-found: error
+          retention-days: 30

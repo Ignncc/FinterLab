@@ -1,0 +1,8 @@
+id = "finterlab"
+name = "FinterLab"
+version = "0.1.0"
+description = "Rendering Test - Ghost blocks, translucent selections and draggable XYZ handles. Try /flab all."
+authors = ["Ignncc"]
+api = "0.2"
+side = "client"
+capabilities = ["registries"]

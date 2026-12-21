@@ -1,0 +1,43 @@
+"""Audit the exact deliverable after the official SDK package check."""
+from pathlib import Path
+import hashlib
+import json
+import os
+import tomllib
+import zipfile
+
+root = Path("finterlab")
+package = root / "target/horizon-mod/finterlab.hmod"
+with zipfile.ZipFile(package) as archive:
+    names = archive.namelist()
+    assert archive.testzip() is None and len(names) == len(set(names))
+    assert all(not name.endswith((".dll", ".dylib", ".so")) for name in names)
+    manifest = tomllib.loads(archive.read("horizon-mod.toml").decode())
+    cargo = tomllib.loads(archive.read("Cargo.toml").decode())["package"]
+    uses = json.loads(archive.read("uses.json"))
+    wasm = archive.read("mod.wasm")
+    assert manifest["id"] == "finterlab"
+    assert manifest["side"] == "client" and manifest["api"] == "0.2"
+    assert manifest["version"] == cargo["version"] == "0.1.0"
+    assert manifest["capabilities"] == ["registries"]
+    assert uses["made_for"] == cargo["metadata"]["horizon"]["sdk"] == os.environ["HORIZON"]
+    assert not {"internals", "native"}.intersection(manifest)
+    assert wasm.startswith(b"\0asm") and hashlib.sha512(wasm).hexdigest() == manifest["wasm"]["sha512"]
+    entries = [e["id"] for e in uses["entries"]]
+    for token in ["draw_model_instances", "WorldDrawContext::lines", "WorldDrawContext::quads",
+                  "RenderAssets::model", "mouse_button_pre", "submit_custom_geometry"]:
+        assert any(token.lower() in e.lower() for e in entries), token
+    for forbidden in ["::set_block", "::set_inventory_slot", "::send_command", "::execute_command",
+                      "::set_local_rotation", "::set_mouse_grabbed", "::send_chat"]:
+        assert not any(forbidden in e for e in entries), forbidden
+    for path in root.glob("src/*.rs"):
+        assert archive.read("src/"+path.name) == path.read_bytes()
+    assert archive.read("README.md") == (root / "README.md").read_bytes()
+    print("WASM", len(wasm), "bytes")
+    print("Horizon calls", sorted(e for e in entries if e.startswith(("handle:", "hook:", "host:", "draw:"))))
+digest = hashlib.sha256(package.read_bytes()).hexdigest()
+out = Path("dist")
+out.mkdir(exist_ok=True)
+destination = out / "finterlab-0.1.0.hmod"
+destination.write_bytes(package.read_bytes())
+print("SHA256", digest, destination.name)
