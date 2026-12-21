@@ -17,17 +17,17 @@ with zipfile.ZipFile(package) as archive:
     uses = json.loads(archive.read("uses.json"))
     wasm = archive.read("mod.wasm")
     assert manifest["id"] == "finterlab"
-    assert manifest["side"] == "client" and manifest["api"] == "0.2"
-    assert manifest["version"] == cargo["version"] == "0.1.0"
+    assert manifest["side"] == "both" and manifest["api"] == "0.2"
+    assert manifest["version"] == cargo["version"] == "0.2.0"
     assert manifest["capabilities"] == ["registries"]
     assert uses["made_for"] == cargo["metadata"]["horizon"]["sdk"] == os.environ["HORIZON"]
     assert not {"internals", "native"}.intersection(manifest)
     assert wasm.startswith(b"\0asm") and hashlib.sha512(wasm).hexdigest() == manifest["wasm"]["sha512"]
     entries = [e["id"] for e in uses["entries"]]
-    for token in ["draw_model_instances", "WorldDrawContext::lines", "WorldDrawContext::quads",
+    for token in ["LevelRef::set_block", "is_singleplayer_owner", "draw_model_instances", "WorldDrawContext::lines", "WorldDrawContext::quads",
                   "RenderAssets::model", "mouse_button_pre", "submit_custom_geometry"]:
         assert any(token.lower() in e.lower() for e in entries), token
-    for forbidden in ["::set_block", "::set_inventory_slot", "::send_command", "::execute_command",
+    for forbidden in ["::set_inventory_slot", "::send_command", "::execute_command",
                       "::set_local_rotation", "::set_mouse_grabbed", "::send_chat"]:
         assert not any(forbidden in e for e in entries), forbidden
     for path in root.glob("src/*.rs"):
@@ -38,6 +38,6 @@ with zipfile.ZipFile(package) as archive:
 digest = hashlib.sha256(package.read_bytes()).hexdigest()
 out = Path("dist")
 out.mkdir(exist_ok=True)
-destination = out / "finterlab-0.1.0.hmod"
+destination = out / "finterlab-0.2.0.hmod"
 destination.write_bytes(package.read_bytes())
 print("SHA256", digest, destination.name)

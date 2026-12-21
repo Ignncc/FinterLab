@@ -2,16 +2,17 @@
 use mod_api::{
     ModelInstance, ModelRef, WorldDepth, WorldDrawContext, WorldLine, WorldQuad, WorldText,
 };
-use crate::scene::{shift, Mode, Scene, V, AXES, TIP};
+use crate::scene::{shift, LOG, MATERIALS, Pos, Mode, Scene, V, AXES, TIP};
 
 const PURPLE: u32 = 0xffbc94ff;
 pub const AXIS_COLORS: [u32;3] = [0xffff6379,0xff53ee9b,0xff579dff];
 const DEPTH: WorldDepth = WorldDepth::Tested;
 const GHOST: u32 = 0x80ff_ffff;
-pub const MODELS: [&str;3] = [
+pub const MODELS: [&str;MATERIALS] = [
     "minecraft:block/stone_bricks", "minecraft:block/oak_planks", "minecraft:block/diamond_block",
+    "minecraft:block/gold_block", "minecraft:block/oak_log",
 ];
-pub type Palette = [Option<ModelRef>;3];
+pub type Palette = [Option<ModelRef>;MATERIALS];
 
 #[derive(Default, Clone, Copy)]
 pub struct Report {
@@ -48,16 +49,35 @@ impl Report {
     }
 }
 
+// The source oak_log is vertical. Rotate the whole unit cube about its centre.
+// The engine culls in model space, so invert the face mapping too.
+fn horizontal(copy:&mut ModelInstance, along_x:bool) {
+    let (matrix, world_face)=if along_x {
+        ([0.,1.,0.,0., -1.,0.,0.,1., 0.,0.,1.,0.],[4,5,2,3,1,0])
+    } else {
+        ([1.,0.,0.,0., 0.,0.,-1.,1., 0.,1.,0.,0.],[2,3,1,0,4,5])
+    };
+    copy.transform=matrix;
+    let mask=copy.hidden_faces;
+    copy.hidden_faces=0;
+    for (local,world) in world_face.into_iter().enumerate() {
+        if mask & (1<<world)!=0 { copy.hidden_faces|=1<<local; }
+    }
+}
+
 fn arch(draw:&mut dyn WorldDrawContext, scene:&Scene, models:Palette, mode:Mode, r:&mut Report) {
     let color=if mode==Mode::Solid {0xffff_ffff} else {GHOST};
-    let cells=scene.blocks();
+    let Some(pose)=scene.pose() else {r.no_camera=true;return;};
+    let cells=pose.blocks();
     for (index,handle) in models.into_iter().enumerate() {
         let Some(model)=handle else {r.missing|=1<<index;continue};
         let mut batch=Vec::with_capacity(10);
         for &(p,material,hidden) in &cells {
             if material==index {
-                batch.push(ModelInstance::at(p,0xffff_ffff)
-                    .with_hidden_faces(hidden).with_color(color));
+                let mut copy=ModelInstance::at(p,0xffff_ffff)
+                    .with_hidden_faces(hidden).with_color(color);
+                if index==LOG { horizontal(&mut copy,pose.along_x()); }
+                batch.push(copy);
             }
         }
         // Ok means accepted for this view, not that any pixel was visible.
@@ -116,13 +136,27 @@ fn arrows(scene:&Scene,lines:&mut Vec<WorldLine>,quads:&mut Vec<WorldQuad>) {
     }
 }
 
-pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette)->Report {
+fn obstruction(pos:Pos, lines:&mut Vec<WorldLine>) {
+    let p=pos.map(|n|f64::from(n)-0.007);
+    let corner=|mask:usize| std::array::from_fn(|i|
+        if mask&(1<<i)==0 {p[i]} else {p[i]+1.014});
+    for m in 0..8 {
+        for a in 0..3 {
+            if m&(1<<a)==0 {
+                lines.push(WorldLine::new(corner(m),corner(m|(1<<a)),0xffff4958,4.2,DEPTH));
+            }
+        }
+    }
+}
+
+pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>)->Report {
     let mut report=Report::default();
     if mode.models() { arch(draw,scene,palette,mode,&mut report); }
     let mut lines=Vec::new();
     let mut quads=Vec::new();
     if mode.faces() { surfaces(scene,&mut quads); }
     if mode.edges() { borders(scene,&mut lines); }
+    if let Some(pos)=blocked {obstruction(pos,&mut lines);}
     if mode.axes() { arrows(scene,&mut lines,&mut quads); }
     if !quads.is_empty() {
         if draw.quads(&quads).is_ok() {report.quads=quads.len();}
@@ -195,5 +229,36 @@ mod tests {
     fn transparent_copy_preserves_face_mask_and_tint() {
         let copy=ModelInstance::at([0.;3],0xffffffff).with_hidden_faces(7).with_color(GHOST);
         assert_eq!((copy.color>>24,copy.hidden_faces,copy.tint),(128,7,0xffffffff));
+    }
+
+    #[test]
+    fn log_ends_and_local_masks_follow_the_world_axis() {
+        for (x,faces) in [(true,[4,5,2,3,1,0]),(false,[2,3,1,0,4,5])] {
+            for (local,&world) in faces.iter().enumerate() {
+                let mut copy=ModelInstance::at([0.;3],0xffffffff).with_hidden_faces(1<<world);
+                horizontal(&mut copy,x);
+                assert_eq!(copy.hidden_faces,1<<local);
+                let map=|[a,b,c]:[f32;3]|-> [f32;3] {
+                    std::array::from_fn(|i| {
+                        let m=&copy.transform[4*i..];
+                        a*m[0]+b*m[1]+c*m[2]+m[3]
+                    })
+                };
+                assert_eq!(map([0.5;3]),[0.5;3]);
+                assert_eq!(map([0.5,1.,0.5]),if x {[1.,0.5,0.5]} else {[0.5,0.5,1.]});
+                for n in 0..8 {
+                    let corner=std::array::from_fn(|i| ((n>>i)&1) as f32);
+                    assert!(map(corner).iter().all(|&v|v==0. || v==1.));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn blocked_cell_is_one_red_outline() {
+        let mut lines=Vec::new();
+        obstruction([25,-60,8],&mut lines);
+        assert_eq!(lines.len(),12);
+        assert!(lines.iter().all(|l|l.color==0xffff4958 && l.from!=l.to));
     }
 }

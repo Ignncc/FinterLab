@@ -49,12 +49,14 @@ jobs:
           key: ${{ steps.sdk.outputs.cache-primary-key }}
       - name: Test command handling, placement, culling and axis dragging
         run: |
-          rustc --test --edition=2024 finterlab/src/scene.rs -o "$RUNNER_TEMP/test_scene"
+          printf 'mod scene; mod placement;\n' > finterlab/src/verify.rs
+          rustc --test --edition=2024 finterlab/src/verify.rs -o "$RUNNER_TEMP/test_scene"
           "$RUNNER_TEMP/test_scene"
+          rm finterlab/src/verify.rs
       - name: Build the WASM mod for Horizon
         working-directory: finterlab
         run: cargo horizon-mod build --wasm
-      - name: Check the client hooks and run all Rust tests
+      - name: Check both sides and run all Rust tests
         working-directory: finterlab
         run: |
           cargo horizon-mod hooks submit_custom_geometry
@@ -67,7 +69,7 @@ jobs:
       - name: Upload the ready-to-use mod
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: finterlab-0.1.0-hmod
-          path: dist/finterlab-0.1.0.hmod
+          name: finterlab-0.2.0-hmod
+          path: dist/finterlab-0.2.0.hmod
           if-no-files-found: error
           retention-days: 30

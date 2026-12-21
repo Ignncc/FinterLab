@@ -1,17 +1,25 @@
-//! FinterLab is a client-only drawing probe. Nothing here can edit a level.
+//! Integrated-world placement probe with a purely visual client preview.
+mod bridge;
+mod placement;
 mod scene;
 mod render;
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use mod_api::{
     ClientHost, ClientLevelUnloadEvent, Command, CommandEvent, Flow, Hooks, Identifier,
     ModelBakingCompletedEvent, MouseButtonPreEvent, RegisterClientCommandsEvent,
-    RegistrationContext, RenderGuiPostEvent, StandaloneModelsEvent, SubmitCustomGeometryEvent, Text,
+    PlayerLoggedOutEvent, Registrar, RegistrationContext, ServerHost, RenderGuiPostEvent, StandaloneModelsEvent, SubmitCustomGeometryEvent, Text,
 };
-use scene::{Action, Mode, Ray, Scene, AXES, MODES};
+use scene::{Action, Mode, Ray, Scene, AXES, MODES, CONTROLS, Operation, Pos};
 use render::{MODELS, Palette, Report};
 
-const HELP:&str = "/flab all · ghost · solid · box · faces · gizmo · here · status · clear";
+const HELP:&str = "/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rotate 90|180|270 · flip x|z · move up|down|east|west|north|south\n/flab check · place (coloca bloques reales) · undo · redo";
+
+fn line(message:String)->Text {
+    let mut text=Text::literal(format!("FinterLab · {message}"));
+    text.style.color=Some("#C7A0FF".into());
+    text
+}
 const MIDDLE:i32=2;
 
 #[derive(Default)]
@@ -20,12 +28,31 @@ struct State {
     scene: Option<Scene>,
     mode: Option<Mode>,
     report: Report,
+    blocked: Option<Pos>,
+    serial: i64,
 }
 impl State {
+    fn invalidate(&mut self) {
+        self.blocked=None;
+        self.serial=self.serial.wrapping_add(1);
+    }
     fn clear(&mut self) {
+        self.invalidate();
         self.mode=None;
         self.scene=None;
         self.report=Report::default();
+    }
+
+    fn prepare(&mut self,op:Operation)->Result<(Option<scene::Pose>,i64),String> {
+        let pose=if matches!(op,Operation::Place|Operation::Check) {
+            let valid=self.mode.is_some_and(Mode::models) && self.report.copies==scene::COUNT
+                && !self.report.no_camera && self.report.frames>0;
+            let snapshot=self.scene.filter(|s|valid && !s.dragging()).and_then(|s|s.pose())
+                .ok_or("Usa /flab all y suelta el arco cuando veas los 15 bloques.")?;
+            Some(snapshot)
+        } else {None};
+        self.invalidate();
+        Ok((pose,self.serial))
     }
 
     fn command(&mut self,action:Action)->String {
@@ -37,9 +64,20 @@ impl State {
                 let mut s=format!("{} · {}",mode.label(),self.report.details());
                 if let Some(scene)=self.scene {
                     let [x,y,z]=scene.min;
-                    s.push_str(&format!(" · origen {x} {y} {z}"));
+                    s.push_str(&format!(" · origen {x} {y} {z} · {}",scene.orientation()));
+                    if let Some([a,b,c])=self.blocked {s.push_str(&format!(" · obstáculo {a} {b} {c}"));}
                 }
                 return s;
+            }
+            Action::Request(_)=>return HELP.into(),
+            Action::Rotate(_)|Action::Flip(_)|Action::Move(_,_)=>{
+                let Some(scene)=self.scene.as_mut() else {return "Primero usa /flab all.".into();};
+                scene.transform(action);
+                let [x,y,z]=scene.min;
+                let orientation=scene.orientation();
+                self.invalidate();
+                self.report=Report::default();
+                return format!("{orientation} · origen {x} {y} {z} · /flab check");
             }
             Action::Here=>{self.scene=None;self.mode=Some(self.mode.unwrap_or(Mode::All));}
             Action::Show(mode)=>{
@@ -47,9 +85,11 @@ impl State {
                 if let Some(s)=self.scene.as_mut(){s.release();}
             }
         }
+        self.invalidate();
         self.report=Report::default();
         let mode=self.mode.unwrap_or(Mode::All);
-        let hint=if mode.axes() {"Apunta a una flecha y arrastra con el botón central."}
+        let hint=if mode.models() {"Vista previa · /flab rotate · /flab check · /flab place coloca bloques reales."}
+                 else if mode.axes() {"Apunta a una flecha y arrastra con el botón central."}
                  else {"Usa /flab here para centrar o /flab clear para quitar."};
         format!("{} · {hint}",mode.label())
     }
@@ -63,7 +103,7 @@ impl State {
 }
 
 #[derive(Default)]
-struct FinterLab { inner:Mutex<State> }
+struct FinterLab { inner:Arc<Mutex<State>> }
 
 impl FinterLab {
     fn state(&self)->MutexGuard<'_,State> {
@@ -73,6 +113,14 @@ impl FinterLab {
 
 #[mod_api::horizon_mod]
 impl Hooks for FinterLab {
+    fn register(&self,r:&mut dyn Registrar,_:&RegistrationContext) {
+        bridge::register(r,self.inner.clone());
+    }
+
+    fn player_logged_out(&self,_:&mut dyn ServerHost,event:&mut PlayerLoggedOutEvent<'_>) {
+        bridge::logout(event.player);
+    }
+
     fn standalone_models(&self,_:&RegistrationContext,event:&mut StandaloneModelsEvent<'_>) {
         event.models.extend(MODELS.map(str::to_owned));
     }
@@ -88,17 +136,21 @@ impl Hooks for FinterLab {
     fn register_client_commands(&self,_:&mut dyn ClientHost,event:&mut RegisterClientCommandsEvent<'_>) {
         event.commands.push(Command::new("flab"));
         for word in MODES.iter().map(|(name,_)| *name)
-            .chain(["help","clear","here","status"]) {
+            .chain(CONTROLS.iter().map(|(name,_)|*name)) {
             event.commands.push(Command::new(&format!("flab {word}")));
         }
     }
 
     fn command(&self,host:&mut dyn ClientHost,event:&mut CommandEvent<'_>)->Flow {
         let Some(action)=scene::parse(event.command) else {return Flow::Continue;};
-        let message=self.state().command(action);
-        let mut text=Text::literal(format!("FinterLab · {message}"));
-        text.style.color=Some("#C7A0FF".into());
-        let _=host.chat_line(text);
+        let message=if let Action::Request(op)=action {
+            let prepared=self.state().prepare(op);
+            match prepared.and_then(|(pose,id)|bridge::request(host,op,pose,id)) {
+                Ok(())=>return Flow::Cancel,
+                Err(e)=>e,
+            }
+        } else {self.state().command(action)};
+        let _=host.chat_line(line(message));
         Flow::Cancel
     }
 
@@ -124,13 +176,16 @@ impl Hooks for FinterLab {
         };
         let interactive=mode.axes() && host.playing() && host.mouse_grabbed();
         // No host calls while the state mutex is held.
-        let (scene,palette,frames)={
+        let (scene,palette,frames,blocked)={
             let mut state=self.state();
             let scene=state.scene.get_or_insert_with(||Scene::in_front(ray));
+            let before=scene.min;
             if interactive {scene.track(ray);} else {scene.release();}
-            (*scene,state.palette,state.report.frames)
+            let snapshot=*scene;
+            if before!=snapshot.min {state.invalidate();}
+            (snapshot,state.palette,state.report.frames,state.blocked)
         };
-        let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette);
+        let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette,blocked);
         next.frames=frames.saturating_add(1);
         self.state().report=next;
     }
@@ -158,7 +213,7 @@ impl Hooks for FinterLab {
             } else if mode.models() {
                 format!("{}  ·  {}/{} bloques",mode.label(),report.copies,scene::COUNT)
             } else {mode.label().to_string()};
-            format!("FinterLab  ·  {w}×{h}×{d}  ·  {suffix}")
+            format!("FinterLab  ·  {w}×{h}×{d}  ·  {}  ·  {suffix}",scene.orientation())
         } else {"FinterLab  ·  Esperando vista  ·  /flab status".to_owned()};
         let line=if draw.text_width(&line)+16.0>width {
             if report.failed() {"FinterLab · /flab status".to_string()}
@@ -207,5 +262,31 @@ mod tests {
         assert!(!state.mouse(MIDDLE,true,true));
         assert!(!state.mouse(MIDDLE,true,false));
         assert!(!state.scene.unwrap().dragging());
+    }
+
+    #[test]
+    fn placement_requires_a_complete_visible_snapshot_but_undo_does_not() {
+        let mut state=State::default();
+        assert!(state.prepare(Operation::Undo).is_ok());
+        assert!(state.prepare(Operation::Place).is_err());
+        state.command(Action::Show(Mode::Box));
+        let s=Scene::in_front(Ray::new([25.,-58.4,7.],[0.,0.,1.]).unwrap());
+        state.scene=Some(s);
+        assert!(state.prepare(Operation::Place).is_err());
+        state.command(Action::Show(Mode::All));
+        state.report.frames=1;
+        state.report.copies=14;
+        assert!(state.prepare(Operation::Place).is_err());
+        state.report.copies=15;
+        let (before,id)=state.prepare(Operation::Place).unwrap();
+        assert_eq!(before,s.pose());
+        state.command(Action::Rotate(1));
+        assert_ne!(state.serial,id);
+        assert!(state.prepare(Operation::Place).is_err());
+        state.report.frames=1;
+        state.report.copies=15;
+        assert_ne!(state.prepare(Operation::Place).unwrap().0,before);
+        state.clear();
+        assert!(state.prepare(Operation::Redo).is_ok());
     }
 }

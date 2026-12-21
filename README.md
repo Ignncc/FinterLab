@@ -1,35 +1,38 @@
-# FinterLab 0.1.0 · Rendering Test
+# FinterLab 0.2.0 · Placement Test
 
-Experimento de renderizado para Horizon Nightly del 20 de diciembre de 2026, compilación `c666da0`. Se ejecuta solo en el cliente. Puedes usarlo por separado de FinterEdit. Las figuras viven en la vista y se eliminan al salir del mundo o cambiar de dimensión.
+Experimento independiente para Horizon Nightly `c666da0`. Esta versión permite **colocar bloques reales** en un mundo local en creativo. Usa una copia de tu mundo. No requiere FinterEdit y mantiene su propio historial.
 
-## Cómo empezar
+## La primera prueba
 
-1. Cierra Horizon y coloca `finterlab-0.1.0.hmod` en la carpeta de mods. Si lo descargaste de GitHub Actions, extrae primero el ZIP de Actions. Conserva intacto el archivo `.hmod`.
-2. En un lugar despejado, mira hacia el horizonte en primera persona y escribe `/flab all`. A unos ocho bloques aparecerá la prueba. La ubicación queda fija al caminar.
-3. Camina un poco hacia un lado para distinguir los tres ejes. Apunta con la mira hasta que una flecha se ilumine en amarillo. Mantén pulsado el botón central (la rueda) y mueve la mira a lo largo del eje. Suelta para dejar la figura en la nueva posición. Únicamente se mueve el dibujo.
-4. Escribe `/flab clear` cuando termines. Si la figura quedó detrás de una pared o fuera de vista, mira a un espacio abierto y usa `/flab here`.
+1. Cierra Horizon. Sustituye el archivo anterior de FinterLab por `finterlab-0.2.0.hmod`. Si lo bajas de Actions extrae solo el ZIP exterior. Deja el archivo `.hmod` intacto.
+2. Entra solo en creativo, mira al horizonte y escribe `/flab all`. El arco aparece a unos ocho bloques. Fíjate en la esquina de oro, el diamante del centro y los troncos a los extremos de la viga.
+3. Usa `/flab rotate 90`. La caja cambia de 5 × 4 × 3 a 3 × 4 × 5 o al revés. El centro permanece fijo. Los extremos de los troncos deben apuntar a lo largo de la viga. Tras cuatro cuartos de vuelta, el oro vuelve al mismo bloque.
+4. Usa `/flab flip x` y observa cómo se refleja el oro. Repite para recuperar la posición. Puedes mover el dibujo apuntando a la flecha amarilla, manteniendo la rueda pulsada y moviendo la mira. Suelta para fijar.
+5. Coloca tierra en el lugar que debería ocupar una columna. Con `/flab check` verás las coordenadas del primer obstáculo y un contorno rojo. Prueba `/flab place` con la tierra presente. Deben permanecer tanto la tierra como el resto del terreno, sin un arco a medias.
+6. Quita el obstáculo o ajusta la posición. `/flab check` indica cuántos bloques faltan. Usa `/flab place` para construirlos. El fantasma desaparece cuando llega la confirmación si sigues en la misma vista. Comprueba el oro y los troncos. El hueco del arco debe seguir libre.
+7. Usa `/flab undo` y después `/flab redo`. Cambia una pieza a mano y repite `/flab undo`. La pieza que cambiaste debe quedar en su sitio.
 
-## Comparaciones en el mismo lugar
+## Comandos
 
-| Comando | Resultado esperado |
+| Comando | Qué hace |
 | --- | --- |
-| `/flab ghost` | Arco de 15 bloques con los modelos de ladrillos de piedra, tablas de roble y bloque de diamante del juego, con un 50 % de opacidad por cara. |
-| `/flab solid` | El mismo arco opaco. Puedes atravesarlo. |
-| `/flab box` | Doce bordes violetas continuos, con las esquinas resaltadas. |
-| `/flab faces` | Seis caras violetas translúcidas, sin líneas ni texturas. |
-| `/flab gizmo` | Caja con flechas X roja, Y verde y Z azul, sin el arco. |
-| `/flab all` | Arco fantasma, caras, bordes y flechas. |
-| `/flab here` | Mueve la prueba frente a la cámara. Si estaba apagada, activa el conjunto. |
-| `/flab status` | Muestra en el chat la última entrega al motor, modelos rechazados y posición. |
-| `/flab clear` | Retira la prueba, el indicador y la interacción con el mouse. |
-| `/flab` | Lista los comandos locales. |
+| `/flab all` | Arco translúcido de 15 bloques, caras, bordes y ejes de movimiento. |
+| `/flab ghost` · `/flab solid` | Solo el arco, translúcido u opaco. Ambos son vistas previas. |
+| `/flab box` · `/flab faces` · `/flab gizmo` | Bordes, caras o flechas XYZ. Vuelve a `all` para colocar. |
+| `/flab rotate` | Gira 90° en sentido horario visto desde arriba. Acepta también `90`, `180` y `270`. Los giros se suman. |
+| `/flab flip x` · `/flab flip z` | Refleja sobre el centro, intercambiando los extremos del eje elegido del mundo. |
+| `/flab move up` | Desplaza un bloque. También acepta `down`, `east`, `west`, `north` y `south`. |
+| `/flab here` | Reinicia posición y orientación frente a la cámara. |
+| `/flab check` | Comprueba el espacio sin escribir. Es opcional. Se comprueba otra vez al colocar. |
+| `/flab place` | Coloca las piezas faltantes del arco visible. Solo ocupa aire. |
+| `/flab undo` · `/flab redo` | Deshace o repite una colocación de FinterLab. |
+| `/flab status` | Informa del ángulo, origen, modelos y errores de la vista actual. |
+| `/flab clear` | Quita el dibujo. Conserva lo construido y su historial. |
 
-La caja mide 5 × 4 × 3 o 3 × 4 × 5, según hacia dónde mires al crearla. El arrastre avanza por bloques enteros hasta 32 bloques en cada gesto. Si miras de frente a un eje, da unos pasos al costado. Los ejes casi paralelos a la mirada no se pueden arrastrar con precisión.
+## Límites de la prueba
 
-## Cómo interpretar el resultado
-
-En `all` se envían 15 modelos en tres grupos, 39 líneas y 21 caras, además de tres etiquetas. El contador incluye las marcas de esquina y las puntas de las flechas. Que el motor acepte las instrucciones no garantiza que los píxeles aparezcan en pantalla. La prueba usa profundidad normal, así que un muro puede ocultarla.
-
-Si se ve la caja pero falta el arco, compara `ghost` y `solid` desde la misma posición. Si falla uno, ejecuta `/flab status` antes de cambiar de modo. Una captura del mensaje y de la escena basta para distinguir un error de modelo de un problema de transparencia.
-
-El proyecto usa el SDK de Horizon, con modelos resueltos desde los recursos activos y las llamadas públicas de dibujo WASM. No incluye texturas del juego, acceso nativo al renderizador ni comandos del servidor.
+- Solo se coloca el arco de muestra. Los modelos provienen de los recursos activos del juego. La marca de oro permite distinguir los giros de 180° en una estructura casi simétrica.
+- La comprobación y la edición requieren el propietario en creativo, sin otros jugadores, en la dimensión actual y a menos de 64 bloques de cada pieza. Se comprueban el borde, la altura, los bloques cargados y la caja del jugador. Usa una zona sin criaturas ni mecanismos.
+- El servidor integrado recibe la posición y orientación y reconstruye la lista fija de 15 piezas. Los huecos quedan intactos. Los bloques idénticos cuentan como coincidencias y quedan fuera del historial. Solo se registran operaciones que escriban algo.
+- Se guardan hasta ocho colocaciones durante la sesión. Regresa a la dimensión de la última para deshacerla. Una nueva colocación elimina los pasos pendientes de rehacer. Al salir del mundo se descarta el historial, pero los bloques reales permanecen. Si modificas piezas a mano, se omiten las que ya no coincidan al deshacer o rehacer.
+- Si falla una escritura, FinterLab intenta restaurar los bloques y avisa si no logra recuperarlos todos. Si el modelo fantasma sigue ahí tras la confirmación, usa `/flab clear` para revisar la construcción. Si algo falla, sirve una captura del chat con `/flab status` y el registro de Horizon.

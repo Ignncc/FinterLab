@@ -1,8 +1,8 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.1.0"
-description = "Rendering Test - Ghost blocks, translucent selections and draggable XYZ handles. Try /flab all."
+version = "0.2.0"
+description = "Placement Test - Rotate and mirror ghosts. Place real blocks in creative singleplayer with /flab place."
 authors = ["Ignncc"]
 api = "0.2"
-side = "client"
+side = "both"
 capabilities = ["registries"]
