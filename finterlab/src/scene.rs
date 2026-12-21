@@ -1,24 +1,29 @@
 //! Local, transient geometry. No game objects, writes, files or network calls.
+use crate::gizmo::{self, RingHit, Spin};
+
 pub type V = [f64; 3];
 pub const AXES: [&str; 3] = ["X", "Y", "Z"];
 pub const TIP: f64 = 2.65;
 pub const COUNT: usize = 15;
-pub const MODES: [(&str, Mode); 6] = [
+pub const MODES: [(&str, Mode); 10] = [
     ("ghost", Mode::Ghost), ("solid", Mode::Solid), ("box", Mode::Box),
     ("faces", Mode::Faces), ("gizmo", Mode::Gizmo), ("all", Mode::All),
+    ("rings", Mode::Rings(None)), ("rings x", Mode::Rings(Some(0))),
+    ("rings y", Mode::Rings(Some(1))), ("rings z", Mode::Rings(Some(2))),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Mode { Ghost, Solid, Box, Faces, Gizmo, All }
+pub enum Mode { Ghost, Solid, Box, Faces, Gizmo, All, Rings(Option<usize>) }
 impl Mode {
-    pub fn models(self) -> bool { matches!(self, Self::Ghost | Self::Solid | Self::All) }
-    pub fn edges(self) -> bool { matches!(self, Self::Box | Self::Gizmo | Self::All) }
+    pub fn models(self) -> bool { matches!(self, Self::Ghost | Self::Solid | Self::All | Self::Rings(_)) }
+    pub fn edges(self) -> bool { matches!(self, Self::Box | Self::Gizmo | Self::All | Self::Rings(_)) }
     pub fn faces(self) -> bool { matches!(self, Self::Faces | Self::All) }
-    pub fn axes(self) -> bool { matches!(self, Self::Gizmo | Self::All) }
+    pub fn axes(self) -> bool { matches!(self, Self::Gizmo | Self::All | Self::Rings(_)) }
     pub fn label(self) -> &'static str {
         match self {
             Self::Ghost => "Fantasma", Self::Solid => "Opaco", Self::Box => "Bordes",
             Self::Faces => "Caras", Self::Gizmo => "Ejes", Self::All => "Conjunto",
+            Self::Rings(_) => "Anillos",
         }
     }
 }
@@ -28,7 +33,7 @@ pub enum Operation { Check, Place, Undo, Redo }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    Show(Mode), Here, Clear, Status, Help, Rotate(u8), Flip(usize),
+    Show(Mode), Here, Clear, Status, Help, Rotate(u8), Turn(usize,u8), Flip(usize),
     Move(usize, i32), Request(Operation),
 }
 
@@ -36,6 +41,10 @@ pub const CONTROLS: &[(&str, Action)] = &[
     ("clear", Action::Clear), ("here", Action::Here), ("status", Action::Status),
     ("help", Action::Help), ("rotate", Action::Rotate(1)), ("rotate 90", Action::Rotate(1)),
     ("rotate 180", Action::Rotate(2)), ("rotate 270", Action::Rotate(3)),
+    ("rotate x 90", Action::Turn(0,1)), ("rotate x 180", Action::Turn(0,2)), ("rotate x 270", Action::Turn(0,3)),
+    ("rotate y 90", Action::Turn(1,1)), ("rotate y 180", Action::Turn(1,2)), ("rotate y 270", Action::Turn(1,3)),
+    ("rotate z 90", Action::Turn(2,1)), ("rotate z 180", Action::Turn(2,2)), ("rotate z 270", Action::Turn(2,3)),
+    ("rings off", Action::Show(Mode::All)),
     ("flip x", Action::Flip(0)), ("flip z", Action::Flip(2)),
     ("move east", Action::Move(0, 1)), ("move west", Action::Move(0, -1)),
     ("move up", Action::Move(1, 1)), ("move down", Action::Move(1, -1)),
@@ -58,8 +67,32 @@ pub const GOLD: usize = 3;
 pub const LOG: usize = 4;
 pub const MATERIALS: usize = 5;
 
-/// Exactly the same integer grid is used for drawing, checking and committing.
-/// Mirror local X first, then turn clockwise around the centre seen from above.
+// Each row selects one signed local coordinate for a world coordinate.
+// A tilt chooses where local +Y points, then there are four rolls about
+// that local axis. Codes 0..3 retain the original upright yaw convention.
+const EXTENTS: Pos = [5,4,3];
+const TILT: [(usize,u8);6] = [(0,0),(0,2),(0,1),(0,3),(2,1),(2,3)];
+const TILT_LABEL: [&str;6] = ["","X180°","X90°","X270°","Z90°","Z270°"];
+
+fn rotate_rows(mut rows:[i8;3], axis:usize, steps:u8)->[i8;3] {
+    let u=(axis+2)%3;
+    let v=(axis+1)%3;
+    for _ in 0..steps%4 {
+        (rows[u],rows[v])=(-rows[v],rows[u]);
+    }
+    rows
+}
+
+fn basis(code:u8, mirrored:bool)->[i8;3] {
+    let local=[if mirrored {-1} else {1},2,3];
+    let (axis,steps)=TILT[(code/4) as usize];
+    rotate_rows(rotate_rows(local,1,code%4),axis,steps)
+}
+
+fn extent(turn:u8)->V {
+    basis(turn,false).map(|r|f64::from(EXTENTS[r.unsigned_abs() as usize-1]))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pose {
     pub min: Pos,
@@ -69,28 +102,52 @@ pub struct Pose {
 
 impl Pose {
     pub fn new([x,y,z]: Pos, turn: i32, mirrored: bool) -> Option<Self> {
-        if !(0..=3).contains(&turn) || !(-30_000_000..30_000_000).contains(&x)
+        if !(0..24).contains(&turn) || !(-30_000_000..30_000_000).contains(&x)
             || !(-30_000_000..30_000_000).contains(&z)
             || !(-20_000_000..20_000_000).contains(&y) { return None; }
         Some(Self { min:[x,y,z], turn:turn as u8, mirrored })
     }
 
-    pub fn along_x(self) -> bool { self.turn % 2 == 0 }
+    pub fn log_axis(self)->usize {
+        let rows=basis(self.turn,false);
+        if rows[0].abs()==1 {0} else if rows[1].abs()==1 {1} else {2}
+    }
 
     pub fn cells(self) -> [(Pos, usize); COUNT] {
-        ARCH.map(|([x,y,z], material)| {
-            let dx=if self.mirrored {4-x} else {x};
-            let offset=match self.turn {
-                0=>[dx,y,z], 1=>[2-z,y,dx], 2=>[4-dx,y,2-z], _=>[z,y,4-dx],
-            };
-            (std::array::from_fn(|i| self.min[i]+offset[i]),material)
+        let rows=basis(self.turn,self.mirrored);
+        ARCH.map(|(local, material)| {
+            let p=std::array::from_fn(|i| {
+                let j=rows[i].unsigned_abs() as usize-1;
+                self.min[i]+if rows[i]>0 {local[j]} else {EXTENTS[j]-1-local[j]}
+            });
+            (p,material)
         })
     }
 
     pub fn names(self) -> [&'static str; MATERIALS] {
+        let logs=["minecraft:oak_log[axis=x]","minecraft:oak_log[axis=y]","minecraft:oak_log[axis=z]"];
         ["minecraft:stone_bricks","minecraft:oak_planks","minecraft:diamond_block",
-         "minecraft:gold_block", if self.along_x() {"minecraft:oak_log[axis=x]"}
-                                   else {"minecraft:oak_log[axis=z]"}]
+         "minecraft:gold_block",logs[self.log_axis()]]
+    }
+
+    pub fn rotated(self, axis:usize, steps:u8)->Self {
+        self.reorient(rotate_rows(basis(self.turn,self.mirrored),axis,steps),self.mirrored)
+    }
+
+    fn flipped(self, axis:usize)->Self {
+        let mut rows=basis(self.turn,self.mirrored);
+        rows[axis]=-rows[axis];
+        self.reorient(rows,!self.mirrored)
+    }
+
+    fn reorient(self, rows:[i8;3], mirrored:bool)->Self {
+        let Some(turn)=(0..24).find(|&n|basis(n,mirrored)==rows) else {return self;};
+        // Odd and even widths cannot always share an exact centre on the grid.
+        // Pick the same centre cell on every turn to prevent accumulated drift.
+        let old=extent(self.turn);
+        let new=extent(turn);
+        let min=std::array::from_fn(|i|self.min[i]+(old[i] as i32)/2-(new[i] as i32)/2);
+        Self::new(min,turn.into(),mirrored).unwrap_or(self)
     }
 }
 
@@ -98,8 +155,8 @@ pub fn shift(mut p: V, axis: usize, distance: f64) -> V {
     p[axis] += distance;
     p
 }
-fn minus(a: V, b: V) -> V { std::array::from_fn(|i| a[i] - b[i]) }
-fn dot(a: V, b: V) -> f64 { a[0]*b[0]+a[1]*b[1]+a[2]*b[2] }
+pub(crate) fn minus(a: V, b: V) -> V { std::array::from_fn(|i| a[i] - b[i]) }
+pub(crate) fn dot(a: V, b: V) -> f64 { a[0]*b[0]+a[1]*b[1]+a[2]*b[2] }
 
 #[derive(Debug, Clone, Copy)]
 pub struct Ray { pub eye: V, pub dir: V }
@@ -155,7 +212,8 @@ pub struct Hit { pub axis: usize, along: f64 }
 pub struct Drag { hit: Hit, pivot: V }
 #[derive(Clone,Copy,Debug)]
 pub struct Scene {
-    pub min: V, turn: u8, mirrored: bool, pub hover: Option<Hit>, drag: Option<Drag>,
+    pub min: V, turn: u8, mirrored: bool, hover: Option<Hit>, drag: Option<Drag>,
+    ring_hover:Option<RingHit>, pub spin:Option<Spin>,
 }
 
 impl Scene {
@@ -171,33 +229,59 @@ impl Scene {
         let base=ray.eye[1].floor()-1.0+(y.max(0.0)*6.0).round();
         let min=[mid_x-if wide_x {2.0} else {1.0},base,mid_z-if wide_x {1.0} else {2.0}];
         let turn=if wide_x { if z>=0. {0} else {2} } else if x<0. {1} else {3};
-        Self{ min, turn, mirrored:false, hover:None, drag:None }
+        Self{ min, turn, mirrored:false, hover:None, drag:None, ring_hover:None, spin:None }
     }
 
-    pub fn size(&self) -> V { if self.turn%2==0 {[5.,4.,3.]} else {[3.,4.,5.]} }
+    pub fn size(&self) -> V { extent(self.turn) }
     pub fn pivot(&self) -> V {
         let extent=self.size();
         std::array::from_fn(|i| self.min[i]+extent[i]*0.5)
     }
 
     pub fn axis(&self) -> Option<usize> {
-        self.drag.map(|d|d.hit.axis).or(self.hover.map(|h|h.axis))
+        self.spin.map(|s|s.hit.axis).or(self.ring_hover.map(|h|h.axis))
+            .or(self.drag.map(|d|d.hit.axis)).or(self.hover.map(|h|h.axis))
     }
-    pub fn dragging(&self) -> bool { self.drag.is_some() }
+    pub fn dragging(&self) -> bool { self.drag.is_some() || self.spin.is_some() }
     pub fn press(&mut self) -> bool {
+        if self.dragging() {return true;}
+        if let Some(hit)=self.ring_hover {
+            let Some(base)=self.pose() else {return false;};
+            self.spin=Some(Spin::new(hit,base,self.pivot()));
+            return true;
+        }
         let Some(hit) = self.hover else {return false};
         self.drag=Some(Drag{hit,pivot:self.pivot()});
         true
     }
+    // A lost window focus, a menu or a tool switch must not count as a click.
     pub fn release(&mut self) -> bool {
+        let active=self.dragging();
         self.hover=None;
-        self.drag.take().is_some()
+        self.ring_hover=None;
+        self.drag=None;
+        self.spin=None;
+        active
+    }
+    pub fn finish(&mut self) -> bool {
+        if let Some(s)=self.spin {
+            if !s.moved {self.set_pose(s.base.rotated(s.hit.axis,1));}
+        }
+        self.release()
+    }
+    pub fn track_rings(&mut self,ray:Ray,only:Option<usize>) {
+        if let Some(spin)=self.spin.as_mut() {
+            if let Some(pose)=spin.track(ray) {self.set_pose(pose);}
+        } else {
+            self.hover=None;
+            self.ring_hover=gizmo::pick(ray,self.pivot(),only);
+        }
     }
     pub fn track(&mut self, ray: Ray) {
+        self.ring_hover=None;
         if let Some(Drag{hit,pivot})=self.drag {
             if let Some(s)=ray.projected(pivot,hit.axis) {
                 let delta=(s-hit.along).round();
-                // Don't jump across a singularity when looking along an axis.
                 if delta.abs()<=32.0 {
                     self.min[hit.axis]=pivot[hit.axis]-0.5*self.size()[hit.axis]+delta;
                 }
@@ -217,31 +301,35 @@ impl Scene {
         Pose::new(self.min.map(|v|v as i32),self.turn.into(),self.mirrored)
     }
     pub fn orientation(&self) -> String {
-        format!("{}°{}",90*u16::from(self.turn),if self.mirrored {" · espejo"} else {""})
+        let yaw=90*u16::from(self.turn%4);
+        let tilt=TILT_LABEL[(self.turn/4) as usize];
+        let mirror=if self.mirrored {" · espejo"} else {""};
+        if tilt.is_empty() {format!("Y{yaw}°{mirror}")}
+        else {format!("Y{yaw}° {tilt}{mirror}")}
+    }
+
+    fn set_pose(&mut self,pose:Pose) {
+        self.min=pose.min.map(f64::from);
+        self.turn=pose.turn;
+        self.mirrored=pose.mirrored;
     }
 
     pub fn transform(&mut self, action:Action) {
         self.release();
-        let pivot=self.pivot();
+        let Some(p)=self.pose() else {return;};
         match action {
-            Action::Rotate(q)=>self.turn=(self.turn+q%4)%4,
-            Action::Flip(a @ (0|2))=>{
-                // World reflection Mx R(t) = R(-t) Mx, Mz = R(2) Mx.
-                self.turn=(4+a as u8-self.turn)%4;
-                self.mirrored=!self.mirrored;
-            }
+            Action::Rotate(q)=>self.set_pose(p.rotated(1,q)),
+            Action::Turn(axis,q) if axis<3=>self.set_pose(p.rotated(axis,q)),
+            Action::Flip(a @ (0|2))=>self.set_pose(p.flipped(a)),
             Action::Move(axis,step) if axis<3=>{
                 let next=shift(self.min,axis,f64::from(step));
                 if Pose::new(next.map(|v|v as i32),self.turn.into(),self.mirrored).is_some() {
                     self.min=next;
                 }
-                return;
             }
-            _=>return,
+            _=>{},
         }
-        self.min=std::array::from_fn(|i| pivot[i]-self.size()[i]*0.5);
     }
-
 }
 
 impl Pose {
@@ -399,10 +487,10 @@ mod tests {
 
     #[test]
     fn every_mirror_reflects_in_world_coordinates_and_is_reversible() {
-        for turn in 0..4 {
+        for turn in 0..24 {
             for axis in [0,2] {
                 let mut scene=sample();
-                scene.transform(Action::Rotate(turn));
+                scene.turn=turn;
                 let before=scene.pose().unwrap();
                 let pivot=scene.pivot();
                 scene.transform(Action::Flip(axis));
@@ -419,10 +507,10 @@ mod tests {
 
     #[test]
     fn ghost_and_plan_match_after_each_transform() {
-        for turn in 0..4 {
+        for turn in 0..24 {
             for mirror in [false,true] {
                 let mut s=sample();
-                s.transform(Action::Rotate(turn));
+                s.turn=turn;
                 if mirror {s.transform(Action::Flip(0));}
                 s.transform(Action::Move(2,-1));
                 let pose=s.pose().unwrap();
@@ -440,9 +528,54 @@ mod tests {
 
     #[test]
     fn rejects_invalid_packet_and_unsnapped_positions() {
-        for bad in [i32::MAX,i32::MIN,-1,4] {assert!(Pose::new([0;3],bad,false).is_none());}
+        for bad in [i32::MAX,i32::MIN,-1,24] {assert!(Pose::new([0;3],bad,false).is_none());}
         for bad in [i32::MAX,i32::MIN,30_000_000] {assert!(Pose::new([bad;3],0,false).is_none());}
         let mut s=sample();
         for bad in [0.5,f64::NAN,f64::INFINITY] {s.min[0]=bad;assert!(s.pose().is_none());}
+    }
+
+    #[test]
+    fn all_24_rotations_are_distinct_and_closed_under_world_quarter_turns() {
+        let mut visited=std::collections::HashSet::new();
+        for code in 0..24 {
+            let p=Pose::new([-18,-60,33],code,false).unwrap();
+            let rows=basis(p.turn,false);
+            assert!(visited.insert(rows));
+            for axis in 0..3 {
+                let mut q=p;
+                for n in 1..=4 {
+                    q=q.rotated(axis,1);
+                    assert_eq!(q,p.rotated(axis,n));
+                }
+                assert_eq!(q,p);
+                let left=p.rotated(axis,3);
+                assert_eq!(left.rotated(axis,1),p);
+                let next=p.rotated(axis,1);
+                let old=extent(p.turn);
+                let new=extent(next.turn);
+                for ((pos,mat),(dest,other)) in p.cells().into_iter().zip(next.cells()) {
+                    let centred:Pos=std::array::from_fn(|i|2*(pos[i]-p.min[i])+1-old[i] as i32);
+                    let [x,y,z]=centred;
+                    let expected=match axis {0=>[x,z,-y],1=>[-z,y,x],_=>[y,-x,z]};
+                    let actual:Pos=std::array::from_fn(|i|2*(dest[i]-next.min[i])+1-new[i] as i32);
+                    assert_eq!(actual,expected);
+                    assert_eq!(mat,other);
+                }
+            }
+        }
+        assert_eq!(visited.len(),24);
+    }
+
+    #[test]
+    fn rolls_and_mirrors_keep_log_grain_parallel_to_the_beam() {
+        for turn in 0..24 { for mirrored in [false,true] {
+            let p=Pose::new([25,-60,7],turn,mirrored).unwrap();
+            let logs:Vec<_>=p.cells().into_iter().filter(|c|c.1==LOG).map(|c|c.0).collect();
+            let a=p.log_axis();
+            assert_eq!(logs.len(),2);
+            assert_eq!((logs[0][a]-logs[1][a]).abs(),4);
+            assert_eq!(p.names()[LOG],format!("minecraft:oak_log[axis={}]",AXES[a].to_lowercase()));
+            assert_eq!(p.blocks().iter().map(|b|b.2.count_ones()).sum::<u32>(),28);
+        }}
     }
 }

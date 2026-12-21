@@ -174,8 +174,8 @@ mod tests {
     fn pose()->Pose {Pose::new([26,-60,14],0,false).unwrap()}
 
     #[test]
-    fn check_is_read_only_and_all_eight_poses_round_trip() {
-        for turn in 0..4 {for flip in [false,true] {
+    fn check_is_read_only_and_all_48_poses_round_trip() {
+        for turn in 0..24 {for flip in [false,true] {
             let p=Pose::new([26,-60,14],turn,flip).unwrap();
             let mut w=Map::default();
             let mut h=Journal::default();

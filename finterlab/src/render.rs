@@ -2,6 +2,7 @@
 use mod_api::{
     ModelInstance, ModelRef, WorldDepth, WorldDrawContext, WorldLine, WorldQuad, WorldText,
 };
+use crate::gizmo::{self,RADIUS,SEGMENTS};
 use crate::scene::{shift, LOG, MATERIALS, Pos, Mode, Scene, V, AXES, TIP};
 
 const PURPLE: u32 = 0xffbc94ff;
@@ -49,6 +50,34 @@ impl Report {
     }
 }
 
+// Horizon exposes depth testing but no per-instance polygon offset. Apply
+// one uniform scale about the camera to a whole layer. The x/z and y/z
+// ratios stay fixed, and neighbouring blocks still share their vertices.
+// Dyadic factors also give the local model matrix an exact f32 scale.
+const GHOST_LAYER:f64=1./4096.;
+const FACE_LAYER:f64=2./4096.;
+const EDGE_LAYER:f64=3./4096.;
+
+fn towards_camera(p:V,eye:V,amount:f64)->V {
+    std::array::from_fn(|i|p[i]+(eye[i]-p[i])*amount)
+}
+
+fn offset_model(copy:&mut ModelInstance,eye:V) {
+    copy.origin=towards_camera(copy.origin,eye,GHOST_LAYER);
+    // Include local translation when the log has been turned on its side.
+    for value in &mut copy.transform {*value*=(1.-GHOST_LAYER) as f32;}
+}
+
+fn offset_selection(lines:&mut [WorldLine],quads:&mut [WorldQuad],eye:V) {
+    for line in lines {
+        line.from=towards_camera(line.from,eye,EDGE_LAYER);
+        line.to=towards_camera(line.to,eye,EDGE_LAYER);
+    }
+    for quad in quads {
+        for p in &mut quad.corners {*p=towards_camera(*p,eye,FACE_LAYER);}
+    }
+}
+
 // The source oak_log is vertical. Rotate the whole unit cube about its centre.
 // The engine culls in model space, so invert the face mapping too.
 fn horizontal(copy:&mut ModelInstance, along_x:bool) {
@@ -65,7 +94,7 @@ fn horizontal(copy:&mut ModelInstance, along_x:bool) {
     }
 }
 
-fn arch(draw:&mut dyn WorldDrawContext, scene:&Scene, models:Palette, mode:Mode, r:&mut Report) {
+fn arch(draw:&mut dyn WorldDrawContext, scene:&Scene, models:Palette, mode:Mode, eye:V, r:&mut Report) {
     let color=if mode==Mode::Solid {0xffff_ffff} else {GHOST};
     let Some(pose)=scene.pose() else {r.no_camera=true;return;};
     let cells=pose.blocks();
@@ -76,7 +105,8 @@ fn arch(draw:&mut dyn WorldDrawContext, scene:&Scene, models:Palette, mode:Mode,
             if material==index {
                 let mut copy=ModelInstance::at(p,0xffff_ffff)
                     .with_hidden_faces(hidden).with_color(color);
-                if index==LOG { horizontal(&mut copy,pose.along_x()); }
+                if index==LOG && pose.log_axis()!=1 {horizontal(&mut copy,pose.log_axis()==0);}
+                offset_model(&mut copy,eye);
                 batch.push(copy);
             }
         }
@@ -93,7 +123,7 @@ fn borders(scene:&Scene, lines:&mut Vec<WorldLine>) {
             if i&(1<<axis)!=0 {continue;}
             let p=scene.corner(i);
             let q=scene.corner(i|(1<<axis));
-            lines.push(WorldLine::new(p,q,PURPLE,2.2,DEPTH));
+            lines.push(WorldLine::new(shift(p,axis,0.22),shift(q,axis,-0.22),PURPLE,2.2,DEPTH));
             for (a,k) in [(p,0.22),(q,-0.22)] {
                 lines.push(WorldLine::new(a,shift(a,axis,k),0xfff0e5ff,3.8,DEPTH));
             }
@@ -113,7 +143,7 @@ fn surfaces(scene:&Scene,quads:&mut Vec<WorldQuad>) {
     }
 }
 
-fn ring(center:V,axis:usize,r:f64)->[V;4] {
+fn arrow_base(center:V,axis:usize,r:f64)->[V;4] {
     [(-r,-r),(r,-r),(r,r),(-r,r)].map(|(a,b)|
         shift(shift(center,(axis+1)%3,a),(axis+2)%3,b))
 }
@@ -126,13 +156,50 @@ fn arrows(scene:&Scene,lines:&mut Vec<WorldLine>,quads:&mut Vec<WorldQuad>) {
         let neck=shift(origin,axis,TIP-0.42);
         let tip=shift(origin,axis,TIP);
         lines.push(WorldLine::new(origin,neck,color,if selected{6.0}else{4.0},DEPTH));
-        let base=ring(neck,axis,if selected {0.17}else{0.13});
-        let end=ring(tip,axis,0.009);
+        let base=arrow_base(neck,axis,if selected {0.17}else{0.13});
+        let end=arrow_base(tip,axis,0.009);
         quads.push(WorldQuad::new(base,color,DEPTH));
         for a in 0..4 {
             let b=(a+1)%4;
             quads.push(WorldQuad::new([base[a],base[b],end[b],end[a]],color,DEPTH));
         }
+    }
+}
+
+const HIGHLIGHT:u32=0xffffd56a;
+fn rings(scene:&Scene,only:Option<usize>,lines:&mut Vec<WorldLine>) {
+    let pivot=scene.spin.map_or_else(||scene.pivot(),|s|s.pivot);
+    let focus=scene.axis();
+    // Draw the selected axis last at intersections. Endpoints are shared
+    // and each ring is a single closed sequence of line segments.
+    for active in [false,true] {
+        for axis in 0..3 {
+            if only.is_some_and(|a|a!=axis) || active!=(focus==Some(axis)) {continue;}
+            let color=if active {HIGHLIGHT} else {AXIS_COLORS[axis]};
+            let width=if active {5.0} else {3.0};
+            let mut start=gizmo::vertex(pivot,axis,0);
+            for k in 1..=SEGMENTS {
+                let end=gizmo::vertex(pivot,axis,k);
+                let front=match scene.spin {
+                    Some(_) if !active=>0x50000000|(color&0x00ffffff),
+                    _=>color,
+                };
+                lines.push(WorldLine::new(start,end,front,width,DEPTH));
+                start=end;
+            }
+            for q in 0..4 {
+                let angle=f64::from(q)*std::f64::consts::FRAC_PI_2;
+                let a=gizmo::point(pivot,axis,angle,RADIUS-0.11);
+                let b=gizmo::point(pivot,axis,angle,RADIUS+0.11);
+                lines.push(WorldLine::new(a,b,color,width,DEPTH));
+            }
+        }
+    }
+    if let Some(s)=scene.spin {
+        let start=gizmo::point(pivot,s.hit.axis,s.hit.angle,RADIUS);
+        let cursor=gizmo::point(pivot,s.hit.axis,s.angle,RADIUS);
+        lines.push(WorldLine::new(pivot,start,0xaaffffff,2.,DEPTH));
+        if s.moved {lines.push(WorldLine::new(pivot,cursor,HIGHLIGHT,3.,DEPTH));}
     }
 }
 
@@ -149,15 +216,17 @@ fn obstruction(pos:Pos, lines:&mut Vec<WorldLine>) {
     }
 }
 
-pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>)->Report {
+pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>, eye:V)->Report {
     let mut report=Report::default();
-    if mode.models() { arch(draw,scene,palette,mode,&mut report); }
+    if mode.models() { arch(draw,scene,palette,mode,eye,&mut report); }
     let mut lines=Vec::new();
     let mut quads=Vec::new();
     if mode.faces() { surfaces(scene,&mut quads); }
     if mode.edges() { borders(scene,&mut lines); }
+    if let Mode::Rings(only)=mode { rings(scene,only,&mut lines); }
+    else if mode.axes() { arrows(scene,&mut lines,&mut quads); }
+    offset_selection(&mut lines,&mut quads,eye);
     if let Some(pos)=blocked {obstruction(pos,&mut lines);}
-    if mode.axes() { arrows(scene,&mut lines,&mut quads); }
     if !quads.is_empty() {
         if draw.quads(&quads).is_ok() {report.quads=quads.len();}
         else {report.faces_error=true;}
@@ -168,8 +237,13 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
     }
     if mode.axes() {
         for axis in 0..3 {
-            let color=if scene.axis()==Some(axis) {0xffffdb63} else {AXIS_COLORS[axis]};
-            let text=WorldText::new(shift(scene.pivot(),axis,TIP+0.23),AXES[axis],color,DEPTH)
+            let color=if scene.axis()==Some(axis) {HIGHLIGHT} else {AXIS_COLORS[axis]};
+            let label=if let Mode::Rings(only)=mode {
+                if only.is_some_and(|a|a!=axis) {continue;}
+                let pivot=scene.spin.map_or_else(||scene.pivot(),|s|s.pivot);
+                gizmo::point(pivot,axis,std::f64::consts::FRAC_PI_4,RADIUS+0.27)
+            } else {shift(scene.pivot(),axis,TIP+0.23)};
+            let text=WorldText::new(towards_camera(label,eye,EDGE_LAYER),AXES[axis],color,DEPTH)
                 .scale(0.95).background();
             report.text_error|=draw.text(&text).is_err();
         }
@@ -260,5 +334,72 @@ mod tests {
         obstruction([25,-60,8],&mut lines);
         assert_eq!(lines.len(),12);
         assert!(lines.iter().all(|l|l.color==0xffff4958 && l.from!=l.to));
+    }
+
+    fn vertex_of(copy:&ModelInstance,v:V)->V {
+        std::array::from_fn(|i| {
+            let m=&copy.transform[4*i..];
+            copy.origin[i]+f64::from(m[3])+(0..3).map(|j|v[j]*f64::from(m[j])).sum::<f64>()
+        })
+    }
+
+    #[test]
+    fn ghost_face_edge_and_real_block_do_not_share_depth_or_change_projection() {
+        let s=fixture();
+        let p=s.min;
+        for eye in [[12.,70.,6.],[-30.,20.,-33.],[0.125,65.01,50.]] {
+            let mut model=ModelInstance::at(p,0xffffffff);
+            offset_model(&mut model,eye);
+            let mut lines=vec![WorldLine::new(p,shift(p,0,1.),PURPLE,1.,DEPTH)];
+            let mut faces=vec![];
+            surfaces(&s,&mut faces);
+            offset_selection(&mut lines,&mut faces,eye);
+            let layers=[p,model.origin,faces[0].corners[0],lines[0].from];
+            for pair in layers.windows(2) {
+                let near=crate::scene::minus(pair[1],eye);
+                let far=crate::scene::minus(pair[0],eye);
+                assert!(crate::scene::dot(near,near)<crate::scene::dot(far,far));
+                for i in 0..2 {assert!((near[i]/near[2]-far[i]/far[2]).abs()<1e-10);}
+            }
+        }
+    }
+
+    #[test]
+    fn camera_bias_preserves_shared_vertices_even_for_rotated_logs() {
+        let eye=[25.5,-58.375,8.25];
+        for origin in [[25.,-60.,7.],[12_000_000.,-60.,-11_000_000.]] {
+            for axis in 0..3 {
+                let mut copy=ModelInstance::at(origin,0xffffffff);
+                if axis!=1 {horizontal(&mut copy,axis==0);}
+                let mut neighbor=ModelInstance::at(shift(origin,axis,1.),0xffffffff);
+                offset_model(&mut copy,eye);
+                offset_model(&mut neighbor,eye);
+                for u in [0.,1.] {for v in [0.,1.] {
+                    let local=[u,1.,v];
+                    let other=match axis {0=>[0.,1.-u,v],1=>[u,0.,v],_=>[u,1.-v,0.]};
+                    assert_eq!(vertex_of(&copy,local),vertex_of(&neighbor,other));
+                }}
+            }
+        }
+    }
+
+    #[test]
+    fn three_coloured_rings_and_single_axis_mode_are_bounded() {
+        let mut s=fixture();
+        let mut lines=vec![];
+        rings(&s,None,&mut lines);
+        assert_eq!(lines.len(),3*(SEGMENTS+4));
+        for a in 0..3 {
+            let group=&lines[a*(SEGMENTS+4)..(a+1)*(SEGMENTS+4)];
+            assert_eq!(group[0].from,group[SEGMENTS-1].to);
+            assert!(group.iter().all(|l|l.color==AXIS_COLORS[a] && l.from!=l.to));
+        }
+        lines.clear();
+        let p=s.pivot();
+        let eye=shift(p,1,9.);
+        s.track_rings(Ray::new(eye,[RADIUS,-9.,0.]).unwrap(),Some(1));
+        rings(&s,Some(1),&mut lines);
+        assert_eq!(lines.len(),SEGMENTS+4);
+        assert!(lines.iter().all(|l|l.color==HIGHLIGHT));
     }
 }

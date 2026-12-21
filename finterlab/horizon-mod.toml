@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.2.0"
-description = "Placement Test - Rotate and mirror ghosts. Place real blocks in creative singleplayer with /flab place."
+version = "0.3.0"
+description = "Visual & Gizmo Update - Rotate the preview with XYZ rings and reduce flicker on overlapping faces. Try /flab rings."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

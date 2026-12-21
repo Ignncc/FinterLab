@@ -37,7 +37,7 @@ static UP:Mutex<Option<ToServer<Packet>>>=Mutex::new(None);
 static DOWN:Mutex<Option<ToClient<Packet>>>=Mutex::new(None);
 
 pub fn register(r:&mut dyn Registrar, state:Arc<Mutex<State>>) {
-    let (up,down)=r.payload_handlers().registrar("1").optional().play_bidirectional_typed(
+    let (up,down)=r.payload_handlers().registrar("2").optional().play_bidirectional_typed(
         PayloadId("finterlab:arch".into()), receive,
         move |packet:Packet,cx:&mut dyn IPayloadContext|{
             let Ok(host)=cx.client_host() else {return Ok(());};
@@ -209,7 +209,22 @@ mod tests {
         p.code=PLACE;
         assert_eq!(p.op(),Some(Operation::Place));
         assert_eq!(p.pose().unwrap().min,[-2,-60,7]);
-        p.turn=4;
+        p.turn=24;
         assert!(p.pose().is_none());
+    }
+
+    #[test]
+    fn typed_request_preserves_the_exact_ghost_for_every_orientation() {
+        for turn in 0..24 { for mirrored in [false,true] {
+            let p=Packet{code:PLACE,serial:42,dimension:"minecraft:overworld".into(),
+                         x:25,y:-60,z:-7,turn,mirrored};
+            let wire=mod_api::encode_payload(&p,128).unwrap();
+            let result=mod_api::decode_payload::<Packet>(&wire).unwrap();
+            assert_eq!(result.op(),Some(Operation::Place));
+            assert_eq!(result.serial,p.serial);
+            assert_eq!(result.dimension,p.dimension);
+            assert_eq!(result.pose().unwrap().cells(),p.pose().unwrap().cells());
+            assert_eq!(result.pose().unwrap().names(),p.pose().unwrap().names());
+        }}
     }
 }

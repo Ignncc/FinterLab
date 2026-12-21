@@ -1,5 +1,6 @@
 //! Integrated-world placement probe with a purely visual client preview.
 mod bridge;
+mod gizmo;
 mod placement;
 mod scene;
 mod render;
@@ -13,7 +14,7 @@ use mod_api::{
 use scene::{Action, Mode, Ray, Scene, AXES, MODES, CONTROLS, Operation, Pos};
 use render::{MODELS, Palette, Report};
 
-const HELP:&str = "/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rotate 90|180|270 · flip x|z · move up|down|east|west|north|south\n/flab check · place (coloca bloques reales) · undo · redo";
+const HELP:&str = "/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab check · place (coloca bloques reales) · undo · redo";
 
 fn line(message:String)->Text {
     let mut text=Text::literal(format!("FinterLab · {message}"));
@@ -70,7 +71,7 @@ impl State {
                 return s;
             }
             Action::Request(_)=>return HELP.into(),
-            Action::Rotate(_)|Action::Flip(_)|Action::Move(_,_)=>{
+            Action::Rotate(_)|Action::Turn(_,_)|Action::Flip(_)|Action::Move(_,_)=>{
                 let Some(scene)=self.scene.as_mut() else {return "Primero usa /flab all.".into();};
                 scene.transform(action);
                 let [x,y,z]=scene.min;
@@ -88,7 +89,9 @@ impl State {
         self.invalidate();
         self.report=Report::default();
         let mode=self.mode.unwrap_or(Mode::All);
-        let hint=if mode.models() {"Vista previa · /flab rotate · /flab check · /flab place coloca bloques reales."}
+        let hint=if matches!(mode,Mode::Rings(_)) {
+            "Botón central sobre el aro para girar 90° o arrastrar. /flab all vuelve a las flechas."
+        } else if mode.models() {"Gira con /flab rings · /flab check · /flab place coloca bloques reales."}
                  else if mode.axes() {"Apunta a una flecha y arrastra con el botón central."}
                  else {"Usa /flab here para centrar o /flab clear para quitar."};
         format!("{} · {hint}",mode.label())
@@ -98,7 +101,14 @@ impl State {
         if button!=MIDDLE || !self.mode.is_some_and(Mode::axes) {return false;}
         let Some(scene)=self.scene.as_mut() else {return false;};
         if !playing {scene.release();return false;}
-        if pressed {scene.press()} else {scene.release()}
+        if pressed {return scene.press();}
+        let before=scene.pose();
+        let used=scene.finish();
+        if before!=scene.pose() {
+            self.invalidate();
+            self.report=Report::default();
+        }
+        used
     }
 }
 
@@ -179,13 +189,15 @@ impl Hooks for FinterLab {
         let (scene,palette,frames,blocked)={
             let mut state=self.state();
             let scene=state.scene.get_or_insert_with(||Scene::in_front(ray));
-            let before=scene.min;
-            if interactive {scene.track(ray);} else {scene.release();}
+            let before=scene.pose();
+            if !interactive {scene.release();}
+            else if let Mode::Rings(only)=mode {scene.track_rings(ray,only);}
+            else {scene.track(ray);}
             let snapshot=*scene;
-            if before!=snapshot.min {state.invalidate();}
+            if before!=snapshot.pose() {state.invalidate();}
             (snapshot,state.palette,state.report.frames,state.blocked)
         };
-        let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette,blocked);
+        let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette,blocked,ray.eye);
         next.frames=frames.saturating_add(1);
         self.state().report=next;
     }
@@ -205,7 +217,20 @@ impl Hooks for FinterLab {
             "FinterLab  ·  Revisa /flab status".to_owned()
         } else if let Some(scene)=scene {
             let [w,h,d]=scene.size();
-            let suffix=if let Some(axis)=scene.axis() {
+            let suffix=if let Mode::Rings(only)=mode {
+                if let Some(spin)=scene.spin {
+                    color=0xffffd56a;
+                    if spin.moved {
+                        format!("{}  {:+}°  ·  Suelta para fijar",AXES[spin.hit.axis],(spin.steps%4)*90)
+                    } else {format!("{}  ·  Suelta para girar 90°",AXES[spin.hit.axis])}
+                } else if let Some(axis)=scene.axis() {
+                    color=0xffffd56a;
+                    format!("{}  ·  Clic central o arrastra",AXES[axis])
+                } else if let Some(axis)=only {
+                    color=render::AXIS_COLORS[axis];
+                    format!("Anillo {}  ·  Apunta al aro",AXES[axis])
+                } else {"Anillos  ·  Apunta a un aro".to_string()}
+            } else if let Some(axis)=scene.axis() {
                 color=render::AXIS_COLORS[axis];
                 if scene.dragging() {
                     format!("{}  {}  ·  Suelta para fijar",AXES[axis],scene.min[axis])
@@ -217,7 +242,9 @@ impl Hooks for FinterLab {
         } else {"FinterLab  ·  Esperando vista  ·  /flab status".to_owned()};
         let line=if draw.text_width(&line)+16.0>width {
             if report.failed() {"FinterLab · /flab status".to_string()}
-            else {format!("FinterLab · {}",mode.label())}
+            else if let Some(spin)=scene.and_then(|s|s.spin) {
+                format!("{}  {:+}°",AXES[spin.hit.axis],if spin.moved {(spin.steps%4)*90} else {90})
+            } else {format!("FinterLab · {}",mode.label())}
         } else {line};
         let w=draw.text_width(&line)+14.0;
         let x=((width-w)*0.5).floor().max(0.0);
@@ -288,5 +315,31 @@ mod tests {
         assert_ne!(state.prepare(Operation::Place).unwrap().0,before);
         state.clear();
         assert!(state.prepare(Operation::Redo).is_ok());
+    }
+
+    #[test]
+    fn ring_click_expires_obstacles_and_old_frames_even_for_half_turns() {
+        let mut state=State::default();
+        state.command(Action::Show(Mode::Rings(Some(1))));
+        let mut scene=Scene::in_front(Ray::new([0.,2.,0.],[0.,0.,1.]).unwrap());
+        let base=scene.pose().unwrap();
+        let pivot=scene.pivot();
+        scene.track_rings(Ray::new(scene::shift(pivot,1,8.),[gizmo::RADIUS,-8.,0.]).unwrap(),Some(1));
+        state.scene=Some(scene);
+        state.report.copies=15;
+        state.report.frames=2;
+        let id=state.serial;
+        state.blocked=Some([1,2,3]);
+        assert!(!state.mouse(0,true,true));
+        assert!(state.mouse(MIDDLE,true,true));
+        assert!(state.prepare(Operation::Place).is_err());
+        assert!(state.mouse(MIDDLE,false,true));
+        assert_ne!(state.serial,id);
+        assert_eq!(state.blocked,None);
+        assert_eq!(state.scene.unwrap().pose(),Some(base.rotated(1,1)));
+        assert!(state.prepare(Operation::Place).is_err());
+        state.command(Action::Show(Mode::All));
+        assert_eq!(state.scene.unwrap().pose(),Some(base.rotated(1,1)));
+        assert!(!state.mouse(MIDDLE,true,true));
     }
 }
