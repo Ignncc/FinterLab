@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.4.1"
-description = "Biblioteca de planos · F8 para explorar, previsualizar y colocar construcciones con controles en primer plano."
+version = "0.5.0"
+description = "Atajos y rendimiento · R para girar, V para mover y Enter para colocar planos de hasta 1024 bloques."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

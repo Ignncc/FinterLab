@@ -8,6 +8,7 @@ mod placement;
 mod scene;
 mod render;
 mod shelf;
+mod shortcuts;
 mod panel;
 
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -22,7 +23,7 @@ use mod_api::{
 use scene::{Tool, Action, Mode, Ray, Scene, AXES, MODES, CONTROLS, Operation, Pos};
 use render::{MODELS, Palette, Report};
 
-const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab check · place (coloca bloques reales) · undo · redo";
+const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\nR · Anillos   V · Mover   Enter · Colocar en el mundo\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab check · place (coloca bloques reales) · undo · redo";
 
 fn line(message:String)->Text {
     let mut text=Text::literal(format!("FinterLab · {message}"));
@@ -33,6 +34,8 @@ const MIDDLE:i32=2;
 
 #[derive(Default)]
 struct State {
+    keys:shortcuts::Keyboard,
+    scratch:Vec<mod_api::ModelInstance>,
     palette: Palette,
     corners:[Option<Pos>;2],
     clip:Option<Arc<blueprint::Blueprint>>,
@@ -56,6 +59,7 @@ impl State {
     }
     fn clear(&mut self) {
         self.invalidate();
+        self.keys.suspend();
         self.mode=None;
         self.preview=None;
         self.corners=[None,None];
@@ -232,6 +236,7 @@ impl FinterLab {
 #[mod_api::horizon_mod]
 impl Hooks for FinterLab {
     fn register(&self,r:&mut dyn Registrar,_:&RegistrationContext) {
+        shortcuts::register(r);
         bridge::register(r,self.inner.clone());
     }
 
@@ -266,6 +271,8 @@ impl Hooks for FinterLab {
     }
 
     fn command(&self,host:&mut dyn ClientHost,event:&mut CommandEvent<'_>)->Flow {
+        // Also cover commands fired from chat before the final Enter event.
+        self.state().keys.suspend();
         if matches!(event.command.trim(),"flab"|"flab gui"|"flab library"|"flab menu") {
             // Closing chat can finish after this callback.
             self.desk().open=5;
@@ -294,9 +301,25 @@ impl Hooks for FinterLab {
     }
 
     fn input_key(&self,host:&mut dyn ClientHost,event:&mut InputKeyEvent<'_>) {
-        if event.key=="key.keyboard.f8" && event.action==KeyAction::Press && host.playing()
-            && host.mouse_grabbed() && host.mod_screen().is_none() {
+        if event.action!=KeyAction::Press {return;}
+        if !host.playing() || !host.mouse_grabbed() || !host.window_focused() || host.mod_screen().is_some() {
+            self.state().keys.suspend();
+            return;
+        }
+        if event.key=="key.keyboard.f8" && event.modifiers==0 {
+            self.state().keys.suspend();
             self.desk().open=5;
+            return;
+        }
+        let place={
+            let mut state=self.state();
+            let Some(action)=state.keys.press(event.key,event.action,event.modifiers,true) else {return};
+            state.shortcut(action)
+        };
+        if place {
+            if let Err(message)=self.request(host,Operation::Place) {
+                let _=host.chat_line(line(message));
+            }
         }
     }
 
@@ -305,6 +328,7 @@ impl Hooks for FinterLab {
     }
 
     fn screen_render_post(&self,host:&dyn ClientHost,event:&mut ScreenRenderPostEvent<'_>) {
+        self.state().keys.suspend();
         if host.mod_screen()!=Some(shelf::ID){return;}
         let panel=self.desk().panel.clone();
         let Some(panel)=panel else {return;};
@@ -337,6 +361,8 @@ impl Hooks for FinterLab {
     }
 
     fn screen_key_pressed_pre(&self,host:&dyn ClientHost,event:&mut ScreenKeyPressedPreEvent<'_>)->Flow {
+        // Mark the origin even when Enter will close someone else's screen.
+        self.state().keys.suspend();
         if host.mod_screen()!=Some(shelf::ID){return Flow::Continue;}
         if self.desk().panel.as_mut().is_some_and(|p|p.key(event.key)) {Flow::Cancel}
         else {Flow::Continue}
@@ -361,12 +387,17 @@ impl Hooks for FinterLab {
         let Some(ray)=ray else {
             let mut state=self.state();
             if let Some(s)=state.scene.as_mut(){s.release();}
+            state.keys.suspend();
             state.report.no_camera=true;
             return;
         };
-        let interactive=mode.axes() && host.playing() && host.mouse_grabbed() && host.mod_screen()!=Some(shelf::ID);
+        let playing=host.playing() && host.mouse_grabbed() && host.mod_screen().is_none()
+            && host.window_focused() && self.desk().open==0;
+        let interactive=mode.axes() && playing;
+        let configure=playing && self.state().keys.bindings.is_none();
+        let bindings=configure.then(||shortcuts::Bindings::read(host));
         // No host calls while the state mutex is held.
-        let (scene,palette,frames,blocked,clip,cache,serial)={
+        let (scene,palette,frames,blocked,clip,cache,serial,mut scratch)={
             let mut state=self.state();
             let clip=state.active().cloned();
             let scene=state.scene.get_or_insert_with(||match &clip {
@@ -378,27 +409,32 @@ impl Hooks for FinterLab {
             else {scene.track(ray);}
             let snapshot=*scene;
             if before!=snapshot.pose() {state.invalidate();}
-            (snapshot,state.palette,state.report.frames,state.blocked,clip,state.preview.clone(),state.serial)
+            (snapshot,state.palette,state.report.frames,state.blocked,clip,state.preview.clone(),state.serial,std::mem::take(&mut state.scratch))
         };
         let view=if mode.models() && clip.is_some() {
             let Some(pose)=scene.pose() else {self.state().report=Report::default();return;};
             Some(cache.filter(|v|v.matches(pose)).unwrap_or_else(||
                 Arc::new(render::prepare(host,clip.as_deref().unwrap(),pose))))
         } else {None};
-        let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette,blocked,ray.eye,view.as_deref());
+        let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette,blocked,ray.eye,view.as_deref(),&mut scratch);
         next.frames=frames.saturating_add(1);
         let mut state=self.state();
+        state.scratch=scratch;
         if state.serial==serial {
+            if playing {
+                if let Some(bindings)=bindings {state.keys.configure(bindings);}
+                state.keys.armed=true;
+            } else {state.keys.suspend();}
             state.report=next;
             state.preview=view;
         }
     }
 
     fn render_gui_post(&self,host:&dyn ClientHost,event:&mut RenderGuiPostEvent<'_>) {
-        let (mode,scene,report,expected,second)={
+        let (mode,scene,report,expected,second,hints)={
             let state=self.state();
             let Some(mode)=state.mode else {return};
-            (mode,state.scene,state.report,state.expected(),state.corners[1].is_some())
+            (mode,state.scene,state.report,state.expected(),state.corners[1].is_some(),state.keys.hints.clone())
         };
         if !host.playing() || host.mod_screen()==Some(shelf::ID) {return;}
         let draw=&mut *event.draw;
@@ -448,6 +484,16 @@ impl Hooks for FinterLab {
         draw.fill([x,6.0,w,17.0],0xde171526);
         draw.fill([x,6.0,2.0,17.0],color);
         draw.text(&line,[x+7.0,11.0],color,true);
+        if mode.models() && !report.failed() && scene.is_some_and(|s|!s.dragging()) {
+            if let Some(hints)=hints {
+                let size=draw.text_width(&hints)+12.;
+                if size+6.<=width {
+                    let left=((width-size)*0.5).floor();
+                    draw.fill([left,24.,size,13.],0xbb151528);
+                    draw.text(&hints,[left+6.,27.],0xffe3d6ff,true);
+                }
+            }
+        }
     }
 }
 

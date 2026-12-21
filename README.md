@@ -1,8 +1,27 @@
-# FinterLab 0.4.1 · Biblioteca de planos
+# FinterLab 0.5.0 · Atajos y rendimiento
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y colocar el plano con los controles en primer plano. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.4.1.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador en creativo.
+Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.5.0.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador en creativo.
+
+## Construir con el teclado
+
+Abre una copia o carga un archivo con **F8 → Biblioteca → Ver en mundo**. Si quieres practicar con el arco de prueba, usa `/flab demo`. Con el holograma a la vista y el ratón libre de arrastres, los atajos predeterminados son los siguientes.
+
+| Tecla | Acción |
+| --- | --- |
+| **R** | Muestra los tres anillos. Un clic central sobre un aro resaltado gira 90°. También puedes arrastrarlo. |
+| **V** | Muestra las flechas XYZ junto al holograma. Arrástralas con el botón central para mover la construcción. |
+| **Enter** | Coloca la estructura directamente donde ves el holograma. También funciona el Enter numérico con el ajuste original. |
+| **F8** | Abre la biblioteca y los controles del plano actual. |
+
+R y V conservan la posición, el giro y los reflejos. Suelta el ratón antes de cambiar de herramienta. Mantener pulsada una tecla no repite la acción. Escribir en el chat o en un menú deja los atajos del mundo en pausa. Puedes cambiar las tres teclas en **Opciones → Controles → FinterLab**. Usa teclas del teclado distintas entre sí y evita F8, que abre la biblioteca.
+
+**Enter coloca sin una segunda confirmación** y hace las mismas comprobaciones que `/flab place`. Para revisar el destino antes de colocar, usa `/flab check`. Una obstrucción marca el primer conflicto y conserva la vista. Para revertir la colocación usa `/flab undo`. La opción de colocar desde la biblioteca mantiene su confirmación.
+
+## Rendimiento
+
+La copia guarda los materiales en una paleta. Las variantes con el mismo modelo se dibujan juntas y reutilizan memoria entre fotogramas. La vista omite los cubos sólidos completamente rodeados, pero el archivo y el historial conservan todos los bloques. Por ejemplo, en un cubo macizo de piedra de 10 × 10 × 10 se envían 488 cubos al dibujo y se colocan los 1.000. Usa `/flab status` para revisar el recuento.
 
 ## Abrir tus archivos
 
@@ -62,7 +81,7 @@ Para importar mediante esos comandos, coloca una copia del archivo con el nombre
 - El gizmo, las puntas, los anillos y las etiquetas XYZ se ven por encima del holograma, también a través de los bloques reales. El contorno, las caras y el marcador de obstáculo mantienen la profundidad normal. `/flab ghost` oculta los controles.
 - La biblioteca lista hasta 1.024 entradas por carpeta. Se recomienda una interfaz de al menos 320 × 240 píxeles de juego. Si la miniatura no está disponible, puedes usar **Ver en mundo** igualmente.
 
-- Hasta 32 bloques por eje, 1.024 celdas contando el aire, 512 bloques ocupados y 48 estados distintos. Archivos de hasta 128 KiB y hasta 256 KiB descomprimidos.
+- Hasta 32 bloques por eje, 2.048 celdas contando el aire, 1.024 bloques ocupados y 48 estados distintos. Archivos de hasta 128 KiB y hasta 256 KiB descomprimidos.
 - Solo se copian bloques. Los animales y otras entidades del mundo quedan fuera. Se rechazan bloques con datos adicionales como cofres y carteles, archivos con entidades o eventos pendientes y materiales que faltan en el registro local.
 - Para escaleras y otros bloques direccionales usa Y. Las inclinaciones X y Z admiten cubos simples y troncos. Si una propiedad es incompatible, vuelve a `/flab paste`.
 - El HUD indica cuántos bloques usan una representación aproximada, por ejemplo una escalera de esquina o un cubo de color para un modelo ausente. Al colocar se usa el estado registrado en Horizon.

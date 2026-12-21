@@ -1,0 +1,190 @@
+//! Keyboard shortcuts are armed by a rendered world frame. Horizon can report
+//! a key *after* that same key dismissed a screen, including the chat screen.
+use mod_api::{ClientHost,KeyAction,KeyRegistration,KeyConflictContext,Registrar};
+use crate::{State,scene::Mode,shelf::ID};
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Shortcut { Rings, Move, Place }
+const KEYS:[(Shortcut,&str,&str,&str);3]=[
+    (Shortcut::Rings,"rings","key.keyboard.r","Anillos de rotación"),
+    (Shortcut::Move,"move","key.keyboard.v","Flechas de movimiento"),
+    (Shortcut::Place,"place","key.keyboard.enter","Colocar plano"),
+];
+
+pub fn register(r:&mut dyn Registrar) {
+    for (_,id,key,label) in KEYS {
+        r.register_key_mapping(KeyRegistration::new(id,key).label(label).context(KeyConflictContext::InGame));
+    }
+}
+
+#[derive(Clone,Debug)]
+pub struct Bindings([(String,u32);3]);
+impl Bindings {
+    pub fn read(host:&dyn ClientHost)->Self {
+        Self(KEYS.map(|(_,id,default,_)|host.mod_key(ID,id)
+            .map(|(key,mods)|(key,mods.bits)).unwrap_or_else(||(default.into(),0))))
+    }
+
+    fn resolve(&self,key:&str,bits:u32)->Option<Shortcut> {
+        if !key.starts_with("key.keyboard.") || key=="key.keyboard.unknown" {return None;}
+        let mut found=None;
+        for (i,(binding,mods)) in self.0.iter().enumerate() {
+            let keypad=KEYS[i].0==Shortcut::Place && binding=="key.keyboard.enter" && key=="key.keyboard.keypad.enter";
+            if (binding==key || keypad) && bits==*mods {
+                if found.is_some(){return None;}
+                found=Some(KEYS[i].0);
+            }
+        }
+        found
+    }
+
+    pub fn hints(&self)->String {
+        let label=|i:usize|{
+            let (key,bits)=&self.0[i];
+            let key=match key.as_str() {
+                "key.keyboard.enter"=>"Enter".to_string(),
+                "key.keyboard.keypad.enter"=>"Num Enter".into(),
+                "key.keyboard.unknown"=>"–".into(),
+                _=>key.strip_prefix("key.keyboard.").unwrap_or(key).to_uppercase(),
+            };
+            format!("{}{}{}{}",if bits&2!=0{"Ctrl+"}else{""},if bits&1!=0{"Shift+"}else{""},
+                    if bits&4!=0{"Alt+"}else{""},key)
+        };
+        format!("{} Anillos   ·   {} Mover   ·   {} Colocar",label(0),label(1),label(2))
+    }
+}
+
+#[derive(Default)]
+pub struct Keyboard {
+    pub bindings:Option<Bindings>,
+    pub hints:Option<std::sync::Arc<str>>,
+    pub armed:bool,
+}
+impl Keyboard {
+    pub fn configure(&mut self,bindings:Bindings) {
+        self.hints=Some(bindings.hints().into());
+        self.bindings=Some(bindings);
+    }
+    pub fn suspend(&mut self){*self=Self::default();}
+    pub fn press(&self,key:&str,action:KeyAction,bits:u32,playing:bool)->Option<Shortcut>{
+        if !playing || !self.armed || action!=KeyAction::Press {return None;}
+        self.bindings.as_ref()?.resolve(key,bits)
+    }
+}
+
+impl State {
+    /// Switching the handles does not move the model or invalidate an
+    /// otherwise identical visual snapshot. Only the placement route writes.
+    pub fn shortcut(&mut self,shortcut:Shortcut)->bool {
+        let Some(mode)=self.mode else {return false;};
+        if mode==Mode::Selection {return false;}
+        let Some(scene)=self.scene.as_mut() else {return false;};
+        if scene.dragging(){return false;}
+        let target=match shortcut {
+            Shortcut::Rings=>Mode::Rings(None),
+            Shortcut::Move=>Mode::All,
+            Shortcut::Place=>return mode.models(),
+        };
+        if mode!=target {
+            scene.release();
+            self.mode=Some(target);
+            if !mode.models(){self.report=Default::default();}
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::{Action,Operation,Ray,Scene};
+    fn keys()->Keyboard {
+        let mut k=Keyboard::default();
+        k.configure(Bindings(KEYS.map(|(_,_,key,_)|(key.to_string(),0))));
+        k.armed=true;
+        k
+    }
+    fn ready()->State {
+        let mut s=State::default();
+        s.scene=Some(Scene::selection([17,-53,-12],[25,-51,-5]));
+        s.mode=Some(Mode::All);
+        s.report.frames=10;
+        s.report.copies=s.expected();
+        s
+    }
+    #[test]
+    fn default_shortcuts_only_fire_on_fresh_unmodified_gameplay_presses() {
+        let k=keys();
+        for (op,_,key,_) in KEYS {
+            assert_eq!(k.press(key,KeyAction::Press,0,true),Some(op));
+            for a in [KeyAction::Release,KeyAction::Repeat] {
+                assert_eq!(k.press(key,a,0,true),None);
+            }
+            for bits in 1..16 {assert_eq!(k.press(key,KeyAction::Press,bits,true),None);}
+            assert_eq!(k.press(key,KeyAction::Press,0,false),None);
+        }
+        assert_eq!(k.press("key.keyboard.keypad.enter",KeyAction::Press,0,true),Some(Shortcut::Place));
+        assert_eq!(k.press("key.keyboard.t",KeyAction::Press,0,true),None);
+    }
+
+    #[test]
+    fn submitting_chat_cannot_place_even_if_playing_again_by_input_key() {
+        let mut k=keys();
+        k.suspend();
+        assert_eq!(k.press("key.keyboard.enter",KeyAction::Press,0,true),None);
+        let k=keys();
+        assert_eq!(k.press("key.keyboard.enter",KeyAction::Repeat,0,true),None);
+        assert_eq!(k.press("key.keyboard.enter",KeyAction::Press,0,true),Some(Shortcut::Place));
+    }
+
+    #[test]
+    fn remaps_are_respected_and_duplicate_assignments_do_nothing() {
+        let mut k=keys().bindings.unwrap();
+        k.0[2]=("key.keyboard.p".into(),2);
+        assert_eq!(k.resolve("key.keyboard.enter",0),None);
+        assert_eq!(k.resolve("key.keyboard.p",0),None);
+        assert_eq!(k.resolve("key.keyboard.p",2),Some(Shortcut::Place));
+        assert!(k.hints().contains("Ctrl+P"));
+        k.0[2]=k.0[1].clone();
+        assert_eq!(k.resolve("key.keyboard.v",0),None);
+    }
+
+    #[test]
+    fn switching_tools_preserves_transformed_pose_and_obstacle() {
+        let mut s=ready();
+        s.command(Action::Turn(1,1));
+        s.command(Action::Flip(0));
+        s.report.frames=1;
+        s.report.copies=s.expected();
+        s.blocked=Some([18,-52,-10]);
+        let pose=s.scene.unwrap().pose();
+        for _ in 0..3 {
+            assert!(!s.shortcut(Shortcut::Rings));assert_eq!(s.mode,Some(Mode::Rings(None)));
+            assert!(!s.shortcut(Shortcut::Move));assert_eq!(s.mode,Some(Mode::All));
+            assert_eq!(s.scene.unwrap().pose(),pose);
+            assert_eq!(s.blocked,Some([18,-52,-10]));
+        }
+        assert!(s.shortcut(Shortcut::Place));
+        assert_eq!(s.prepare(Operation::Place).unwrap().0,pose);
+    }
+    #[test]
+    fn enter_requires_visible_complete_preview_and_released_handle() {
+        let mut s=ready();
+        s.mode=Some(Mode::Selection);
+        for (key,_,_,_) in KEYS {assert!(!s.shortcut(key));}
+        assert_eq!(s.mode,Some(Mode::Selection));
+        s.mode=Some(Mode::Gizmo);
+        assert!(!s.shortcut(Shortcut::Place));
+        s.shortcut(Shortcut::Move);
+        assert!(s.prepare(Operation::Place).is_err());
+        let scene=s.scene.as_mut().unwrap();
+        let from=crate::scene::shift(scene.pivot(),2,9.);
+        scene.track(Ray::new(from,[2.,0.,-9.]).unwrap());
+        assert!(scene.press());
+        assert!(!s.shortcut(Shortcut::Rings));
+        assert!(!s.shortcut(Shortcut::Place));
+        assert_eq!(s.mode,Some(Mode::All));
+        s.clear();
+        assert!(!s.shortcut(Shortcut::Place));
+    }
+}

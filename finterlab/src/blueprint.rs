@@ -2,12 +2,12 @@
 //! Numeric Horizon IDs, file paths and block entities never cross the channel.
 use crate::scene::{Pos,Pose};
 
-pub const VOLUME:usize=1024;
-pub const SOLIDS:usize=512;
+pub const VOLUME:usize=2048;
+pub const SOLIDS:usize=1024;
 pub const STATES:usize=48;
 pub const NAME:usize=256;
 pub const MAX_WIRE:usize=3+1+STATES*(NAME+2)+VOLUME;
-pub const LIMIT:&str="Máximo 32 por eje, 1024 celdas, 512 bloques y 48 estados.";
+pub const LIMIT:&str="Máximo 32 por eje, 2048 celdas, 1024 bloques y 48 estados.";
 pub type Error=&'static str;
 
 pub fn volume(span:Pos)->Result<usize,Error> {
@@ -166,9 +166,13 @@ mod tests {
     fn limits_and_palette_references_are_checked_before_placement() {
         assert!(Blueprint::new([2,1,1],vec!["minecraft:air".into()],vec![1,1]).is_err());
         assert!(Blueprint::new([2,1,1],vec!["minecraft:dirt".into()],vec![1,2]).is_err());
-        assert!(Blueprint::new([32,32,1],vec!["minecraft:dirt".into()],vec![1;1024]).is_err());
+        assert!(Blueprint::new([32,32,1],vec!["minecraft:dirt".into()],vec![1;1024]).is_ok());
+        let mut cells=vec![0;2048];
+        cells[..1025].fill(1);
+        assert!(Blueprint::new([32,32,2],vec!["minecraft:dirt".into()],cells).is_err());
         assert!(volume([0,1,1]).is_err());
-        assert!(volume([32,32,2]).is_err());
+        assert_eq!(volume([32,32,2]),Ok(2048));
+        assert!(volume([32,32,3]).is_err());
         assert_eq!(volume([16,4,16]),Ok(1024));
     }
 }

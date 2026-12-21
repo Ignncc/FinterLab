@@ -102,11 +102,20 @@ struct Level<'a> {
     host:&'a mut dyn ServerHost,
     level:LevelRef,
     air:[Option<BlockState>;3],
+    // Only lives for this synchronous main-thread operation. The game
+    // cannot stream in another chunk or tick between these reads.
+    loaded:std::cell::RefCell<std::collections::HashSet<Pos>>,
 }
+
+fn layer([x,y,z]:Pos)->Pos {[x.div_euclid(16),y,z.div_euclid(16)]}
 
 impl World<BlockState> for Level<'_> {
     fn read(&self,p:Pos)->Option<BlockState> {
-        if !self.level.is_loaded(self.host,p) {return None;}
+        let key=layer(p);
+        if !self.loaded.borrow().contains(&key) {
+            if !self.level.is_loaded(self.host,p) {return None;}
+            self.loaded.borrow_mut().insert(key);
+        }
         self.level.block_state(self.host,p)
     }
     fn set(&mut self,p:Pos,state:BlockState)->bool {
@@ -154,7 +163,7 @@ fn execute(host:&mut dyn ServerHost,player:PlayerRef,packet:&Packet)
         };
         clip.cells(pose).map(|(pos,m)|(pos,states[m])).collect()
     };
-    let mut world=Level{host,level,air};
+    let mut world=Level{host,level,air,loaded:Default::default()};
     let id=player.uuid();
     // Main-thread payload. Never hold a Rust lock through a call back into Horizon.
     let mut journal=HISTORY.lock().unwrap_or_else(|p|p.into_inner()).take()
@@ -261,5 +270,24 @@ mod tests {
             let ghost=c.cells(p.pose().unwrap().with_span(c.span)).collect::<Vec<_>>();
             assert_eq!(world,ghost);
         }
+    }
+
+    #[test]
+    fn chunk_layer_checks_do_not_cross_height_or_negative_chunk_boundaries() {
+        assert_eq!(layer([-16,-53,15]),layer([-1,-53,0]));
+        for p in [[-17,-53,0],[0,-53,0],[-1,-52,0],[-1,-53,-1],[-1,-53,16]] {
+            assert_ne!(layer([-1,-53,0]),layer(p));
+        }
+    }
+    #[test]
+    fn larger_blueprint_survives_the_typed_channel() {
+        let data=(0..2048).map(|i|if i%2==0 {1}else{0}).collect();
+        let c=Blueprint::new([16,8,16],vec!["minecraft:stone".into()],data).unwrap();
+        let p=Packet{code:PLACE,serial:42,dimension:"minecraft:overworld".into(),
+                     x:-9,y:64,z:3,turn:1,mirrored:true,data:c.pack()};
+        let wire=mod_api::encode_payload(&p,16384).unwrap();
+        let received=mod_api::decode_payload::<Packet>(&wire).unwrap();
+        assert_eq!(Blueprint::unpack(&received.data).unwrap(),c);
+        assert_eq!(c.cells(received.pose().unwrap()).count(),1024);
     }
 }

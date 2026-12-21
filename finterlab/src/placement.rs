@@ -313,8 +313,8 @@ mod tests {
 
     #[test]
     fn largest_clip_preserves_existing_blocks_and_holes_after_rotate_and_replay() {
-        let c=crate::blueprint::Blueprint::new([16,4,16],vec!["minecraft:stone".into()],
-            (0..1024).map(|i|(i%2) as u8).collect()).unwrap();
+        let c=crate::blueprint::Blueprint::new([16,8,16],vec!["minecraft:stone".into()],
+            (0..2048).map(|i|(i%2) as u8).collect()).unwrap();
         for turn in 0..24 {
             let p=Pose::new([26,-60,14],turn,true).unwrap().with_span(c.span);
             let blocks=c.cells(p).map(|(pos,_)|(pos,1)).collect::<Vec<_>>();
@@ -324,11 +324,11 @@ mod tests {
             let initial=w.data.clone();
             let mut h=Journal::default();
             let check=h.place(&mut w,B,1,&blocks,false).unwrap();
-            assert_eq!(check,Outcome{count:511,skipped:1});
+            assert_eq!(check,Outcome{count:1023,skipped:1});
             assert_eq!(w.writes,0);
             assert_eq!(h.place(&mut w,B,1,&blocks,true).unwrap(),check);
             let placed=w.data.clone();
-            assert_eq!(placed.len(),513);
+            assert_eq!(placed.len(),1025);
             h.replay(&mut w,B,1,Operation::Undo).unwrap();
             assert_eq!(w.data,initial);
             h.replay(&mut w,B,1,Operation::Redo).unwrap();

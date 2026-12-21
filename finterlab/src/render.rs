@@ -22,6 +22,7 @@ pub type Palette = [Option<ModelRef>;MATERIALS];
 pub struct Report {
     pub frames: u32,
     pub copies: usize,
+    pub interior:usize,
     pub approximate:usize,
     pub incompatible:bool,
     pub missing: u8,
@@ -48,6 +49,7 @@ impl Report {
             if self.missing & (1<<i)!=0 {s.push_str(&format!(" · falta {id}"));}
             if self.rejected & (1<<i)!=0 {s.push_str(&format!(" · rechazado {id}"));}
         }
+        if self.interior>0 {s.push_str(&format!(" · {} visibles · {} interiores omitidos",self.copies.saturating_sub(self.interior),self.interior));}
         if self.approximate>0 {s.push_str(&format!(" · {} aproximados solo en pantalla",self.approximate));}
         if self.incompatible {s.push_str(" · vista incompleta");}
         if self.lines_error {s.push_str(" · error de bordes");}
@@ -155,6 +157,7 @@ pub struct Prepared {
     pub pose:crate::scene::Pose,
     pub error:Option<String>,
     pub approximate:usize,
+    interior:usize,
     batches:Vec<(ModelRef,Vec<ModelInstance>)>,
 }
 
@@ -202,7 +205,7 @@ fn occluded(clip:&crate::blueprint::Blueprint,full:&[bool],at:Pos)->u8 {
 pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint,
                pose:crate::scene::Pose)->Prepared {
     use mod_api::{HostBlockStates,Identifier};
-    let mut out=Prepared{pose,error:None,approximate:0,batches:Vec::new()};
+    let mut out=Prepared{pose,error:None,approximate:0,interior:0,batches:Vec::new()};
     let clip=match crate::clipboard::oriented(host,source,pose) {
         Ok(clip)=>clip,
         Err(e)=>{out.error=Some(e);return out;}
@@ -212,9 +215,11 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
     let lookup=|path:&str|Identifier::parse(path).map(|id|assets.model(&id).ok()).unwrap_or(None);
     let mut full=Vec::new();
     let mut styles=Vec::new();
+    let mut groups=std::collections::HashMap::new();
     for name in &clip.palette {
         let state=host.block_state_id(name);
-        let model=model_name(name).and_then(|key|lookup(&key));
+        let path=model_name(name);
+        let model=path.as_deref().and_then(lookup);
         let proxy=model.is_none();
         let Some(handle)=model.or_else(||lookup("minecraft:block/white_concrete"))
             .or_else(||lookup(MODELS[0])) else {
@@ -227,36 +232,57 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
         } else {0xffff_ffff};
         let approx=proxy || name.contains("shape=inner") || name.contains("shape=outer")
             || name.contains("waterlogged=true") || name.contains("snowy=true");
-        styles.push((proxy,approx,color));
+        // Multiple orientations of one material share a draw submission.
+        let group=*groups.entry(if proxy {None}else{path}).or_insert_with(||{
+            let index=out.batches.len();
+            out.batches.push((handle,Vec::new()));
+            index
+        });
+        styles.push((proxy,approx,color,group));
         full.push(proxy || state.and_then(|s|facts.is_solid_render(s)).unwrap_or(false));
-        out.batches.push((handle,Vec::new()));
     }
     for (i,&id) in clip.data.iter().enumerate() {
         if id==0 {continue;}
         let m=usize::from(id)-1;
         let pos=crate::blueprint::local(clip.span,i);
-        let (proxy,approx,color)=styles[m];
+        let (proxy,approx,color,group)=styles[m];
         if approx {out.approximate+=1;}
         let mut copy=ModelInstance::at(pos.map(f64::from),if proxy {0xffff_ffff} else {color})
             .with_color(if proxy {color} else {0xffff_ffff});
-        if full[m] {copy.hidden_faces=occluded(&clip,&full,pos);}
+        if full[m] {
+            copy.hidden_faces=occluded(&clip,&full,pos);
+            // Only skip completely surrounded solid cubes. Keep the original
+            // blueprint intact for file export, obstacle checks and placement.
+            if copy.hidden_faces==0x3f {out.interior+=1;continue;}
+        }
         if !proxy {orient_model(&mut copy,&clip.palette[m]);}
-        out.batches[m].1.push(copy);
+        out.batches[group].1.push(copy);
     }
     out
 }
 
-fn blueprint(draw:&mut dyn WorldDrawContext,scene:&Scene,view:&Prepared,mode:Mode,eye:V,r:&mut Report) {
+fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:bool) {
+    // Reuse the same allocation across materials and frames. Rebuild from
+    // immutable local positions so moving the camera cannot accumulate bias.
+    batch.clear();
+    batch.extend_from_slice(local);
+    for instance in batch {
+        for axis in 0..3 {instance.origin[axis]+=min[axis];}
+        if !solid {instance.color &= GHOST;}
+        offset_model(instance,eye);
+    }
+}
+
+fn blueprint(draw:&mut dyn WorldDrawContext,scene:&Scene,view:&Prepared,mode:Mode,eye:V,r:&mut Report,
+             batch:&mut Vec<ModelInstance>) {
     r.approximate=view.approximate;
     r.incompatible=view.error.is_some();
+    r.interior=view.interior;
+    r.copies=view.interior;
     for (handle,block_set) in &view.batches {
-        let mut batch=block_set.clone();
-        for instance in &mut batch {
-            for axis in 0..3 {instance.origin[axis]+=scene.min[axis];}
-            if mode!=Mode::Solid {instance.color &= GHOST;}
-            offset_model(instance,eye);
-        }
-        if draw.draw_model_instances(*handle,&batch).is_ok() {r.copies+=batch.len();}
+        if block_set.is_empty(){continue;}
+        stage(batch,block_set,scene.min,eye,mode==Mode::Solid);
+        if draw.draw_model_instances(*handle,batch).is_ok() {r.copies+=batch.len();}
         else {r.incompatible=true;}
     }
 }
@@ -361,10 +387,10 @@ fn obstruction(pos:Pos, lines:&mut Vec<WorldLine>) {
     }
 }
 
-pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>, eye:V, view:Option<&Prepared>)->Report {
+pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>, eye:V, view:Option<&Prepared>, scratch:&mut Vec<ModelInstance>)->Report {
     let mut report=Report::default();
     if mode.models() {
-        if let Some(v)=view {blueprint(draw,scene,v,mode,eye,&mut report);}
+        if let Some(v)=view {blueprint(draw,scene,v,mode,eye,&mut report,scratch);}
         else {arch(draw,scene,palette,mode,eye,&mut report);}
     }
     let mut lines=Vec::new();
@@ -583,6 +609,37 @@ mod tests {
             rings(&s,filter,&mut lines);
             assert!(!lines.is_empty());
             assert!(lines.iter().all(|l|l.depth==WorldDepth::ThroughWalls));
+        }
+    }
+
+    #[test]
+    fn dense_cube_draws_the_shell_and_still_places_all_thousand_blocks() {
+        let mut c=crate::blueprint::Blueprint::new([10,10,10],vec!["minecraft:stone".into()],vec![1;1000]).unwrap();
+        let interior=|c:&crate::blueprint::Blueprint| (0..c.data.len()).filter(|&i|
+            c.data[i]!=0 && occluded(c,&[true],crate::blueprint::local(c.span,i))==0x3f).count();
+        assert_eq!(interior(&c),512);
+        let pose=crate::scene::Pose::new([100,64,-100],1,true).unwrap();
+        assert_eq!(c.cells(pose).count(),1000);
+        assert_eq!(occluded(&c,&[false],[3,4,5]),0);
+        c.data[crate::blueprint::index(c.span,[3,4,5])]=0;
+        assert_eq!(interior(&c),505);
+    }
+
+    #[test]
+    fn repeated_frames_reuse_capacity_and_keep_local_model_pristine() {
+        let copy=ModelInstance::at([3.,4.,5.],0xffffffff);
+        let local=vec![copy;1024];
+        let mut batch=Vec::new();
+        let min=[17.,-53.,-12.];
+        stage(&mut batch,&local,min,[0.;3],false);
+        let ptr=batch.as_ptr();
+        for i in 0..80 {
+            let eye=[i as f64,60.,10.];
+            stage(&mut batch,&local,min,eye,i%2==0);
+            assert_eq!(batch.as_ptr(),ptr);
+            assert_eq!(batch[0].origin,towards_camera([20.,-49.,-7.],eye,GHOST_LAYER));
+            assert_eq!(batch[0].color,if i%2==0 {0xffffffff}else{GHOST});
+            assert_eq!(local[0],copy);
         }
     }
 }

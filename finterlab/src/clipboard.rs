@@ -17,9 +17,9 @@ pub fn capture(host:&dyn ClientHost,a:Pos,b:Pos)->Result<Blueprint,String> {
     let level=host.client_session().client_level().ok_or("Entra en un mundo local.")?;
     let n=blueprint::volume(span)?;
     let mut cache=HashMap::new();
-    let mut names=Vec::with_capacity(n);
+    let mut data=Vec::with_capacity(n);
+    let mut palette=Vec::new();
     let mut solids=0;
-    let mut distinct=0;
     for i in 0..n {
         let rel=blueprint::local(span,i);
         let pos=std::array::from_fn(|j|min[j]+rel[j]);
@@ -30,19 +30,26 @@ pub fn capture(host:&dyn ClientHost,a:Pos,b:Pos)->Result<Blueprint,String> {
             return Err(format!("Zona sin cargar en {pos:?}."));
         }
         let state=level.block_state(host,pos).ok_or_else(||format!("Zona sin cargar en {pos:?}."))?;
-        let name=match cache.entry(state) {
-            std::collections::hash_map::Entry::Occupied(e)=>e.into_mut(),
+        // Resolve each distinct local state once. The cuboid stores bytes,
+        // including air, without allocating a string for every voxel.
+        let id=match cache.entry(state) {
+            std::collections::hash_map::Entry::Occupied(e)=>*e.get(),
             std::collections::hash_map::Entry::Vacant(e)=>{
                 let name=host.block_state_string(state).ok_or("Estado desconocido.")?;
-                if !blueprint::air(&name){distinct+=1;allowed(host,state)?;}
-                e.insert(name)
+                let index=if blueprint::air(&name) {0} else {
+                    if palette.len()==blueprint::STATES {return Err(blueprint::LIMIT.into());}
+                    allowed(host,state)?;
+                    palette.push(name);
+                    palette.len() as u8
+                };
+                *e.insert(index)
             }
         };
-        if !blueprint::air(name) {solids+=1;}
-        if solids>blueprint::SOLIDS || distinct>blueprint::STATES {return Err(blueprint::LIMIT.into());}
-        names.push(name.clone());
+        if id!=0 {solids+=1;}
+        if solids>blueprint::SOLIDS {return Err(blueprint::LIMIT.into());}
+        data.push(id);
     }
-    Blueprint::from_names(span,names).map_err(Into::into)
+    Blueprint::new(span,palette,data).map_err(Into::into)
 }
 
 // A tilt can turn a vertical log sideways, but a sideways door has no valid state.
