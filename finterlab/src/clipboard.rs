@@ -116,29 +116,38 @@ pub fn slots(host:&dyn Host)->Result<String,String> {
 }
 
 pub fn save(host:&dyn Host,n:u8,overwrite:bool,clip:&Blueprint,p:Pose)->Result<String,String> {
-    let files=host.data_files();
     let dest=path(&format!("slot-{n}.schem"))?;
+    let files=host.data_files();
     if !overwrite && files.stat(&dest).map_err(|e|e.to_string())?.is_some() {
         return Err(format!("Ranura {n} ocupada. Para reemplazarla usa /flab overwrite {n}."));
     }
+    write_schem(host,&dest,clip,p)?;
+    Ok(format!("Guardado · slot-{n}.schem · {} bloques · /flab load {n}",clip.count))
+}
+
+pub fn write_schem(host:&dyn Host,dest:&ConfigPath,clip:&Blueprint,p:Pose)->Result<(),String> {
+    let files=host.data_files();
     let oriented=oriented(host,clip,p)?;
     let bytes=format::encode(&oriented,host.server_data_version())?;
     if !oriented.same_blocks(&format::decode(&bytes,false)?) {return Err("Falló la verificación del plano.".into());}
-    files.write(&dest,&bytes).map_err(|e|e.to_string())?;
-    Ok(format!("Guardado · slot-{n}.schem · {} bloques · /flab load {n}",clip.count))
+    files.write(dest,&bytes).map_err(|e|e.to_string())
 }
 
 pub fn load(host:&dyn Host,n:u8,import:Option<bool>)->Result<Blueprint,String> {
     let name=match import {
         Some(true)=>format!("{n}.litematic"),Some(false)=>format!("{n}.schem"),None=>format!("slot-{n}.schem"),
     };
-    let file=path(&name)?;
+    read_plan(host,&name,import==Some(true))
+}
+
+pub fn read_plan(host:&dyn Host,name:&str,lite:bool)->Result<Blueprint,String> {
+    let file=path(name)?;
     let files=host.data_files();
     let stat=files.stat(&file).map_err(|e|e.to_string())?
         .ok_or_else(||format!("Falta horizon-mod-data/finterlab/{name}"))?;
     if stat.len>format::FILE_MAX as u64 {return Err("El archivo supera 128 KiB.".into());}
     let bytes=files.read(&file).map_err(|e|e.to_string())?;
-    let clip=format::decode(&bytes,import==Some(true))?;
+    let clip=format::decode(&bytes,lite)?;
     oriented(host,&clip,Pose::new([0;3],0,false).unwrap())
 }
 

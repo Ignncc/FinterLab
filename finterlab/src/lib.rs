@@ -7,9 +7,14 @@ mod gizmo;
 mod placement;
 mod scene;
 mod render;
+mod shelf;
+mod panel;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use mod_api::{
+    ClientTickPreEvent,InputKeyEvent,KeyAction,ScreenRenderPostEvent,
+    ScreenMouseButtonPressedPreEvent,ScreenMouseScrolledPreEvent,
+    ScreenCharTypedPreEvent,ScreenKeyPressedPreEvent,
     ClientHost, ClientLevelUnloadEvent, Command, CommandEvent, Flow, Hooks, Identifier,
     ModelBakingCompletedEvent, MouseButtonPreEvent, RegisterClientCommandsEvent,
     PlayerLoggedOutEvent, Registrar, RegistrationContext, ServerHost, RenderGuiPostEvent, StandaloneModelsEvent, SubmitCustomGeometryEvent, Text,
@@ -17,7 +22,7 @@ use mod_api::{
 use scene::{Tool, Action, Mode, Ray, Scene, AXES, MODES, CONTROLS, Operation, Pos};
 use render::{MODELS, Palette, Report};
 
-const HELP:&str = "/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab check · place (coloca bloques reales) · undo · redo";
+const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab check · place (coloca bloques reales) · undo · redo";
 
 fn line(message:String)->Text {
     let mut text=Text::literal(format!("FinterLab · {message}"));
@@ -32,6 +37,7 @@ struct State {
     corners:[Option<Pos>;2],
     clip:Option<Arc<blueprint::Blueprint>>,
     demo:bool,
+    clip_name:String,
     preview:Option<Arc<render::Prepared>>,
     scene: Option<Scene>,
     mode: Option<Mode>,
@@ -137,7 +143,7 @@ impl State {
 }
 
 #[derive(Default)]
-struct FinterLab { inner:Arc<Mutex<State>> }
+struct FinterLab { inner:Arc<Mutex<State>>, menu:Mutex<shelf::Desk> }
 
 impl FinterLab {
     fn library(&self,host:&dyn ClientHost,tool:Tool)->Result<String,String> {
@@ -191,12 +197,32 @@ impl FinterLab {
         };
         let [w,h,d]=clip.span;
         let count=clip.count;
+        let name=match tool {
+            Tool::Paste=>self.state().clip_name.clone(),
+            Tool::Load(n)=>format!("slot-{n}.schem"),
+            Tool::Import(n,lite)=>format!("{n}.{}",if lite {"litematic"}else{"schem"}),
+            _=>"Mi copia".to_owned(),
+        };
+        self.show_clip(clip,name);
+        Ok(format!("Plano · {w}×{h}×{d} · {count} bloques · F8 para guardar o colocar"))
+    }
+
+    fn show_clip(&self,clip:Arc<blueprint::Blueprint>,name:String) {
         let mut state=self.state();
         state.clear();
         state.clip=Some(clip);
+        state.clip_name=name;
         state.demo=false;
         state.mode=Some(Mode::All);
-        Ok(format!("Plano · {w}×{h}×{d} · {count} bloques · /flab rings · /flab check · /flab save 1"))
+    }
+
+    fn request(&self,host:&mut dyn ClientHost,op:Operation)->Result<(),String>{
+        let (prepared,clip)={
+            let mut state=self.state();
+            (state.prepare(op),state.active().cloned())
+        };
+        let (pose,id)=prepared?;
+        bridge::request(host,op,pose,id,clip.as_deref())
     }
     fn state(&self)->MutexGuard<'_,State> {
         self.inner.lock().unwrap_or_else(|p|p.into_inner())
@@ -229,7 +255,7 @@ impl Hooks for FinterLab {
     }
 
     fn register_client_commands(&self,_:&mut dyn ClientHost,event:&mut RegisterClientCommandsEvent<'_>) {
-        event.commands.push(Command::new("flab"));
+        for word in ["flab","flab gui","flab library","flab menu"] {event.commands.push(Command::new(word));}
         for name in scene::FILE_COMMANDS {for n in 1..=9 {
             event.commands.push(Command::new(&format!("flab {name} {n}")));
         }}
@@ -240,13 +266,14 @@ impl Hooks for FinterLab {
     }
 
     fn command(&self,host:&mut dyn ClientHost,event:&mut CommandEvent<'_>)->Flow {
+        if matches!(event.command.trim(),"flab"|"flab gui"|"flab library"|"flab menu") {
+            // Closing chat can finish after this callback.
+            self.desk().open=5;
+            return Flow::Cancel;
+        }
         let Some(action)=scene::parse(event.command) else {return Flow::Continue;};
         let message=if let Action::Request(op)=action {
-            let (prepared,clip)={
-                let mut state=self.state();
-                (state.prepare(op),state.active().cloned())
-            };
-            match prepared.and_then(|(pose,id)|bridge::request(host,op,pose,id,clip.as_deref())) {
+            match self.request(host,op) {
                 Ok(())=>return Flow::Cancel,
                 Err(e)=>e,
             }
@@ -258,10 +285,67 @@ impl Hooks for FinterLab {
     }
 
     fn client_level_unload(&self,_:&mut dyn ClientHost,_:&mut ClientLevelUnloadEvent<'_>) {
+        *self.desk()=shelf::Desk::default();
         let mut state=self.state();
         state.clear();
+        state.clip_name.clear();
         state.clip=None;
         state.demo=false;
+    }
+
+    fn input_key(&self,host:&mut dyn ClientHost,event:&mut InputKeyEvent<'_>) {
+        if event.key=="key.keyboard.f8" && event.action==KeyAction::Press && host.playing()
+            && host.mouse_grabbed() && host.mod_screen().is_none() {
+            self.desk().open=5;
+        }
+    }
+
+    fn client_tick_pre(&self,host:&mut dyn ClientHost,_:&mut ClientTickPreEvent) {
+        self.tick_library(host);
+    }
+
+    fn screen_render_post(&self,host:&dyn ClientHost,event:&mut ScreenRenderPostEvent<'_>) {
+        if host.mod_screen()!=Some(shelf::ID){return;}
+        let panel=self.desk().panel.clone();
+        let Some(panel)=panel else {return;};
+        let (targets,rows,offset)=panel::paint(&mut *event.draw,event.screen.mouse,&panel);
+        if let Some(p)=self.desk().panel.as_mut() {
+            p.targets=targets;
+            p.rows=rows;
+            p.offset=offset;
+        }
+    }
+
+    fn screen_mouse_button_pressed_pre(&self,host:&dyn ClientHost,event:&mut ScreenMouseButtonPressedPreEvent<'_>)->Flow {
+        if host.mod_screen()!=Some(shelf::ID) || event.button!=0 {return Flow::Continue;}
+        if let Some(p)=self.desk().panel.as_mut() {p.click(event.screen.mouse);}
+        Flow::Cancel
+    }
+
+    fn screen_mouse_scrolled_pre(&self,host:&dyn ClientHost,event:&mut ScreenMouseScrolledPreEvent<'_>)->Flow {
+        if host.mod_screen()!=Some(shelf::ID){return Flow::Continue;}
+        if let Some(p)=self.desk().panel.as_mut() {
+            use shelf::Click::*;
+            let dy=event.scroll[1];
+            let over_model=p.targets.iter().any(|(r,c)|*c==Model && shelf::inside(*r,event.screen.mouse));
+            if dy!=0. {
+                if over_model {p.queue(View(if dy>0. {1}else{-1}));}
+                else if !p.active {p.queue(if dy<0. {Next}else{Prev});}
+            }
+        }
+        Flow::Cancel
+    }
+
+    fn screen_key_pressed_pre(&self,host:&dyn ClientHost,event:&mut ScreenKeyPressedPreEvent<'_>)->Flow {
+        if host.mod_screen()!=Some(shelf::ID){return Flow::Continue;}
+        if self.desk().panel.as_mut().is_some_and(|p|p.key(event.key)) {Flow::Cancel}
+        else {Flow::Continue}
+    }
+
+    fn screen_char_typed_pre(&self,host:&dyn ClientHost,event:&mut ScreenCharTypedPreEvent<'_>)->Flow {
+        if host.mod_screen()!=Some(shelf::ID){return Flow::Continue;}
+        if let Some(p)=self.desk().panel.as_mut() {p.push(Some(event.c));}
+        Flow::Cancel
     }
 
     fn mouse_button_pre(&self,host:&mut dyn ClientHost,event:&mut MouseButtonPreEvent)->Flow {
@@ -280,7 +364,7 @@ impl Hooks for FinterLab {
             state.report.no_camera=true;
             return;
         };
-        let interactive=mode.axes() && host.playing() && host.mouse_grabbed();
+        let interactive=mode.axes() && host.playing() && host.mouse_grabbed() && host.mod_screen()!=Some(shelf::ID);
         // No host calls while the state mutex is held.
         let (scene,palette,frames,blocked,clip,cache,serial)={
             let mut state=self.state();
@@ -316,7 +400,7 @@ impl Hooks for FinterLab {
             let Some(mode)=state.mode else {return};
             (mode,state.scene,state.report,state.expected(),state.corners[1].is_some())
         };
-        if !host.playing() {return;}
+        if !host.playing() || host.mod_screen()==Some(shelf::ID) {return;}
         let draw=&mut *event.draw;
         let [width,_]=draw.size();
         let mut color=0xffc9a5ff;

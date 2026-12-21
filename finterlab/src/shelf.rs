@@ -1,0 +1,403 @@
+//! In-game library. Only input on our own screen queues work. File reads,
+//! state resolution and world requests run on the next client tick.
+use std::sync::Arc;
+use mod_api::{ClientHost,ClientFolder,ConfigPath,ConfigEntryKind,ConfigFileError,Host,SceneBlock};
+use crate::{FinterLab,blueprint::Blueprint,clipboard,scene::{Action,Mode,Operation,Pose,Tool}};
+pub const ID:&str="finterlab";
+pub const ROOT:&str="horizon-mod-data/finterlab/";
+pub type Rect=[f32;4];
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord)]
+pub enum Kind { Folder,Schem,Lite }
+
+impl Kind {
+    fn of(file:&str)->Option<Self> {
+        let (stem,ext)=file.rsplit_once('.')?;
+        if stem.is_empty(){return None;}
+        if ext.eq_ignore_ascii_case("schem"){Some(Self::Schem)}
+        else if ext.eq_ignore_ascii_case("litematic"){Some(Self::Lite)}
+        else {None}
+    }
+}
+
+#[derive(Debug,Clone)]
+pub struct Entry {
+    pub name:String,
+    pub kind:Kind,
+    pub bytes:u64,
+}
+fn child(folder:&str,file:&str)->Result<ConfigPath,String> {
+    if !ConfigPath::is_valid_name(file) {return Err("Nombre de archivo no válido.".into());}
+    let path=if folder.is_empty(){file.to_string()}else{format!("{folder}/{file}")};
+    ConfigPath::new(&path).map_err(|_|"Ruta no válida.".to_owned())
+}
+
+fn destination(folder:&str,name:&str)->Result<ConfigPath,String> {
+    let mut stem=name.trim();
+    if Kind::of(stem)==Some(Kind::Schem){stem=stem.rsplit_once('.').unwrap().0.trim();}
+    if !ConfigPath::is_valid_name(stem) || stem.starts_with('.') || stem.chars().count()>48
+        || Kind::of(stem).is_some() || stem.contains('§') {
+        return Err("Escribe un nombre simple de hasta 48 caracteres, sin extensión.".into());
+    }
+    child(folder,&format!("{stem}.schem"))
+}
+
+fn directory(host:&dyn Host,folder:&str)->Result<(Vec<Entry>,bool),String> {
+    let dir=if folder.is_empty(){ConfigPath::root()}else{
+        ConfigPath::new(folder).map_err(|e|e.to_string())?
+    };
+    let fs=host.data_files();
+    let mut entries=Vec::new();
+    let mut cursor=None::<String>;
+    let mut more=false;
+    // Page the host service, never opening file contents during scans.
+    for page in 0..=8 {
+        let batch=match fs.list(&dir,cursor.as_deref(),128) {
+            Ok(v)=>v,
+            Err(ConfigFileError::NotFound) if folder.is_empty()=>break,
+            Err(e)=>return Err(format!("No se pudo abrir la carpeta · {e}")),
+        };
+        let Some(last)=batch.last() else {break};
+        if page==8 {more=true;break;}
+        cursor=Some(last.name.clone());
+        for item in batch {
+            if !ConfigPath::is_valid_name(&item.name){continue;}
+            let kind=match item.stat.kind {
+                ConfigEntryKind::Folder=>Kind::Folder,
+                ConfigEntryKind::File=>match Kind::of(&item.name){Some(k)=>k,None=>continue},
+                _=>continue,
+            };
+            entries.push(Entry{name:item.name,kind,bytes:item.stat.len});
+        }
+    }
+    entries.sort_by_cached_key(|e|(e.kind!=Kind::Folder,e.name.to_lowercase()));
+    Ok((entries,more))
+}
+
+pub struct Sample {
+    pub name:String,
+    pub clip:Arc<Blueprint>,
+    pub model:mod_api::Scene,
+}
+impl Sample {
+    fn new(host:&dyn Host,name:String,clip:Blueprint)->Result<Arc<Self>,String> {
+        let p=Pose::new([0;3],0,false).unwrap();
+        let palette=clipboard::resolve(host,&clip,p)?;
+        let blocks=clip.cells(p).map(|(pos,m)|SceneBlock::new(pos,palette[m],None)).collect();
+        Ok(Arc::new(Self{name,clip:Arc::new(clip),model:mod_api::Scene::new(blocks)}))
+    }
+}
+
+#[derive(Debug,Copy,Clone,PartialEq,Eq)]
+pub enum Click {
+    Close, Files, Active, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
+    Filter(Option<Kind>), Prev, Next, View(i32), Model, Show, Save,
+    Move, Rings, Rotate, Flip, Check, Place, Cancel, Confirm, Hide, Paste, Undo, Redo,
+}
+
+#[derive(Default,Clone)]
+pub struct Panel {
+    pub entries:Arc<Vec<Entry>>,
+    pub folder:String,
+    pub active:bool,
+    pub query:String,
+    pub filename:String,
+    pub filter:Option<Kind>,
+    pub offset:usize,
+    pub rows:usize,
+    pub focus:Option<Click>,
+    pub selected:Option<Arc<Sample>>,
+    pub current:Option<Arc<Sample>>,
+    pub live:Option<Pose>,
+    pub serial:i64,
+    pub confirm:bool,
+    pub angle:i32,
+    pub notice:Option<(String,bool)>,
+    pub targets:Vec<(Rect,Click)>,
+    pub pending:Option<Click>,
+}
+
+#[derive(Default)]
+pub struct Desk {
+    pub open:u8,
+    pub folder:String,
+    pub panel:Option<Panel>,
+}
+
+pub fn inside([x,y,w,h]:Rect,[a,b]:[f32;2])->bool {a>=x && a<x+w && b>=y && b<y+h}
+impl Panel {
+    pub fn matches(&self)->Vec<usize> {
+        let needle=self.query.trim().to_lowercase();
+        self.entries.iter().enumerate().filter_map(|(i,e)|{
+            let kind=e.kind==Kind::Folder || self.filter.is_none() || self.filter==Some(e.kind);
+            (kind && (needle.is_empty() || e.name.to_lowercase().contains(&needle))).then_some(i)
+        }).collect()
+    }
+
+    fn scan(&mut self,host:&dyn Host,folder:String)->Result<(),String> {
+        let (items,more)=directory(host,&folder)?;
+        if self.folder!=folder {self.filter=None;self.query.clear();}
+        self.folder=folder;
+        self.entries=Arc::new(items);
+        self.offset=0;
+        self.selected=None;
+        if more {self.notice=Some(("Se muestran las primeras 1024 entradas. Organízalas en subcarpetas.".into(),true));}
+        Ok(())
+    }
+
+    pub fn page(&mut self,down:bool) {
+        let step=self.rows.max(1);
+        let end=self.matches().len().saturating_sub(1)/step*step;
+        self.offset=if down {(self.offset+step).min(end)}else{self.offset.saturating_sub(step)};
+        self.targets.clear();
+    }
+
+    pub fn push(&mut self,c:Option<char>) {
+        use Click::*;
+        let field=match self.focus {Some(Search)=>&mut self.query,Some(Name)=>&mut self.filename,_=>return};
+        match c {
+            None=>{field.pop();}
+            Some(c) if !c.is_control() && c!='§' && field.chars().count()<48=>field.push(c),
+            _=>return,
+        }
+        if self.focus==Some(Search){self.offset=0;self.selected=None;}
+        self.targets.clear();
+        self.notice=None;
+    }
+
+    pub fn queue(&mut self,what:Click) {
+        use Click::*;
+        if self.pending.is_some(){return;}
+        if self.confirm && !matches!(what,Cancel|Confirm|Close){return;}
+        self.notice=None;
+        self.focus=None;
+        self.targets.clear();
+        match what {
+            Search|Name=>self.focus=Some(what),
+            Filter(k)=>{self.filter=k;self.offset=0;self.selected=None;}
+            Reset=>{self.offset=0;self.query.clear();self.selected=None;}
+            Prev|Next=>self.page(what==Next),
+            View(step)=>self.angle=(self.angle+step).rem_euclid(8),
+            Model=>self.angle=(self.angle+1)%8,
+            Active|Files=>{self.active=what==Active;self.angle=0;}
+            Place=>self.confirm=self.active && self.live.is_some(),
+            Cancel=>self.confirm=false,
+            Confirm if !self.confirm=>{},
+            _=>self.pending=Some(what),
+        }
+    }
+
+    pub fn click(&mut self,at:[f32;2]) {
+        if let Some((_,what))=self.targets.iter().rev().find(|(r,_)|inside(*r,at)).copied() {
+            self.queue(what);
+        } else {self.focus=None;}
+    }
+
+    pub fn key(&mut self,key:&str)->bool {
+        use Click::*;
+        match key {
+            "key.keyboard.escape" if self.confirm=>self.queue(Cancel),
+            "key.keyboard.escape"=>return false,
+            "key.keyboard.backspace"=>self.push(None),
+            "key.keyboard.enter"|"key.keyboard.keypad.enter" if !self.confirm=>{
+                if self.focus==Some(Name){self.queue(Save);}
+                else if !self.active {
+                    if self.selected.is_some(){self.queue(Show);}
+                    else if let Some(&i)=self.matches().get(self.offset){self.queue(Select(i));}
+                }
+            }
+            "key.keyboard.page.down" if !self.active=>self.queue(Next),
+            "key.keyboard.page.up" if !self.active=>self.queue(Prev),
+            "key.keyboard.tab"=>self.queue(if self.active {Name}else{Search}),
+            "key.keyboard.left"=>self.queue(View(-1)),
+            "key.keyboard.right"=>self.queue(View(1)),
+            _=>{}
+        }
+        true
+    }
+}
+
+impl FinterLab {
+    fn snapshot(&self,host:&dyn ClientHost,ui:&mut Panel)->Result<(),String> {
+        let (copy,name,p,serial)={
+            let state=self.state();
+            let active=state.mode.is_some() && state.mode!=Some(Mode::Selection);
+            let pose=if active {state.scene.and_then(|s|s.pose())} else {None};
+            (state.active().cloned(),state.clip_name.clone(),pose,state.serial)
+        };
+        ui.live=p;
+        ui.serial=serial;
+        ui.current=None;
+        if let Some(clip)=copy {
+            let p=p.unwrap_or_else(||Pose::new([0;3],0,false).unwrap());
+            let clip=clipboard::oriented(host,&clip,p)?;
+            ui.current=Some(Sample::new(host,name,clip)?);
+        }
+        Ok(())
+    }
+
+    // Return true only for an action that should dismiss this screen.
+    fn run_button(&self,host:&mut dyn ClientHost,ui:&mut Panel,button:Click)->Result<bool,String> {
+        use Click::*;
+        let confirmed=std::mem::take(&mut ui.confirm);
+        match button {
+            Close=>return Ok(true),
+            OpenFolder=>{
+                if !host.open_folder(ClientFolder::Data){return Err(format!("Abre la carpeta {ROOT}"));}
+                ui.notice=Some(("Añade tus archivos y pulsa Actualizar.".into(),false));
+            }
+            Refresh=>ui.scan(host,ui.folder.clone())?,
+            Parent=>{
+                let parent=ui.folder.rsplit_once('/').map_or("",|v|v.0).to_string();
+                ui.scan(host,parent)?;
+            }
+            Select(index)=>{
+                let entry=ui.entries.get(index).ok_or("Actualiza la lista.")?;
+                let path=child(&ui.folder,&entry.name)?;
+                if entry.kind==Kind::Folder {ui.scan(host,path.as_str().to_owned())?;}
+                else {
+                    ui.selected=None;
+                    let clip=clipboard::read_plan(host,path.as_str(),entry.kind==Kind::Lite)?;
+                    ui.selected=Some(Sample::new(host,entry.name.clone(),clip)?);
+                    ui.angle=0;
+                }
+            }
+            Show=>{
+                let chosen=ui.selected.as_ref().ok_or("Selecciona un plano.")?;
+                self.show_clip(chosen.clip.clone(),chosen.name.clone());
+                return Ok(true);
+            }
+            Save=>{
+                let plan=ui.current.as_ref().ok_or("Primero copia o carga un plano.")?;
+                let dest=destination(&ui.folder,&ui.filename)?;
+                let fs=host.data_files();
+                if fs.stat(&dest).map_err(|e|e.to_string())?.is_some(){
+                    return Err("Ya existe. Elige otro nombre.".into());
+                }
+                clipboard::write_schem(host,&dest,&plan.clip,Pose::new([0;3],0,false).unwrap())?;
+                ui.filename.clear();
+                ui.query.clear();ui.filter=None;
+                ui.scan(host,ui.folder.clone())?;
+                ui.active=false;
+                ui.notice=Some((format!("Guardado · {}",dest.as_str()),false));
+            }
+            Move|Rings|Rotate|Flip|Hide=>{
+                let action=match button {
+                    Move=>Action::Show(Mode::All),Rings=>Action::Show(Mode::Rings(None)),
+                    Rotate=>Action::Rotate(1),Flip=>Action::Flip(0),_=>Action::Clear,
+                };
+                let mut state=self.state();
+                if state.serial!=ui.serial || ui.live.is_none(){return Err("La vista cambió. Abre la biblioteca otra vez.".into());}
+                state.command(action);
+                return Ok(true);
+            }
+            Paste=>{self.library(host,Tool::Paste)?;return Ok(true);}
+            Confirm|Check|Undo|Redo=>{
+                if button==Confirm && (!confirmed || !ui.active || ui.live.is_none()) {return Ok(false);}
+                if matches!(button,Check|Confirm) && self.state().serial!=ui.serial {
+                    return Err("El plano cambió. Revisa la vista previa.".into());
+                }
+                self.request(host,match button {
+                    Check=>Operation::Check,Undo=>Operation::Undo,Redo=>Operation::Redo,_=>Operation::Place
+                })?;
+                return Ok(true);
+            }
+            _=>{}
+        }
+        Ok(false)
+    }
+
+    pub fn desk(&self)->std::sync::MutexGuard<'_,Desk> {
+        self.menu.lock().unwrap_or_else(|e|e.into_inner())
+    }
+
+    pub fn tick_library(&self,host:&mut dyn ClientHost) {
+        let (opening,visible)={
+            let desk=self.desk();
+            (desk.open>0,desk.panel.is_some())
+        };
+        if !opening && !visible {return;}
+        if opening {
+            if !host.client_session().client_server().is_some_and(|s|s.integrated_local){
+                self.desk().open=0;
+                let _=host.chat_line(crate::line("Abre un mundo local de un jugador.".into()));
+                return;
+            }
+            if !host.mod_screen_open(ID) {
+                let done={let mut d=self.desk();d.open=d.open.saturating_sub(1);d.open==0};
+                if done {let _=host.chat_line(crate::line("Cierra el menú actual y pulsa F8.".into()));}
+                return;
+            }
+            let mut ui=Panel::default();
+            let folder=self.desk().folder.clone();
+            if let Err(e)=ui.scan(host,folder.clone()) {
+                if !folder.is_empty(){let _=ui.scan(host,String::new());}
+                ui.notice=Some((e,true));
+            }
+            if let Err(e)=self.snapshot(host,&mut ui){ui.notice=Some((e,true));}
+            ui.active=ui.live.is_some() && ui.current.is_some();
+            let mut d=self.desk();d.open=0;d.panel=Some(ui);
+            return;
+        }
+        if host.mod_screen()!=Some(ID) {self.desk().panel=None;return;}
+        let mut ui={
+            let mut d=self.desk();
+            if d.panel.as_ref().and_then(|p|p.pending).is_none(){return;}
+            d.panel.take().unwrap()
+        };
+        let button=ui.pending.take().unwrap();
+        match self.run_button(host,&mut ui,button) {
+            Ok(true)=>{host.mod_screen_close(ID);return;}
+            Ok(false)=>{},
+            Err(e)=>ui.notice=Some((e,true)),
+        }
+        let mut d=self.desk();d.folder=ui.folder.clone();d.panel=Some(ui);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn names_allow_spaces_unicode_and_folders_but_cannot_escape() {
+        assert_eq!(destination("Casas"," Cabaña del sur.SCHEM ").unwrap().as_str(),"Casas/Cabaña del sur.schem");
+        for bad in ["",".","..","../piedra",r"a\b","CON","x:","a.litematic",".schem","a*","?"] {
+            assert!(destination("Casas",bad).is_err(),"{bad}");
+        }
+        assert_eq!(Kind::of("castillo.v2.LITEMATIC"),Some(Kind::Lite));
+        assert_eq!(Kind::of("slot-1.schem"),Some(Kind::Schem));
+        for other in ["foo.schematic","x.schem.old","x.txt","schem"]{assert_eq!(Kind::of(other),None);}
+    }
+    #[test]
+    fn search_filters_paging_and_unicode_edits_preserve_entry_identity() {
+        let mut p=Panel::default();
+        p.rows=2;
+        p.entries=Arc::new(["Río","Casa.SCHEM","Bote.schem","Casa Azul.litematic","CASA 2.schem"]
+            .into_iter().map(|name|Entry{name:name.to_owned(),kind:Kind::of(name).unwrap_or(Kind::Folder),bytes:0}).collect());
+        p.queue(Click::Next);p.queue(Click::Next);p.queue(Click::Next);
+        assert_eq!(p.offset,4);
+        p.queue(Click::Filter(Some(Kind::Lite)));
+        assert_eq!(p.offset,0);assert_eq!(p.matches(),vec![0,3]);
+        p.queue(Click::Search);
+        for c in "casá".chars(){p.push(Some(c));}
+        assert!(p.matches().is_empty());
+        p.key("key.keyboard.backspace");p.push(Some('a'));
+        assert_eq!(p.matches(),vec![3]);
+        p.key("key.keyboard.enter");
+        assert_eq!(p.pending,Some(Click::Select(3)));
+    }
+    #[test]
+    fn explicit_second_click_is_needed_and_escape_cancels() {
+        let mut p=Panel::default();
+        p.queue(Click::Confirm);assert!(p.pending.is_none());
+        p.active=true;p.live=Pose::new([1,2,3],0,false);
+        p.queue(Click::Place);
+        assert!(p.confirm && p.pending.is_none());
+        p.key("key.keyboard.enter");
+        assert!(p.pending.is_none());
+        p.queue(Click::Undo);assert!(p.pending.is_none());
+        assert!(p.key("key.keyboard.escape"));assert!(!p.confirm);
+        p.queue(Click::Place);p.queue(Click::Confirm);
+        assert_eq!(p.pending,Some(Click::Confirm));
+    }
+}

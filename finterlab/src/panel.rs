@@ -1,0 +1,332 @@
+//! Compact two-pane layout in scaled GUI pixels. Register the actual painted
+//! rectangles as mouse targets so resizing and text truncation never move a hit.
+use mod_api::{DrawContext,SceneView};
+use crate::shelf::{inside,Click,Kind,Panel,Rect,Sample,ROOT};
+use Click::*;
+
+const PAPER:u32=0xfff6f4ff;
+const MUTED:u32=0xffabb1cb;
+const LILAC:u32=0xffc8aaff;
+const GREEN:u32=0xff83e1c7;
+const GOLD:u32=0xffffc48d;
+const BG:u32=0xff141725;
+const TILE:u32=0xff24283d;
+const DARK:u32=0xff0f1220;
+const PURPLE:u32=0xff8b5ae2;
+const HOVER:u32=0xff3b3a5d;
+const ACTIVE:u32=0xff46386b;
+
+struct Ui<'a> {
+    d:&'a mut dyn DrawContext,
+    mouse:[f32;2],
+    targets:Vec<(Rect,Click)>,
+}
+
+fn camera([w,h,d]:[i32;3],step:i32,[_,_,width,height]:Rect)->SceneView {
+    let (w,h,d)=(w as f32,h as f32,d as f32);
+    let yaw=35.+(step as f32)*45.;
+    let tilt=28.0_f32;
+    let (s,c)=yaw.to_radians().sin_cos();
+    let (a,b)=tilt.to_radians().sin_cos();
+    let projected_w=w*c.abs()+d*s.abs();
+    let projected_h=h*b+(w*s.abs()+d*c.abs())*a;
+    let scale=(width/projected_w).min(height/projected_h)*0.88;
+    SceneView::new([w*0.5,h*0.5,d*0.5],yaw,tilt,scale)
+}
+
+impl Ui<'_> {
+    fn fill(&mut self,r:Rect,color:u32){self.d.fill(r,color);}
+    fn text(&mut self,v:&str,x:f32,y:f32,tint:u32) {
+        self.d.text(v,[x.floor(),y.floor()],tint,false);
+    }
+    fn label(&mut self,s:&str,r:Rect,tint:u32,center:bool) {
+        let [x,y,w,h]=r;
+        if w<5. {return;}
+        let mut clean=s.replace('§',"");
+        let mut width=self.d.text_width(&clean);
+        if width>w {
+            let mut n=clean.chars().count();
+            while width>w && n>0 {
+                n=n.saturating_sub((((width-w)/6.).ceil() as usize).max(1));
+                clean=clean.chars().take(n).collect::<String>()+"…";
+                width=self.d.text_width(&clean);
+            }
+            if width>w {return;}
+        }
+        self.text(&clean,if center{x+(w-width)/2.}else{x},y+(h-8.)/2.,tint);
+    }
+    fn cube(&mut self,x:f32,y:f32,r:f32) {
+        let m=y+r*0.5;
+        self.d.quad([[x-r,m],[x,y],[x+r,m],[x,y+r]],0xffdfcaff);
+        self.d.quad([[x-r,m],[x,y+r],[x,y+r*2.],[x-r,m+r]],0xffa87bff);
+        self.d.quad([[x,y+r],[x+r,m],[x+r,m+r],[x,y+r*2.]],0xff7752d8);
+    }
+    fn button(&mut self,r:Rect,name:&str,cmd:Click,color:u32) {
+        let hover=inside(r,self.mouse);
+        let [x,y,w,h]=r;
+        let fill=if hover {if color==PURPLE {0xffa176f9}else{HOVER}}else{color};
+        self.fill(r,fill);
+        if color==ACTIVE {self.fill([x,y+h-2.,w,2.],LILAC);}
+        self.label(name,[x+2.,y,w-4.,h],if color==ACTIVE {LILAC}else{PAPER},true);
+        self.targets.push((r,cmd));
+    }
+    fn field(&mut self,r:Rect,value:&str,hint:&str,cmd:Click,focus:Option<Click>){
+        let [x,y,w,h]=r;
+        let typing=focus==Some(cmd);
+        self.fill(r,DARK);
+        self.fill([x,y+h-1.,w,1.],if typing{LILAC}else{0xff393e58});
+        let mut v=if value.is_empty() && !typing {hint.into()}else{value.to_owned()};
+        if typing {
+            v.push('_');
+            while v.len()>1 && self.d.text_width(&v)>w-10. {
+                let n=v.chars().next().unwrap().len_utf8();v.drain(..n);
+            }
+        }
+        self.label(&v,[x+5.,y,w-10.,h],if value.is_empty(){MUTED}else{PAPER},false);
+        self.targets.push((r,cmd));
+    }
+    fn sample(&mut self,r:Rect,file:&Sample,angle:i32){
+        let [x,y,w,h]=r;
+        self.label(&file.name,[x+4.,y,w-8.,16.],PAPER,true);
+        let area=[x,y+17.,w,h-35.];
+        self.d.fill_gradient(area,0xff222642,0xff30274b);
+        let [ax,ay,aw,ah]=area;
+        let mut dx=12.;
+        while dx<aw {self.fill([ax+dx,ay,1.,ah],0x0ac1b3ff);dx+=12.;}
+        let mut dy=12.;
+        while dy<ah {self.fill([ax,ay+dy,aw,1.],0x0ac1b3ff);dy+=12.;}
+        let model=[ax+15.,ay+1.,aw-30.,ah-2.];
+        let clip=&file.clip;
+        // Unlike fill and hit testing, draw_scene accepts opposite corners.
+        let bounds=[model[0],model[1],model[0]+model[2],model[1]+model[3]];
+        if self.d.draw_scene(bounds,&file.model,camera(clip.span,angle,model)).is_err() {
+            self.label("Sin miniatura",model,MUTED,true);
+        }
+        self.targets.push((model,Model));
+        self.button([ax+1.,ay+(ah-18.)/2.,14.,18.],"<",View(-1),TILE);
+        self.button([ax+aw-15.,ay+(ah-18.)/2.,14.,18.],">",View(1),TILE);
+        let [a,b,c]=clip.span;
+        let count=if w<155. {format!("{} bl.",clip.count)}else{format!("{} bloques",clip.count)};
+        self.label(&format!("{a}×{b}×{c}  ·  {count}"),[x,y+h-17.,w,17.],LILAC,true);
+    }
+    fn placeholder(&mut self,[x,y,w,h]:Rect,headline:&str,hint:&str) {
+        self.d.fill_gradient([x,y,w,h],0xff202438,0xff191c2e);
+        let mid=y+h/2.;
+        self.cube(x+w/2.,mid-25.,10.);
+        self.label(headline,[x+2.,mid,w-4.,14.],PAPER,true);
+        self.label(hint,[x+2.,mid+14.,w-4.,14.],MUTED,true);
+    }
+    fn listing(&mut self,p:&Panel,[x,y,w,h]:Rect)->(usize,usize) {
+        let matches=p.matches();
+        let rows=(((h-59.)/20.).floor() as usize).max(1);
+        let pages=matches.len().div_ceil(rows).max(1);
+        let offset=(p.offset/rows).min(pages-1)*rows;
+        let extra=if p.query.is_empty(){0.}else{19.};
+        self.field([x,y,w-extra,17.],&p.query,"Buscar plano...",Search,p.focus);
+        if extra>0. {self.button([x+w-17.,y,17.,17.],"×",Reset,TILE);}
+        let step=((w-4.)/3.).floor();
+        for (i,(caption,kind)) in [("Todos",None),("Schem",Some(Kind::Schem)),("Lite",Some(Kind::Lite))].into_iter().enumerate(){
+            self.button([x+i as f32*(step+2.),y+20.,step,15.],caption,Filter(kind),
+                if p.filter==kind {ACTIVE}else{TILE});
+        }
+        if matches.is_empty() {
+            self.label(if p.entries.is_empty(){"Carpeta vacía"}else{"Sin resultados"},
+                [x,y+38.,w,h-58.],MUTED,true);
+        }
+        for (row,&index) in matches.iter().skip(offset).take(rows).enumerate() {
+            let item=&p.entries[index];
+            let top=y+39.+row as f32*20.;
+            let r=[x,top,w,18.];
+            let selected=p.selected.as_ref().is_some_and(|v|v.name==item.name);
+            let hover=inside(r,self.mouse);
+            self.fill(r,if hover {HOVER}else if selected {ACTIVE}else{0xff1e2236});
+            let (icon,tint)=match item.kind {
+                Kind::Folder=>(">",GOLD),Kind::Schem=>("S",LILAC),Kind::Lite=>("L",GREEN),
+            };
+            self.fill([x,top,2.,18.],tint);
+            self.text(icon,x+6.,top+5.,tint);
+            let large=item.bytes>crate::format::FILE_MAX as u64;
+            let detail=if item.kind==Kind::Folder {String::new()} else if large {"!".into()}
+                else if w>186. {format!("{} K",item.bytes.div_ceil(1024))}else{String::new()};
+            let tag=if detail.is_empty(){0.}else{self.d.text_width(&detail)+6.};
+            self.label(&item.name,[x+17.,top,w-21.-tag,18.],if large {GOLD}else{PAPER},false);
+            if tag>0. {self.text(&detail,x+w-tag,top+5.,if large{GOLD}else{MUTED});}
+            self.targets.push((r,Select(index)));
+        }
+        let bottom=y+h-17.;
+        if offset>0 {self.button([x,bottom,21.,17.],"<",Prev,TILE);}
+        if offset+rows<matches.len(){self.button([x+w-21.,bottom,21.,17.],">",Next,TILE);}
+        self.label(&format!("{} / {pages}  ·  {}",offset/rows+1,matches.len()),
+                   [x+22.,bottom,w-44.,17.],MUTED,true);
+        (rows,offset)
+    }
+}
+
+pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel)->(Vec<(Rect,Click)>,usize,usize) {
+    let [sw,sh]=d.size();
+    let mut u=Ui{d,mouse,targets:Vec::new()};
+    u.fill([0.,0.,sw,sh],0x75050915);
+    if sw<292. || sh<204. {
+        u.label("Reduce la escala de la interfaz.",[0.,sh/2.-13.,sw,14.],PAPER,true);
+        u.label("Esc para salir",[0.,sh/2.+3.,sw,14.],LILAC,true);
+        return (vec![],1,0);
+    }
+    let w=(sw-12.).min(504.).floor();
+    let h=(sh-12.).min(322.).floor();
+    let x=((sw-w)/2.).floor();
+    let y=((sh-h)/2.).floor();
+    let right=x+w;
+    u.fill([x-2.,y-2.,w+4.,h+5.],0x8a070916);
+    u.fill([x,y,w,h],BG);
+    u.d.fill_gradient([x,y,w,29.],0xff30284b,0xff24223a);
+    u.fill([x,y,w,1.],0xffa583f1);
+    u.cube(x+14.,y+7.,7.);
+    u.text("FinterLab",x+27.,y+11.,PAPER);
+    if w>=350. {u.text("0.4.1",x+83.,y+11.,MUTED);}
+    u.button([right-180.,y+6.,74.,18.],"Biblioteca",Files,if p.active{TILE}else{ACTIVE});
+    u.button([right-103.,y+6.,73.,18.],"Plano actual",Active,if p.active{ACTIVE}else{TILE});
+    u.button([right-24.,y+6.,18.,18.],"×",Close,TILE);
+
+    let mut rows=p.rows;
+    let mut offset=p.offset;
+    let left=x+9.;
+    let top=y+56.;
+    let body=h-79.;
+    let lw=((w-26.)*0.5).floor();
+    let rx=left+lw+8.;
+    let rw=right-9.-rx;
+    let bottom=top+body;
+    let hint;
+    if p.confirm {
+        u.targets.retain(|&(_,a)|a==Close);
+        let mid=y+(h+24.)*0.5;
+        u.cube(x+w*0.5,mid-55.,11.);
+        u.label("¿Colocar bloques reales?",[left,mid-24.,w-18.,15.],PAPER,true);
+        if let Some(pose)=p.live {
+            let [a,b,c]=pose.min;
+            u.label(&format!("Origen  {a}  {b}  {c}"),[left,mid-6.,w-18.,14.],LILAC,true);
+        }
+        u.label("Los obstáculos detienen la operación.",[left,mid+8.,w-18.,14.],MUTED,true);
+        u.button([x+w/2.-102.,mid+28.,99.,21.],"Cancelar",Cancel,TILE);
+        u.button([x+w/2.+3.,mid+28.,99.,21.],"Confirmar",Confirm,PURPLE);
+        hint="Esc para cancelar".to_string();
+    } else if !p.active {
+        let back=if p.folder.is_empty(){0.}else{22.};
+        if back>0. {u.button([left,y+33.,19.,17.],"<",Parent,TILE);}
+        let folder=if p.folder.is_empty(){"Mis planos"}else{p.folder.rsplit('/').next().unwrap_or("Mis planos")};
+        u.label(folder,[left+back,y+33.,w-178.-back,17.],PAPER,false);
+        u.button([right-158.,y+33.,81.,17.],"Abrir carpeta",OpenFolder,TILE);
+        u.button([right-74.,y+33.,65.,17.],"Actualizar",Refresh,TILE);
+        (rows,offset)=u.listing(p,[left,top,lw,body]);
+        if let Some(sample)=&p.selected {
+            u.sample([rx,top,rw,body-23.],sample,p.angle);
+            u.button([rx,bottom-20.,rw,20.],"Ver en mundo",Show,PURPLE);
+        } else {
+            u.placeholder([rx,top,rw,body],"Elige un plano",".schem  /  .litematic");
+        }
+        hint=format!("{ROOT}{}",p.folder);
+    } else {
+        let location=if let Some(pose)=p.live {
+            let [a,b,c]=pose.min;format!("Origen  {a}  {b}  {c}")
+        } else {"Portapapeles".to_string()};
+        u.label(&location,[left,y+33.,w-143.,17.],MUTED,false);
+        u.button([right-128.,y+33.,58.,17.],"Deshacer",Undo,TILE);
+        u.button([right-67.,y+33.,58.,17.],"Rehacer",Redo,TILE);
+        if let Some(sample)=&p.current {
+            u.sample([left,top,lw,body-23.],sample,p.angle);
+            u.field([left,bottom-19.,lw-52.,19.],&p.filename,"Nombre...",Name,p.focus);
+            u.button([left+lw-50.,bottom-19.,50.,19.],"Guardar",Save,TILE);
+        } else {
+            u.placeholder([left,top,lw,body],"Sin copia activa","Usa /flab copy");
+        }
+        if p.live.is_some() {
+            let bw=((rw-4.)/2.).floor();
+            let bh=((body-17.)/5.).floor().min(29.);
+            let step=bh+4.;
+            for (i,(name,action)) in [("Mover",Move),("Anillos",Rings),("Girar 90°",Rotate),("Espejo X",Flip)].into_iter().enumerate() {
+                u.button([rx+(i%2) as f32*(bw+4.),top+(i/2) as f32*step,bw,bh],name,action,TILE);
+            }
+            u.button([rx,top+2.*step,rw,bh],"Comprobar espacio",Check,TILE);
+            u.button([rx,top+3.*step,rw,bh],"Ocultar plano",Hide,TILE);
+            u.button([rx,bottom-bh,rw,bh],"Colocar...",Place,PURPLE);
+        } else if p.current.is_some() {
+            u.button([rx,top,rw,21.],"Volver a mostrar",Paste,PURPLE);
+        } else {
+            u.button([rx,top,rw,21.],"Buscar un plano",Files,PURPLE);
+        }
+        hint=if p.focus==Some(Name) {format!("Guardar en {ROOT}{}",p.folder)}
+             else {"< y > giran la miniatura. Girar 90° cambia el plano.".into()};
+    }
+    u.fill([x,y+h-19.,w,19.],0xff101320);
+    let (msg,tint)=if let Some((s,err))=&p.notice {(s.as_str(),if *err{GOLD}else{GREEN})}else{(hint.as_str(),MUTED)};
+    u.label(msg,[left,y+h-19.,w-18.,19.],tint,false);
+    (u.targets,rows,offset)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shelf::Entry;
+    use std::sync::Arc;
+    struct TestDraw([f32;2],usize);
+    impl DrawContext for TestDraw {
+        fn size(&self)->[f32;2]{self.0}
+        fn fill(&mut self,[x,y,w,h]:Rect,_:u32) {
+            assert!(x>=0. && y>=0. && w>0. && h>0. && x+w<=self.0[0] && y+h<=self.0[1]);
+        }
+        fn fill_gradient(&mut self,r:Rect,c:u32,_:u32){self.fill(r,c);}
+        fn quad(&mut self,_:[[f32;2];4],_:u32){}
+        fn text_width(&self,v:&str)->f32 {v.chars().count() as f32*6.}
+        fn text(&mut self,_:&str,[x,y]:[f32;2],_:u32,_:bool) {assert!(x>=0. && y>=0. && y+8.<=self.0[1]);}
+        fn draw_scene(&mut self,[x,y,r,b]:Rect,_:&mod_api::Scene,v:SceneView)->Result<(),mod_api::SceneError>{
+            self.fill([x,y,r-x,b-y],0);
+            assert!(v.scale.is_finite() && v.scale>0.);
+            self.1+=1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn library_editor_and_confirmation_fit_scaled_screens_and_hit_visible_buttons() {
+        let mut p=Panel::default();
+        let clip=crate::blueprint::Blueprint::new([1,1,1],vec!["minecraft:stone".into()],vec![1]).unwrap();
+        let name="Mi construcción en Chile · edición de verano.litematic".to_owned();
+        p.current=Some(Arc::new(Sample{name:name.clone(),clip:Arc::new(clip),model:mod_api::Scene::new(vec![])}));
+        p.selected=p.current.clone();
+        p.live=crate::scene::Pose::new([17,-53,-12],0,false);
+        p.entries=Arc::new((0..90).map(|_|Entry{name:name.clone(),kind:Kind::Lite,bytes:135}).collect());
+        for size in [[292.,204.],[320.,240.],[427.,240.],[480.,270.],[640.,360.],[960.,540.]] {
+            let mut d=TestDraw(size,0);
+            for (active,confirm,expected) in [(false,false,Show),(true,false,Place),(true,true,Confirm)] {
+                p.active=active;p.confirm=confirm;
+                let (targets,_,_)=paint(&mut d,[0.;2],&p);
+                assert!(targets.iter().any(|(_,click)|*click==expected));
+                if confirm {assert!(targets.iter().all(|(_,c)|matches!(c,Confirm|Cancel|Close)));}
+                for (i,&([x,y,w,h],c)) in targets.iter().enumerate() {
+                    assert!(x>=0. && y>=0. && x+w<=size[0] && y+h<=size[1]);
+                    for &([a,b,u,v],other) in &targets[i+1..] {
+                        assert!(x+w<=a || a+u<=x || y+h<=b || b+v<=y,"{c:?} overlaps {other:?}");
+                    }
+                }
+            }
+            assert_eq!(d.1,2);
+        }
+    }
+
+    #[test]
+    fn preview_camera_fits_all_eight_angles_without_rotating_blocks() {
+        for span in [[9,3,8],[32,1,1],[1,32,1],[1,1,32]] {
+            for step in 0..8 {
+                let v=camera(span,step,[0.,0.,122.,74.]);
+                assert_eq!(v.center,span.map(|s|s as f32/2.));
+                let (s,c)=v.yaw.to_radians().sin_cos();
+                let (t,u)=v.pitch.to_radians().sin_cos();
+                for mask in 0..8 {
+                    let [x,y,z]=std::array::from_fn(|i|v.center[i]*if mask&(1<<i)==0 {-1.}else{1.});
+                    assert!((x*c+z*s).abs()*v.scale<61.);
+                    assert!((y*u+(z*c-x*s)*t).abs()*v.scale<37.);
+                }
+            }
+        }
+    }
+}

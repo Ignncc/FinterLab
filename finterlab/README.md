@@ -1,8 +1,23 @@
-# FinterLab 0.4.0 · Blueprints Update
+# FinterLab 0.4.1 · Biblioteca de planos
 
-Copia una construcción de tu mundo, ajústala como fantasma y guárdala para reutilizarla en otra partida. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
+Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y colocar el plano con los controles en primer plano. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.4.0.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador en creativo.
+Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.4.1.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador en creativo.
+
+## Abrir tus archivos
+
+1. Abre **Biblioteca** con F8 o `/flab` y pulsa **Abrir carpeta**. Horizon abre `horizon-mod-data/finterlab/` en el explorador de la instancia. Si el sistema rechaza la apertura, entra manualmente en esa ruta.
+2. Copia allí tus archivos `.schem` o `.litematic` con sus propios nombres. Puedes organizarlos en subcarpetas. Regresa al juego y pulsa **Actualizar**. Los planos anteriores, incluidos los archivos `slot-1.schem` y similares, aparecen en la misma lista.
+3. Busca por nombre o filtra por formato. La rueda pasa de página sobre la lista. Haz clic en una carpeta para entrar o usa **<** junto al nombre para subir un nivel.
+4. Selecciona un archivo para ver la miniatura, el tamaño y la cantidad de bloques. Usa las flechas laterales o la rueda sobre la miniatura para verla desde ocho ángulos. Esto solo mueve la cámara de la ficha.
+5. Pulsa **Ver en mundo** para activar el holograma. Arrastra una flecha con el botón central para moverlo. Con **F8 → Plano actual → Anillos**, un clic central sobre el aro resaltado gira 90°.
+6. Vuelve a **Plano actual** para **Comprobar espacio**. Una vez que te guste la posición, elige **Colocar...** y luego **Confirmar**. Puedes cancelar con Esc. El menú también incluye **Deshacer** y **Rehacer**.
+
+### Guardar tu propio plano
+
+Con una copia activa, ve a **Plano actual**, escribe un nombre y pulsa **Guardar**. Se guarda un archivo Sponge v3 con la orientación de los bloques en la carpeta que estés explorando. Si el nombre ya existe, elige otro. El botón **Abrir carpeta** abre siempre la raíz de FinterLab. Puedes compartir el archivo desde el explorador o cargarlo en otro mundo de la instancia.
+
+F8 abre **Plano actual** si ya tienes un holograma activo. Puedes volver a **Biblioteca** desde la pestaña superior. `/flab help` muestra los comandos de texto.
 
 ## Tu primera copia
 
@@ -10,12 +25,12 @@ Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-
 2. Apunta a la esquina opuesta y usa `/flab pos2`. El marco incluye las dos esquinas. Comprueba las dimensiones en pantalla.
 3. Usa `/flab copy`. Aparecerá una copia translúcida frente a ti con las flechas XYZ. Mantén el botón central sobre una flecha y desplaza la mira para moverla.
 4. Escribe `/flab rings y`. Cuando el aro verde se ilumine, haz clic con el botón central para girar 90°. También puedes arrastrar siguiendo el aro. Usa `/flab all` para volver a las flechas.
-5. Guarda el giro con `/flab save 1`. Usa `/flab check` para revisar el destino. Si hay un obstáculo, se marcará en rojo. Solo `/flab place` coloca la copia. Prueba `/flab undo` y `/flab redo`.
+5. Guarda el giro con `/flab save 1`. Usa `/flab check` para revisar el destino. Si hay un obstáculo, se marcará en rojo. Usa `/flab place` o **Colocar... → Confirmar** para colocar la copia. Prueba `/flab undo` y `/flab redo`.
 6. Abre otro mundo en creativo y usa `/flab load 1`. Comprueba la orientación de la L y del tronco. Los huecos del plano dejan intactos los bloques del destino.
 
-## Planos y archivos
+## Atajos para las ranuras anteriores
 
-Hay nueve ranuras compartidas entre mundos de la misma instancia. Cambia el 1 de los comandos por cualquier número del 1 al 9. La carpeta es `horizon-mod-data/finterlab/` dentro de la carpeta de juego de la instancia.
+La biblioteca permite nombres libres. Los comandos de la versión anterior siguen teniendo nueve ranuras compartidas entre mundos de la misma instancia. Cambia el 1 de los comandos por cualquier número del 1 al 9. La carpeta es `horizon-mod-data/finterlab/` dentro de la carpeta de juego de la instancia.
 
 | Comando | Qué hace |
 | --- | --- |
@@ -26,7 +41,7 @@ Hay nueve ranuras compartidas entre mundos de la misma instancia. Cambia el 1 de
 | `/flab import schem 1` | Abre `1.schem` en formato Sponge v2 o v3. |
 | `/flab import litematic 1` | Abre `1.litematic` de una sola región. |
 
-Para importar, coloca una copia del archivo con ese nombre en la carpeta indicada. Puedes guardar el resultado en una ranura. La importación conserva los bloques y sus estados compatibles con el registro actual. Omite el origen absoluto, biomas, metadatos y puntos de anclaje del archivo. El contenido reaparece frente a ti. Para exportar, copia el archivo `slot-1.schem` fuera de esa carpeta.
+Para importar mediante esos comandos, coloca una copia del archivo con el nombre numérico correspondiente en la raíz de la carpeta indicada. Puedes guardar el resultado en una ranura. La importación conserva los bloques y sus estados compatibles con el registro actual. Omite el origen absoluto, biomas, metadatos y puntos de anclaje del archivo. El contenido reaparece frente a ti. Para exportar, copia el archivo `slot-1.schem` fuera de esa carpeta.
 
 ## Controles
 
@@ -42,7 +57,10 @@ Para importar, coloca una copia del archivo con ese nombre en la carpeta indicad
 | `/flab gizmo` · `/flab box` · `/flab faces` | Ejes, bordes o caras. Vuelve a la vista completa antes de colocar. |
 | `/flab status` · `/flab help` | Diagnóstico de la vista y ayuda. |
 
-## Límites del experimento
+## Visibilidad y límites del experimento
+
+- El gizmo, las puntas, los anillos y las etiquetas XYZ se ven por encima del holograma, también a través de los bloques reales. El contorno, las caras y el marcador de obstáculo mantienen la profundidad normal. `/flab ghost` oculta los controles.
+- La biblioteca lista hasta 1.024 entradas por carpeta. Se recomienda una interfaz de al menos 320 × 240 píxeles de juego. Si la miniatura no está disponible, puedes usar **Ver en mundo** igualmente.
 
 - Hasta 32 bloques por eje, 1.024 celdas contando el aire, 512 bloques ocupados y 48 estados distintos. Archivos de hasta 128 KiB y hasta 256 KiB descomprimidos.
 - Solo se copian bloques. Los animales y otras entidades del mundo quedan fuera. Se rechazan bloques con datos adicionales como cofres y carteles, archivos con entidades o eventos pendientes y materiales que faltan en el registro local.

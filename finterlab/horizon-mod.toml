@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.4.0"
-description = "Blueprints Update · Copia construcciones, gira la vista previa y guarda tus planos. Empieza con /flab pos1."
+version = "0.4.1"
+description = "Biblioteca de planos · F8 para explorar, previsualizar y colocar construcciones con controles en primer plano."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

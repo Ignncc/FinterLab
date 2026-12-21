@@ -8,6 +8,9 @@ use crate::scene::{shift, LOG, MATERIALS, Pos, Mode, Scene, V, AXES, TIP};
 const PURPLE: u32 = 0xffbc94ff;
 pub const AXIS_COLORS: [u32;3] = [0xffff6379,0xff53ee9b,0xff579dff];
 const DEPTH: WorldDepth = WorldDepth::Tested;
+// Interaction handles form a separate foreground layer. Keep depth testing for
+// the selection itself and keep picking on the original pivot and radii.
+const HANDLES: WorldDepth = WorldDepth::ThroughWalls;
 const GHOST: u32 = 0x80ff_ffff;
 pub const MODELS: [&str;MATERIALS] = [
     "minecraft:block/stone_bricks", "minecraft:block/oak_planks", "minecraft:block/diamond_block",
@@ -297,13 +300,13 @@ fn arrows(scene:&Scene,lines:&mut Vec<WorldLine>,quads:&mut Vec<WorldQuad>) {
         let color=if selected {0xffffdb63} else {AXIS_COLORS[axis]};
         let neck=shift(origin,axis,TIP-0.42);
         let tip=shift(origin,axis,TIP);
-        lines.push(WorldLine::new(origin,neck,color,if selected{6.0}else{4.0},DEPTH));
+        lines.push(WorldLine::new(origin,neck,color,if selected{6.0}else{4.0},HANDLES));
         let base=arrow_base(neck,axis,if selected {0.17}else{0.13});
         let end=arrow_base(tip,axis,0.009);
-        quads.push(WorldQuad::new(base,color,DEPTH));
+        quads.push(WorldQuad::new(base,color,HANDLES));
         for a in 0..4 {
             let b=(a+1)%4;
-            quads.push(WorldQuad::new([base[a],base[b],end[b],end[a]],color,DEPTH));
+            quads.push(WorldQuad::new([base[a],base[b],end[b],end[a]],color,HANDLES));
         }
     }
 }
@@ -326,22 +329,22 @@ fn rings(scene:&Scene,only:Option<usize>,lines:&mut Vec<WorldLine>) {
                     Some(_) if !active=>0x50000000|(color&0x00ffffff),
                     _=>color,
                 };
-                lines.push(WorldLine::new(start,end,front,width,DEPTH));
+                lines.push(WorldLine::new(start,end,front,width,HANDLES));
                 start=end;
             }
             for q in 0..4 {
                 let angle=f64::from(q)*std::f64::consts::FRAC_PI_2;
                 let a=gizmo::point(pivot,axis,angle,RADIUS-0.11);
                 let b=gizmo::point(pivot,axis,angle,RADIUS+0.11);
-                lines.push(WorldLine::new(a,b,color,width,DEPTH));
+                lines.push(WorldLine::new(a,b,color,width,HANDLES));
             }
         }
     }
     if let Some(s)=scene.spin {
         let start=gizmo::point(pivot,s.hit.axis,s.hit.angle,RADIUS);
         let cursor=gizmo::point(pivot,s.hit.axis,s.angle,RADIUS);
-        lines.push(WorldLine::new(pivot,start,0xaaffffff,2.,DEPTH));
-        if s.moved {lines.push(WorldLine::new(pivot,cursor,HIGHLIGHT,3.,DEPTH));}
+        lines.push(WorldLine::new(pivot,start,0xaaffffff,2.,HANDLES));
+        if s.moved {lines.push(WorldLine::new(pivot,cursor,HIGHLIGHT,3.,HANDLES));}
     }
 }
 
@@ -368,10 +371,10 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
     let mut quads=Vec::new();
     if mode.faces() { surfaces(scene,&mut quads); }
     if mode.edges() { borders(scene,&mut lines); }
-    if let Mode::Rings(only)=mode { rings(scene,only,&mut lines); }
-    else if mode.axes() { arrows(scene,&mut lines,&mut quads); }
     offset_selection(&mut lines,&mut quads,eye);
     if let Some(pos)=blocked {obstruction(pos,&mut lines);}
+    if let Mode::Rings(only)=mode {rings(scene,only,&mut lines);}
+    else if mode.axes() {arrows(scene,&mut lines,&mut quads);}
     if !quads.is_empty() {
         if draw.quads(&quads).is_ok() {report.quads=quads.len();}
         else {report.faces_error=true;}
@@ -388,7 +391,7 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
                 let pivot=scene.spin.map_or_else(||scene.pivot(),|s|s.pivot);
                 gizmo::point(pivot,axis,std::f64::consts::FRAC_PI_4,RADIUS+0.27)
             } else {shift(scene.pivot(),axis,TIP+0.23)};
-            let text=WorldText::new(towards_camera(label,eye,EDGE_LAYER),AXES[axis],color,DEPTH)
+            let text=WorldText::new(label,AXES[axis],color,HANDLES)
                 .scale(0.95).background();
             report.text_error|=draw.text(&text).is_err();
         }
@@ -558,5 +561,28 @@ mod tests {
         let models=model_paths();
         assert!(models.len()<256);
         for id in MODELS {assert!(models.iter().any(|s|s==id));}
+    }
+
+    #[test]
+    fn dense_9x3x8_preview_never_hides_handles_or_changes_region_depth() {
+        let s=Scene::selection([17,-53,-12],[25,-51,-5]);
+        assert_eq!(s.size(),[9.,3.,8.]);
+        let mut lines=vec![];
+        let mut faces=vec![];
+        borders(&s,&mut lines);
+        surfaces(&s,&mut faces);
+        obstruction([18,-52,-10],&mut lines);
+        assert!(lines.iter().all(|l|l.depth==WorldDepth::Tested));
+        assert!(faces.iter().all(|q|q.depth==WorldDepth::Tested));
+        lines.clear();faces.clear();
+        arrows(&s,&mut lines,&mut faces);
+        assert!(lines.iter().all(|l|l.depth==WorldDepth::ThroughWalls && l.from==s.pivot()));
+        assert!(faces.iter().all(|q|q.depth==WorldDepth::ThroughWalls));
+        for filter in [None,Some(0),Some(1),Some(2)] {
+            lines.clear();
+            rings(&s,filter,&mut lines);
+            assert!(!lines.is_empty());
+            assert!(lines.iter().all(|l|l.depth==WorldDepth::ThroughWalls));
+        }
     }
 }
