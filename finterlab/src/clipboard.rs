@@ -23,6 +23,12 @@ pub fn capture(host:&dyn ClientHost,a:Pos,b:Pos)->Result<Blueprint,String> {
     for i in 0..n {
         let rel=blueprint::local(span,i);
         let pos=std::array::from_fn(|j|min[j]+rel[j]);
+        // Vanilla may report air for missing chunks. Probe each intersected
+        // chunk at the lowest and highest layer before accepting such reads.
+        if (rel[0]==0 || pos[0].rem_euclid(16)==0) && (rel[2]==0 || pos[2].rem_euclid(16)==0)
+            && (rel[1]==0 || rel[1]==span[1]-1) && !level.is_loaded(host,pos) {
+            return Err(format!("Zona sin cargar en {pos:?}."));
+        }
         let state=level.block_state(host,pos).ok_or_else(||format!("Zona sin cargar en {pos:?}."))?;
         let name=match cache.entry(state) {
             std::collections::hash_map::Entry::Occupied(e)=>e.into_mut(),
@@ -117,7 +123,7 @@ pub fn save(host:&dyn Host,n:u8,overwrite:bool,clip:&Blueprint,p:Pose)->Result<S
     }
     let oriented=oriented(host,clip,p)?;
     let bytes=format::encode(&oriented,host.server_data_version())?;
-    if format::decode(&bytes,false)?!=oriented {return Err("Falló la verificación del plano.".into());}
+    if !oriented.same_blocks(&format::decode(&bytes,false)?) {return Err("Falló la verificación del plano.".into());}
     files.write(&dest,&bytes).map_err(|e|e.to_string())?;
     Ok(format!("Guardado · slot-{n}.schem · {} bloques · /flab load {n}",clip.count))
 }

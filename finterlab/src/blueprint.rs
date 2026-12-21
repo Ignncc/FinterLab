@@ -98,6 +98,13 @@ impl Blueprint {
         Self::new(size,states,data)
     }
 
+    // Palette IDs can be renumbered in first-seen order when reading a rotated file.
+    pub fn same_blocks(&self,other:&Self)->bool {
+        self.span==other.span && self.data.len()==other.data.len() &&
+            self.data.iter().zip(&other.data).all(|(&a,&b)|
+                a.checked_sub(1).map(|i|&self.palette[i as usize])==b.checked_sub(1).map(|i|&other.palette[i as usize]))
+    }
+
     pub fn pack(&self)->Vec<u8> {
         let mut buf=self.span.map(|x|x as u8).to_vec();
         buf.push(self.palette.len() as u8);

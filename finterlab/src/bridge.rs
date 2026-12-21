@@ -44,7 +44,7 @@ pub fn register(r:&mut dyn Registrar, state:Arc<Mutex<State>>) {
             if dimension(host).as_deref()!=Some(packet.dimension.as_str()) {return Ok(());}
             let Some(base)=packet.pose() else {return Ok(());};
             let mut view=state.lock().unwrap_or_else(|e|e.into_inner());
-            let pose=view.clip.as_ref().map_or(base,|c|base.with_span(c.span));
+            let pose=view.active().map_or(base,|c|base.with_span(c.span));
             if packet.serial!=view.serial || view.scene.and_then(|s|s.pose())!=Some(pose) {
                 return Ok(());
             }
@@ -53,7 +53,7 @@ pub fn register(r:&mut dyn Registrar, state:Arc<Mutex<State>>) {
                 READY=>view.blocked=None,
                 code if (OBSTACLE..OBSTACLE+SOLIDS as i32).contains(&code)=>{
                     let index=(code-OBSTACLE) as usize;
-                    let at=match &view.clip {
+                    let at=match view.active() {
                         Some(clip)=>clip.cells(pose).nth(index).map(|c|c.0),
                         None=>pose.cells().get(index).map(|c|c.0),
                     };

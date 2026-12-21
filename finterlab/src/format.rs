@@ -211,7 +211,18 @@ mod tests {
     fn gzip_v3_preserves_namespaces_holes_and_properties() {
         let clip=Blueprint::new([2,2,1],vec!["custom:tile".into(),"minecraft:oak_log[axis=z]".into()],vec![0,2,2,1]).unwrap();
         let mut bytes=encode(&clip,4000).unwrap();
-        assert_eq!(decode(&bytes,false),Ok(clip));
+        let decoded=decode(&bytes,false).unwrap();
+        assert!(clip.same_blocks(&decoded));
+        assert_ne!(clip.palette,decoded.palette);
+        let mut wrong=decoded.clone();
+        wrong.data.swap(0,1);
+        assert!(!clip.same_blocks(&wrong));
+        for turn in 0..24 {
+            let p=crate::scene::Pose::new([0;3],turn,true).unwrap();
+            let rotated=clip.oriented(p,clip.palette.clone()).unwrap();
+            let saved=encode(&rotated,4000).unwrap();
+            assert!(rotated.same_blocks(&decode(&saved,false).unwrap()));
+        }
         assert!(decode(&bytes,true).is_err());
         bytes.pop();
         assert!(decode(&bytes,false).is_err());
@@ -226,6 +237,9 @@ mod tests {
         tag(&mut v,7,"BlockData");v.extend([0,0,0,2,130,1,0]);
         assert_eq!(decode(&v,false).unwrap().palette,["minecraft:bricks"]);
         for i in 0..v.len(){assert!(decode(&v[..i],false).is_err());}
+        v.pop();
+        tag(&mut v,9,"BlockEntities");v.extend([10,0,0,0,1,0,0]);
+        assert_eq!(decode(&v,false),Err(EXTRA));
     }
     #[test]
     fn litematic_crosses_bit_63_and_handles_negative_extents() {
