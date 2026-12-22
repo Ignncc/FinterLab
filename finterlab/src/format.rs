@@ -799,7 +799,12 @@ mod tests {
             let v=c.oriented(p,c.palette.clone()).unwrap();
             let wire=Blueprint::unpack(&v.pack()).unwrap();
             assert_eq!(wire,v);
-            assert_eq!(decode(&encode(&wire,5136).unwrap(),false).unwrap(),v);
+            // Sponge rebuilds the palette in order of first use, which may
+            // change after a mirror. Compare actual states at every position,
+            // cargo, entities and omission counters, not palette numbering.
+            let loaded=decode(&encode(&wire,5136).unwrap(),false).unwrap();
+            assert!(loaded.same_blocks(&v));
+            assert_eq!((loaded.count,loaded.omitted,loaded.ignored),(v.count,v.omitted,v.ignored));
         }}
         for invalid in [Cargo::Comparator(16),Cargo::Crafter{disabled:511,items:vec![]}] {
             let mut bad=c.clone();bad.cargo.insert(0,invalid);
