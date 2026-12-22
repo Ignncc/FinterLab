@@ -89,7 +89,28 @@ impl Actor {
 #[derive(Debug,Clone,PartialEq,Eq)]
 pub struct Stack {pub slot:u8,pub id:String,pub count:u8}
 #[derive(Debug,Clone,PartialEq,Eq)]
-pub enum Cargo {Items(Vec<Stack>),Loot(String,i64)}
+pub enum Cargo {
+    Items(Vec<Stack>),Loot(String,i64),
+    Comparator(u8),
+    Crafter{disabled:u16,items:Vec<Stack>},
+    Sign{front:SignSide,back:SignSide,waxed:bool},
+}
+#[derive(Debug,Clone,PartialEq,Eq)]
+pub struct SignSide {pub lines:[String;4],pub dye:u8,pub glow:bool}
+impl Default for SignSide {
+    fn default()->Self{Self{lines:Default::default(),dye:15,glow:false}}
+}
+impl SignSide {
+    pub fn valid(&self)->bool{
+        usize::from(self.dye)<DYES.len() && self.lines.iter().all(|s|
+            s.len()<=256 && !s.chars().any(char::is_control) &&
+            !s.trim_start().starts_with(['{','[','"']))
+    }
+}
+fn valid_items(v:&[Stack],n:u8)->bool{
+    v.len()<=usize::from(n) && v.iter().all(|s|s.valid(n)) &&
+        v.windows(2).all(|w|w[0].slot<w[1].slot)
+}
 pub type CargoMap=std::collections::BTreeMap<usize,Cargo>;
 
 pub fn slots(state:&str)->u8 {
@@ -117,14 +138,36 @@ impl Stack {
 impl Cargo {
     pub fn valid(&self,state:&str)->bool {
         let n=slots(state);
+        let block=state.split('[').next().unwrap_or("");
         match self {
             Self::Loot(path,_)=>matches!(n,9|27) && !state.starts_with("minecraft:crafter")
                 && path.starts_with("minecraft:chests/") && resource(path),
-            Self::Items(v)=>!v.is_empty() && v.len()<=usize::from(n) &&
-                v.iter().all(|s|s.valid(n)) && v.windows(2).all(|w|w[0].slot<w[1].slot),
+            Self::Items(v)=>!v.is_empty() && valid_items(v,n),
+            Self::Comparator(v)=>block=="minecraft:comparator" && *v<=15,
+            Self::Crafter{disabled,items}=>block=="minecraft:crafter" && *disabled<=511 &&
+                valid_items(items,9) && items.iter().all(|s|disabled&(1u16<<s.slot)==0),
+            Self::Sign{front,back,..}=>block.starts_with("minecraft:") && block.ends_with("_sign") &&
+                front.valid() && back.valid(),
         }
     }
-    pub fn units(&self)->usize {match self {Self::Items(v)=>v.len(),Self::Loot(..)=>1}}
+    pub fn units(&self)->usize {match self {Self::Items(v)=>v.len(),Self::Crafter{items,..}=>items.len()+1,_=>1}}
+}
+
+fn pack_stacks(buf:&mut Vec<u8>,stacks:&[Stack]){
+    buf.push(stacks.len() as u8);
+    for s in stacks {buf.extend([s.slot,s.count,s.id.len() as u8]);buf.extend(s.id.as_bytes());}
+}
+fn unpack_stacks(bytes:&mut &[u8],count:u8)->Result<Vec<Stack>,Error>{
+    const BAD:&str="Copia incompleta o no válida.";
+    if count>27{return Err(BAD);}
+    let mut list=Vec::new();
+    for _ in 0..count {
+        let (header,rest)=bytes.split_at_checked(3).ok_or(BAD)?;
+        let (id,rest)=rest.split_at_checked(usize::from(header[2])).ok_or(BAD)?;
+        *bytes=rest;
+        list.push(Stack{slot:header[0],count:header[1],id:std::str::from_utf8(id).map_err(|_|BAD)?.to_owned()});
+    }
+    Ok(list)
 }
 
 #[derive(Debug,Clone,PartialEq)]
@@ -221,7 +264,7 @@ impl Blueprint {
     }
     pub fn cargo_notice(&self)->String {
         if self.ignored==0 && self.cargo.is_empty(){return String::new();}
-        format!("{} contenedores con datos · {} datos omitidos",self.cargo.len(),self.ignored)
+        format!("{} bloques con datos · {} datos omitidos",self.cargo.len(),self.ignored)
 
     }
     pub fn same_blocks(&self,other:&Self)->bool {
@@ -249,10 +292,18 @@ impl Blueprint {
         for (&index,contents) in &self.cargo {
             buf.extend((index as u32).to_le_bytes());
             match contents {
-                Cargo::Items(stacks)=>{
-                    buf.push(stacks.len() as u8);
-                    for s in stacks {
-                        buf.extend([s.slot,s.count,s.id.len() as u8]);buf.extend(s.id.as_bytes());
+                Cargo::Items(stacks)=>pack_stacks(&mut buf,stacks),
+                Cargo::Comparator(value)=>buf.extend([253,*value]),
+                Cargo::Crafter{disabled,items}=>{
+                    buf.push(254);buf.extend(disabled.to_le_bytes());pack_stacks(&mut buf,items);
+                }
+                Cargo::Sign{front,back,waxed}=>{
+                    buf.extend([255,u8::from(*waxed)]);
+                    for side in [front,back] {
+                        buf.extend([side.dye,u8::from(side.glow)]);
+                        for line in &side.lines {
+                            buf.extend((line.len() as u16).to_le_bytes());buf.extend(line.as_bytes());
+                        }
                     }
                 }
                 Cargo::Loot(id,seed)=>{
@@ -302,21 +353,34 @@ impl Blueprint {
         for _ in 0..n {
             let pos=num!(u32) as usize;
             let count=num!(u8);
-            let payload=if count==0 {
+            let payload=if count==253 {
+                Cargo::Comparator(num!(u8))
+            }else if count==254 {
+                let disabled=num!(u16);
+                let n=num!(u8);
+                Cargo::Crafter{disabled,items:unpack_stacks(&mut bytes,n)?}
+            }else if count==255 {
+                let waxed=match num!(u8){0=>false,1=>true,_=>return Err(BAD)};
+                let mut sides=Vec::new();
+                for _ in 0..2 {
+                    let dye=num!(u8);
+                    let glow=match num!(u8){0=>false,1=>true,_=>return Err(BAD)};
+                    let mut lines:[String;4]=Default::default();
+                    for line in &mut lines {
+                        let size=num!(u16) as usize;
+                        if size>256{return Err(BAD);}
+                        *line=std::str::from_utf8(take(&mut bytes,size)?).map_err(|_|BAD)?.to_owned();
+                    }
+                    sides.push(SignSide{dye,glow,lines});
+                }
+                let back=sides.pop().unwrap();let front=sides.pop().unwrap();
+                Cargo::Sign{front,back,waxed}
+            }else if count==0 {
                 let size=num!(u8) as usize;
                 let id=std::str::from_utf8(take(&mut bytes,size)?).map_err(|_|BAD)?.to_owned();
                 Cargo::Loot(id,num!(i64))
             } else {
-                if count>27{return Err(BAD);}
-                let mut stacks=Vec::new();
-                for _ in 0..count {
-                    let slot=num!(u8);
-                    let count=num!(u8);
-                    let size=num!(u8) as usize;
-                    let id=std::str::from_utf8(take(&mut bytes,size)?).map_err(|_|BAD)?.to_owned();
-                    stacks.push(Stack{slot,count,id});
-                }
-                Cargo::Items(stacks)
+                Cargo::Items(unpack_stacks(&mut bytes,count)?)
             };
             if pos>=len/2 || cargo.insert(pos,payload).is_some(){return Err(BAD);}
         }

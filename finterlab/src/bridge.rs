@@ -48,7 +48,7 @@ static UP:Mutex<Option<ToServer<Packet>>>=Mutex::new(None);
 static DOWN:Mutex<Option<ToClient<Packet>>>=Mutex::new(None);
 
 pub fn register(r:&mut dyn Registrar, state:Arc<Mutex<State>>) {
-    let (up,down)=r.payload_handlers().registrar("6").optional().play_bidirectional_typed(
+    let (up,down)=r.payload_handlers().registrar("7").optional().play_bidirectional_typed(
         PayloadId("finterlab:arch".into()), receive,
         move |packet:Packet,cx:&mut dyn IPayloadContext|{
             let Ok(host)=cx.client_host() else {return Ok(());};
@@ -215,7 +215,7 @@ impl World<BlockState,Compound> for Level<'_> {
             let key=self.host.item_key(&mod_api::Identifier::parse(id).ok()?)?;
             self.host.max_stack_size(key)
         },|id|self.host.registry_entry("minecraft:loot_table",id).is_some());
-        if data.is_empty() || !matches!(entity.merge_data(self.host,data),Ok(true)) {return c.units();}
+        if data.is_empty() || entity.merge_data(self.host,data).is_err() {return c.units();}
         let Some(actual)=entity.data(self.host) else{return c.units()};
         // A successful merge may still normalize or discard individual slots.
         match c {
@@ -224,16 +224,19 @@ impl World<BlockState,Compound> for Level<'_> {
                 let stored=actual.get(&"LootTableSeed".into());
                 usize::from(!table || !(stored==Some(&mod_api::Tag::Long(*seed)) || *seed==0 && stored.is_none()))
             }
-            Cargo::Items(items)=>{
-                let Some(mod_api::Tag::List(list))=actual.get(&"Items".into()) else{return c.units()};
-                items.iter().filter(|s|!list.iter().any(|v|{
-                    let mod_api::Tag::Compound(m)=v else{return false};
-                    m.get(&"Slot".into())==Some(&mod_api::Tag::Byte(s.slot as i8)) &&
-                    m.get(&"id".into())==Some(&mod_api::Tag::String(s.id.as_str().into())) &&
-                    match m.get(&"count".into()){
-                        Some(mod_api::Tag::Int(n))=>*n==i32::from(s.count),None=>s.count==1,_=>false
-                    }
-                })).count().max(omitted)
+            Cargo::Items(items)=>missing_stacks(&actual,items).max(omitted),
+            Cargo::Comparator(value)=>usize::from(
+                actual.get(&"OutputSignal".into())!=Some(&mod_api::Tag::Int(i32::from(*value)))),
+            Cargo::Crafter{disabled,items}=>{
+                let expected=mod_api::Tag::IntArray(disabled_slots(*disabled));
+                let missing=usize::from(actual.get(&"disabled_slots".into())!=Some(&expected));
+                (missing+missing_stacks(&actual,items)).max(omitted)
+            }
+            Cargo::Sign{front,back,waxed}=>{
+                let sides=[("front_text",front),("back_text",back)];
+                usize::from(sides.iter().any(|(key,side)|
+                    actual.get(&(*key).into())!=Some(&sign_data(side))) ||
+                    actual.get(&"is_waxed".into())!=Some(&mod_api::Tag::Byte(i8::from(*waxed))))
             }
         }
     }
@@ -258,6 +261,42 @@ impl World<BlockState,Compound> for Level<'_> {
 
 // Construct only whitelisted vanilla fields from validated portable data.
 // Lookup happens on the server against the world's own item and loot registries.
+fn disabled_slots(mask:u16)->Vec<i32>{(0i32..9).filter(|&n|mask&(1u16<<n)!=0).collect()}
+
+fn sign_data(side:&crate::blueprint::SignSide)->mod_api::Tag{
+    use mod_api::Tag;
+    let mut data=Compound::new();
+    data.insert("messages".into(),Tag::List(side.lines.iter().map(|l|Tag::String(l.as_str().into())).collect()));
+    data.insert("color".into(),Tag::String(crate::blueprint::DYES[usize::from(side.dye)].into()));
+    data.insert("has_glowing_text".into(),Tag::Byte(i8::from(side.glow)));
+    Tag::Compound(data)
+}
+fn put_stacks(data:&mut Compound,stacks:&[crate::blueprint::Stack],max:impl Fn(&str)->Option<u32>)->usize{
+    use mod_api::Tag;
+    let mut omitted=0;
+    let mut list=Vec::new();
+    for s in stacks {
+        if max(&s.id).is_none_or(|n|u32::from(s.count)>n){omitted+=1;continue;}
+        let mut row=Compound::new();
+        row.insert("Slot".into(),Tag::Byte(s.slot as i8));
+        row.insert("id".into(),Tag::String(s.id.as_str().into()));
+        row.insert("count".into(),Tag::Int(i32::from(s.count)));
+        list.push(Tag::Compound(row));
+    }
+    if !list.is_empty(){data.insert("Items".into(),Tag::List(list));}
+    omitted
+}
+fn missing_stacks(data:&Compound,items:&[crate::blueprint::Stack])->usize{
+    use mod_api::Tag;
+    let Some(Tag::List(list))=data.get(&"Items".into()) else{return items.len()};
+    items.iter().filter(|s|!list.iter().any(|v|{
+        let Tag::Compound(m)=v else{return false};
+        m.get(&"Slot".into())==Some(&Tag::Byte(s.slot as i8)) &&
+        m.get(&"id".into())==Some(&Tag::String(s.id.as_str().into())) &&
+        match m.get(&"count".into()){Some(Tag::Int(n))=>*n==i32::from(s.count),None=>s.count==1,_=>false}
+    })).count()
+}
+
 fn cargo_data(c:&Cargo,max:impl Fn(&str)->Option<u32>,exists:impl Fn(&str)->bool)->(Compound,usize){
     use mod_api::Tag;
     let mut data=Compound::new();
@@ -268,17 +307,18 @@ fn cargo_data(c:&Cargo,max:impl Fn(&str)->Option<u32>,exists:impl Fn(&str)->bool
             data.insert("LootTable".into(),Tag::String(id.as_str().into()));
             data.insert("LootTableSeed".into(),Tag::Long(*seed));
         }
-        Cargo::Items(stacks)=>{
-            let mut list=Vec::new();
-            for s in stacks {
-                if max(&s.id).is_none_or(|n|u32::from(s.count)>n){omitted+=1;continue;}
-                let mut row=Compound::new();
-                row.insert("Slot".into(),Tag::Byte(s.slot as i8));
-                row.insert("id".into(),Tag::String(s.id.as_str().into()));
-                row.insert("count".into(),Tag::Int(i32::from(s.count)));
-                list.push(Tag::Compound(row));
-            }
-            if !list.is_empty(){data.insert("Items".into(),Tag::List(list));}
+        Cargo::Items(stacks)=>omitted=put_stacks(&mut data,stacks,&max),
+        Cargo::Comparator(signal)=>{
+            data.insert("OutputSignal".into(),Tag::Int(i32::from(*signal)));
+        }
+        Cargo::Crafter{disabled,items}=>{
+            data.insert("disabled_slots".into(),Tag::IntArray(disabled_slots(*disabled)));
+            omitted=put_stacks(&mut data,items,&max);
+        }
+        Cargo::Sign{front,back,waxed}=>{
+            data.insert("front_text".into(),sign_data(front));
+            data.insert("back_text".into(),sign_data(back));
+            data.insert("is_waxed".into(),Tag::Byte(i8::from(*waxed)));
         }
     }
     (data,omitted)
@@ -391,7 +431,7 @@ fn advance(s:&mut Session,host:&mut dyn ServerHost) {
                 msg.push_str(&format!(" · Superponer · {} reemplazos · {} protegidos",task.replaced,task.protected));
             }
             if task.loaded+task.omitted>0 && task.op==Operation::Place {
-                msg.push_str(&format!(" · Objetos y botín · {} cargados · {} omitidos",task.loaded,task.omitted));
+                msg.push_str(&format!(" · Datos de bloques · {} cargados · {} omitidos",task.loaded,task.omitted));
             }
             if task.actor_count+task.actor_skipped>0 {
                 msg.push_str(&format!(" · {} entidades · {} omitidas",task.actor_count,task.actor_skipped));
@@ -559,5 +599,19 @@ mod tests {
         let (data,skipped)=cargo_data(&loot,|_|None,|_|true);
         assert_eq!(skipped,0);
         assert_eq!(data.get(&"LootTableSeed".into()),Some(&mod_api::Tag::Long(-22)));
+    }
+
+    #[test]
+    fn typed_machine_and_sign_metadata() {
+        let (data,loss)=cargo_data(&Cargo::Crafter{disabled:511,items:vec![]},|_|None,|_|false);
+        assert_eq!(loss,0);
+        assert_eq!(data.get(&"disabled_slots".into()),Some(&mod_api::Tag::IntArray((0..9).collect())));
+        let (data,loss)=cargo_data(&Cargo::Comparator(9),|_|None,|_|false);
+        assert_eq!(loss,0);
+        assert_eq!(data.get(&"OutputSignal".into()),Some(&mod_api::Tag::Int(9)));
+        let side=crate::blueprint::SignSide::default();
+        let (data,loss)=cargo_data(&Cargo::Sign{front:side.clone(),back:side,waxed:true},|_|None,|_|false);
+        assert_eq!(loss,0);
+        assert_eq!(data.get(&"is_waxed".into()),Some(&mod_api::Tag::Byte(1)));
     }
 }

@@ -1,7 +1,7 @@
 //! Bounded Java edition NBT. Import only the portable subset of entity data.
 use std::{collections::BTreeMap,io::{Read,Write}};
 use flate2::{bufread::GzDecoder,write::GzEncoder,Compression};
-use crate::blueprint::{Actor,Blueprint,Cargo,Stack,DYES,slots,volume,NAME,PARTS,FLAGS};
+use crate::blueprint::{Actor,Blueprint,Cargo,Stack,SignSide,DYES,slots,volume,NAME,PARTS,FLAGS};
 
 pub const FILE_MAX:usize=16*1024*1024;
 const DECODED:usize=64*1024*1024;
@@ -14,8 +14,8 @@ type Result<T>=std::result::Result<T,&'static str>;
 type Fields=BTreeMap<String,Tag>;
 
 enum Tag {
-    Num(i32), Long(i64), Position([i32;3]), Real(f64), Text(String), Bytes(Vec<u8>), Longs(Vec<u64>),
-    List(Vec<Tag>), Map(Fields), Other,
+    Num(i32), Long(i64), Ints(Vec<i32>), Real(f64), Text(String), Bytes(Vec<u8>), Longs(Vec<u64>),
+    List(Vec<Tag>), Map(Fields),
 }
 impl Tag {
     fn map(&self)->Result<&Fields> {if let Self::Map(m)=self {Ok(m)} else {Err(BAD)}}
@@ -41,6 +41,7 @@ pub fn default_kind(state:&str)->Option<&'static str> {
         "brewing_stand"=>"minecraft:brewing_stand",
         "water_cauldron"=>"minecraft:water_cauldron",
         "crafter"=>"minecraft:crafter",
+        "comparator"=>"minecraft:comparator",
         "shulker_box"=>"minecraft:shulker_box",
         name if name.ends_with("_shulker_box")=>"minecraft:shulker_box",
         name if name.ends_with("_hanging_sign")=>"minecraft:hanging_sign",
@@ -91,12 +92,34 @@ fn stack(t:&Tag,capacity:u8)->Option<Stack> {
     s.valid(capacity).then_some(s)
 }
 
+// Portable literal text only, without arbitrary component compounds, click
+// events, selectors, or commands from schematic NBT.
+fn sign_side(m:&Fields)->Option<SignSide>{
+    if !m.keys().all(|k|matches!(k.as_str(),"messages"|"color"|"has_glowing_text")){return None;}
+    let Tag::List(v)=m.get("messages")? else{return None};
+    if v.len()!=4{return None;}
+    let mut side=SignSide::default();
+    for (line,t) in side.lines.iter_mut().zip(v){
+        let text=t.text().ok()?;
+        if text.trim_start().starts_with(['{','[','"']) {return None;}
+        *line=text.to_owned();
+    }
+    if let Some(v)=m.get("color"){side.dye=DYES.iter().position(|&d|v.text()==Ok(d))? as u8;}
+    if let Some(v)=m.get("has_glowing_text"){side.glow=match v.num().ok()?{0=>false,1=>true,_=>return None};}
+    side.valid().then_some(side)
+}
+
 fn inventory(tile:&Fields,state:&str)->Result<(Option<Cargo>,usize)> {
     let mut items=BTreeMap::new();
     let mut ignored=0usize;
     let mut loot=None;
     let mut seed=None;
     let mut special=false;
+    let block=state.split('[').next().unwrap_or("");
+    let mut signal=None;
+    let mut disabled=None;
+    let mut sign=[None,None];
+    let mut waxed=false;
     let nested=tile.get("Data").map(Tag::map).transpose()?;
     let fields=tile.iter().filter(|(k,_)|!matches!(k.as_str(),"id"|"Id"|"x"|"y"|"z"|"Pos"|"Data"));
     for (k,v) in fields.chain(nested.into_iter().flatten()) {
@@ -111,6 +134,18 @@ fn inventory(tile:&Fields,state:&str)->Result<(Option<Cargo>,usize)> {
             ("LootTable"|"loot_table",Tag::Text(id)) if loot.is_none()=>loot=Some(id.clone()),
             ("LootTableSeed"|"loot_table_seed",Tag::Long(n)) if seed.is_none()=>seed=Some(*n),
             ("LootTableSeed"|"loot_table_seed",Tag::Num(n)) if seed.is_none()=>seed=Some(i64::from(*n)),
+            ("OutputSignal",Tag::Num(n)) if block=="minecraft:comparator" && (0..=15).contains(n)=>signal=Some(*n as u8),
+            ("disabled_slots",Tag::Ints(v)) if block=="minecraft:crafter" && v.iter().all(|n|(0..9).contains(n))=>{
+                disabled=Some(v.iter().fold(0u16,|mask,&slot|mask|(1u16<<slot)));
+            }
+            ("crafting_ticks_remaining"|"triggered",Tag::Num(0)) if block=="minecraft:crafter"=>{},
+            ("front_text"|"back_text",Tag::Map(m)) if block.ends_with("_sign")=>{
+                match sign_side(m){
+                    Some(side)=>sign[usize::from(k=="back_text")]=Some(side),
+                    None=>special=true,
+                }
+            }
+            ("is_waxed",Tag::Num(n @ (0|1))) if block.ends_with("_sign")=>waxed=*n==1,
             _ if empty_field(k,v).is_ok()=>{},
             _=>special=true,
         }
@@ -121,6 +156,20 @@ fn inventory(tile:&Fields,state:&str)->Result<(Option<Cargo>,usize)> {
         if items.is_empty() && cargo.valid(state){return Ok((Some(cargo),ignored));}
         ignored+=1;
     } else if seed.is_some(){ignored+=1;}
+    if let Some(value)=signal {return Ok((Some(Cargo::Comparator(value)),ignored));}
+    if let Some(mut mask)=disabled {
+        // Vanilla rejects a disabled slot containing an item. Preserve the item
+        // and report a contradictory mask instead of silently deleting contents.
+        for &slot in items.keys() {if mask&(1u16<<slot)!=0{mask&=!(1u16<<slot);ignored+=1;}}
+        return Ok((Some(Cargo::Crafter{disabled:mask,items:items.into_values().collect()}),ignored));
+    }
+    if sign.iter().any(Option::is_some) || waxed {
+        let [front,back]=sign.map(|s|s.unwrap_or_default());
+        let blank=SignSide::default();
+        if front!=blank || back!=blank || waxed {
+            return Ok((Some(Cargo::Sign{front,back,waxed}),ignored));
+        }
+    }
     let cargo=(!items.is_empty()).then(||Cargo::Items(items.into_values().collect()));
     Ok((cargo,ignored))
 }
@@ -149,7 +198,7 @@ fn check_tiles(m:&Fields,clip:&mut Blueprint,seen:&mut std::collections::HashSet
             let tile=t.map()?;
             let id=tile.get("id").or_else(||tile.get("Id")).ok_or(EXTRA)?.text()?;
             let pos=match tile.get("Pos") {
-                Some(Tag::Position(p))=>*p,
+                Some(Tag::Ints(p))=>p.as_slice().try_into().map_err(|_|MISMATCH)?,
                 None=>[get(tile,"x")?.num()?,get(tile,"y")?.num()?,get(tile,"z")?.num()?],
                 _=>return Err(MISMATCH),
             };
@@ -213,9 +262,11 @@ impl<'a> Reader<'a> {
                 }
                 Tag::Map(m)
             }
-            11=>match self.len()? {
-                3=>Tag::Position([self.int()?,self.int()?,self.int()?]),
-                n=>{self.take(n.checked_mul(4).ok_or(BAD)?)?;Tag::Other}
+            11=>{
+                let n=self.len()?;
+                let v=self.take(n.checked_mul(4).ok_or(BAD)?)?.chunks_exact(4)
+                    .map(|b|i32::from_be_bytes(b.try_into().unwrap())).collect();
+                Tag::Ints(v)
             }
             12=>{
                 let n=self.len()?;
@@ -377,6 +428,20 @@ fn string(out:&mut Vec<u8>,s:&str) {
 }
 fn tag(out:&mut Vec<u8>,t:u8,key:&str) {out.push(t);string(out,key);}
 fn int(out:&mut Vec<u8>,key:&str,n:i32) {tag(out,3,key);out.extend_from_slice(&n.to_be_bytes());}
+fn encode_stacks(out:&mut Vec<u8>,items:&[Stack]){
+    tag(out,9,"Items");out.push(10);out.extend((items.len() as i32).to_be_bytes());
+    for s in items {
+        tag(out,1,"Slot");out.push(s.slot);
+        tag(out,8,"id");string(out,&s.id);
+        int(out,"count",i32::from(s.count));out.push(0);
+    }
+}
+fn encode_sign_side(out:&mut Vec<u8>,key:&str,s:&SignSide){
+    tag(out,10,key);
+    tag(out,9,"messages");out.extend([8,0,0,0,4]);for l in &s.lines{string(out,l);}
+    tag(out,8,"color");string(out,DYES[usize::from(s.dye)]);
+    tag(out,1,"has_glowing_text");out.push(u8::from(s.glow));out.push(0);
+}
 pub fn encode(clip:&Blueprint,version:i32)->Result<Vec<u8>> {
     let mut out=Vec::new();
     tag(&mut out,10,"");
@@ -420,13 +485,16 @@ pub fn encode(clip:&Blueprint,version:i32)->Result<Vec<u8>> {
                     tag(&mut out,8,"LootTable");string(&mut out,id);
                     tag(&mut out,4,"LootTableSeed");out.extend(seed.to_be_bytes());
                 }
-                Some(Cargo::Items(items))=>{
-                    tag(&mut out,9,"Items");out.push(10);out.extend((items.len() as i32).to_be_bytes());
-                    for s in items {
-                        tag(&mut out,1,"Slot");out.push(s.slot);
-                        tag(&mut out,8,"id");string(&mut out,&s.id);
-                        int(&mut out,"count",i32::from(s.count));out.push(0);
-                    }
+                Some(Cargo::Items(items))=>encode_stacks(&mut out,items),
+                Some(Cargo::Comparator(value))=>int(&mut out,"OutputSignal",i32::from(*value)),
+                Some(Cargo::Crafter{disabled,items})=>{
+                    encode_stacks(&mut out,items);
+                    tag(&mut out,11,"disabled_slots");out.extend(disabled.count_ones().to_be_bytes());
+                    for slot in 0i32..9 {if disabled&(1u16<<slot)!=0{out.extend(slot.to_be_bytes());}}
+                }
+                Some(Cargo::Sign{front,back,waxed})=>{
+                    encode_sign_side(&mut out,"front_text",front);encode_sign_side(&mut out,"back_text",back);
+                    tag(&mut out,1,"is_waxed");out.push(u8::from(*waxed));
                 }
                 None=>{},
             }
@@ -716,5 +784,44 @@ mod tests {
             assert_eq!(c.contents(pose),received.contents(crate::scene::Pose::new([0;3],0,false).unwrap()));
             assert_eq!(decode(&encode(&received,5023).unwrap(),false).unwrap(),rotated);
         }}
+    }
+
+    #[test]
+    fn redstone_crafter_literal_sign_roundtrip(){
+        let mut c=Blueprint::new([3,1,1],vec!["minecraft:comparator".into(),"minecraft:crafter".into(),
+            "minecraft:oak_wall_sign".into()],vec![1,2,3]).unwrap();
+        c.cargo.insert(0,Cargo::Comparator(9));
+        c.cargo.insert(1,Cargo::Crafter{disabled:511,items:vec![]});
+        let front=SignSide{lines:["Storage".into(),"Iron".into(),"".into(),"".into()],dye:15,glow:true};
+        c.cargo.insert(2,Cargo::Sign{front,back:SignSide::default(),waxed:true});
+        for turn in 0..4 {for mirror in [false,true]{
+            let p=crate::scene::Pose::new([0;3],turn,mirror).unwrap();
+            let v=c.oriented(p,c.palette.clone()).unwrap();
+            let wire=Blueprint::unpack(&v.pack()).unwrap();
+            assert_eq!(wire,v);
+            assert_eq!(decode(&encode(&wire,5136).unwrap(),false).unwrap(),v);
+        }}
+        for invalid in [Cargo::Comparator(16),Cargo::Crafter{disabled:511,items:vec![]}] {
+            let mut bad=c.clone();bad.cargo.insert(0,invalid);
+            assert!(Blueprint::unpack(&bad.pack()).is_err());
+        }
+        let mut bad=c.clone();bad.cargo.insert(1,Cargo::Crafter{disabled:1,items:vec![
+            Stack{slot:0,count:1,id:"minecraft:iron_ingot".into()}]});
+        assert!(Blueprint::unpack(&bad.pack()).is_err());
+        let mut side=SignSide::default();side.lines[0]=" [unsafe component]".into();
+        assert!(!side.valid());
+    }
+    #[test]
+    fn disabled_slot_conflicts_preserve_stack_and_count_a_warning(){
+        let fields=Fields::from([
+            ("disabled_slots".into(),Tag::Ints(vec![0,2,8])),
+            ("Items".into(),Tag::List(vec![Tag::Map(Fields::from([
+                ("Slot".into(),Tag::Num(2)),("count".into(),Tag::Num(1)),
+                ("id".into(),Tag::Text("minecraft:iron_ingot".into()))]))])),
+        ]);
+        let (data,ignored)=inventory(&fields,"minecraft:crafter").unwrap();
+        assert_eq!(ignored,1);
+        assert_eq!(data,Some(Cargo::Crafter{disabled:257,items:vec![
+            Stack{slot:2,count:1,id:"minecraft:iron_ingot".into()}]}));
     }
 }

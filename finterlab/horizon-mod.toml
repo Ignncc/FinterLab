@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.7.0"
-description = "Superposición · Combina planos e importa objetos y botín."
+version = "0.7.1"
+description = "Superposición · Importa redstone, crafters y carteles simples."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

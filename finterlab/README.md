@@ -1,8 +1,8 @@
-# FinterLab 0.7.0 · Superposición
+# FinterLab 0.7.1 · Superposición
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y colocar el plano con los controles en primer plano. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.7.0.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador en creativo.
+Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.7.1.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador en creativo.
 
 ## Construir con el teclado
 
@@ -31,6 +31,7 @@ Los bloques del plano sustituyen materiales normales. Sus huecos dejan el mundo 
 
 - Abre el original en **F8 → Biblioteca → Actualizar**. Se conservan las ranuras de los objetos simples de Minecraft y las tablas de botín de cofres `minecraft:chests/…` con su semilla. La tabla se resuelve cuando el juego abre el contenedor. Una semilla cero permite resultados aleatorios.
 - La biblioteca indica si hubo omisiones al leer. Los objetos con componentes especiales, libros de atril, datos personalizados o tablas incompatibles se omiten. Al colocar se comprueban el registro local y las cantidades. El mensaje final cuenta pilas y tablas. Conserva el archivo original.
+- Los comparadores conservan su señal inicial, los crafters sus ranuras desactivadas y los carteles su texto literal, color, brillo y encerado. Las granjas y circuitos pueden requerir reactivación o comprobación dentro del juego. Se conservan los datos básicos de las entidades, sin reconstruir sus vínculos de aldeanos, camas y profesiones.
 - Al exportar un plano se guarda el contenido portátil en Sponge v3 con la orientación actual. La captura desde el mundo mediante `/flab copy` sigue restringida para contenedores. Si el contenido cambia tras colocar, se detiene el deshacer para protegerlo.
 - Con entidades, gira alrededor de Y. Los cojines de archivo conservan color y posición. Las vagonetas simples se colocan sin velocidad ni pasajeros.
 
@@ -112,7 +113,7 @@ Para importar mediante esos comandos, coloca una copia del archivo con el nombre
 - La biblioteca lista hasta 1.024 entradas por carpeta. Se recomienda una interfaz de al menos 320 × 240 píxeles de juego. Si la miniatura no está disponible, puedes usar **Ver en mundo** igualmente.
 
 - Los archivos tienen una protección de 16 MiB de entrada y 64 MiB descomprimidos. La paleta usa índices de 16 bits. El formato de salida Sponge admite hasta 32.767 por eje. Los archivos muy grandes pueden exceder la memoria o el tiempo de ejecución de Horizon.
-- Se omite el texto de los carteles. Los eventos pendientes y los materiales ausentes del registro local siguen sin admitirse.
+- Se omiten los componentes complejos de los carteles. Los eventos pendientes y los materiales ausentes del registro local siguen sin admitirse.
 - Para escaleras y otros bloques direccionales usa Y. Las inclinaciones X y Z admiten cubos simples y troncos. Si una propiedad es incompatible, vuelve a `/flab paste`.
 - El HUD indica cuántos bloques usan una representación aproximada, por ejemplo una escalera de esquina o un cubo de color para un modelo ausente. Al colocar se usa el estado registrado en Horizon.
 - Se comprueba cada destino dentro del mundo, en zona cargada y fuera del jugador. Con Superponer desactivado un bloque diferente detiene la operación. Los que ya coinciden quedan fuera del historial. Solo edita el dueño en creativo sin otros jugadores. Hay ocho pasos de historial en la sesión. Las modificaciones manuales posteriores se respetan al deshacer.
