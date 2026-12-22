@@ -185,7 +185,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel)->(Vec<(Rect,Click)>,
     u.fill([x,y,w,1.],0xffa583f1);
     u.cube(x+14.,y+7.,7.);
     u.text("FinterLab",x+27.,y+11.,PAPER);
-    if w>=350. {u.text("0.5.0",x+83.,y+11.,MUTED);}
+    if w>=350. {u.text(env!("CARGO_PKG_VERSION"),x+83.,y+11.,MUTED);}
     u.button([right-180.,y+6.,74.,18.],"Biblioteca",Files,if p.active{TILE}else{ACTIVE});
     u.button([right-103.,y+6.,73.,18.],"Plano actual",Active,if p.active{ACTIVE}else{TILE});
     u.button([right-24.,y+6.,18.,18.],"×",Close,TILE);

@@ -41,7 +41,7 @@ struct Job {
     packet:Packet,
     paused:bool,
 }
-struct Session {owner:u128,history:Journal,job:Option<Job>,partial:Option<Packet>}
+struct Session {owner:u128,history:Journal,job:Option<Job>,partial:Option<(Packet,usize)>}
 static SESSION:Mutex<Option<Session>>=Mutex::new(None);
 static UPLOAD:Mutex<Option<(Packet,usize)>>=Mutex::new(None);
 static UP:Mutex<Option<ToServer<Packet>>>=Mutex::new(None);
@@ -130,7 +130,7 @@ pub fn pump(host:&mut dyn ClientHost) {
     }
     *UPLOAD.lock().unwrap_or_else(|e|e.into_inner())=Some((p,at));
 }
-fn assemble(partial:&mut Option<Packet>,mut p:Packet)->Result<Option<Packet>,&'static str>{
+fn assemble(partial:&mut Option<(Packet,usize)>,mut p:Packet)->Result<Option<Packet>,&'static str>{
     const BAD:&str="Transferencia interrumpida. Vuelve a enviar el plano.";
     if p.code!=FRAGMENT{*partial=None;return Ok(Some(p));}
     if p.data.len()<=9 || p.data.len()>CHUNK+9 {return Err(BAD);}
@@ -140,20 +140,21 @@ fn assemble(partial:&mut Option<Packet>,mut p:Packet)->Result<Option<Packet>,&'s
     let total=u32::from_le_bytes(p.data[5..9].try_into().unwrap()) as usize;
     let payload=std::mem::take(&mut p.data);
     let mut whole=if at==0 {p} else {
-        let last=partial.take().ok_or(BAD)?;
+        let (last,declared)=partial.take().ok_or(BAD)?;
         if p.serial!=last.serial || p.dimension!=last.dimension || p.pose()!=last.pose() ||
-            last.code!=p.code || last.data.len()!=at || last.data.capacity()<total {return Err(BAD);}
+            last.code!=p.code || last.data.len()!=at || declared!=total {return Err(BAD);}
         last
     };
     if at==0 {
         if total<=CHUNK || total>isize::MAX as usize{return Err(BAD);}
-        whole.data.try_reserve_exact(total).map_err(|_|BAD)?;
+        *partial=None;
     }
     let end=at.checked_add(payload.len()-9).ok_or(BAD)?;
     if end>total || (end<total && payload.len()!=CHUNK+9) {return Err(BAD);}
+    whole.data.try_reserve(payload.len()-9).map_err(|_|BAD)?;
     whole.data.extend(&payload[9..]);
     if end==total { *partial=None;Ok(Some(whole)) }
-    else {*partial=Some(whole);Ok(None)}
+    else {*partial=Some((whole,total));Ok(None)}
 }
 pub fn logout(id:u128) {
     let mut storage=SESSION.lock().unwrap_or_else(|e|e.into_inner());
@@ -206,7 +207,7 @@ fn permitted(owner:bool, creative:bool, players:usize)->bool {
 
 fn spawn_data(a:&Actor)->mod_api::Compound {
     use mod_api::{Tag,Compound};
-    let floats=|v:&[f32]|Tag::List(v.iter().copied().map(Tag::Float).collect());
+    let floats=|v:&[f32]|Tag::List(v.iter().map(|v|Tag::Float(v.to_bits())).collect());
     let mut nbt=Compound::new();
     nbt.insert("Rotation".into(),floats(&a.rot));
     for (i,&key) in FLAGS.iter().enumerate() {
@@ -408,11 +409,25 @@ mod tests {
     }
 
     #[test]
+    fn actor_rotation_uses_raw_nbt_float_bits() {
+        let a=Actor{kind:"minecraft:armor_stand".into(),pos:[0.;3],rot:[-12.5,1.25],flags:2,pose:None};
+        let nbt=spawn_data(&a);
+        let Some(mod_api::Tag::List(angles))=nbt.values().find(|v|matches!(v,mod_api::Tag::List(_))) else {panic!()};
+        assert_eq!(angles.len(),2);
+        for (angle,v) in angles.iter().zip(a.rot){
+            assert!(matches!(angle,mod_api::Tag::Float(bits) if *bits==v.to_bits()));
+        }
+    }
+    #[test]
     fn fragmented_build_rejects_missing_or_mixed_parts() {
         let c=Blueprint::new([100,20,10],vec!["minecraft:stone".into()],vec![1;20000]).unwrap();
         let mut p=Packet{code:PLACE,serial:5,dimension:"minecraft:overworld".into(),x:0,y:0,z:0,turn:0,mirrored:false,data:c.pack()};
         let mut pending=None;
         assert!(assemble(&mut pending,fragment(&p,CHUNK)).is_err());
+        assert!(assemble(&mut pending,fragment(&p,0)).unwrap().is_none());
+        let mut wrong=fragment(&p,CHUNK);
+        wrong.data[5..9].copy_from_slice(&(24000u32).to_le_bytes());
+        assert!(assemble(&mut pending,wrong).is_err());
         assert!(assemble(&mut pending,fragment(&p,0)).unwrap().is_none());
         p.serial+=1;
         assert!(assemble(&mut pending,fragment(&p,CHUNK)).is_err());

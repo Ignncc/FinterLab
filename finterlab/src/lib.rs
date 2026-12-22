@@ -517,7 +517,9 @@ impl Hooks for FinterLab {
             if report.failed() {"FinterLab · /flab status".to_string()}
             else if let Some(spin)=scene.and_then(|s|s.spin) {
                 format!("{}  {:+}°",AXES[spin.hit.axis],if spin.moved {(spin.steps%4)*90} else {90})
-            } else {format!("FinterLab · {}",mode.label())}
+            } else if omitted>0 {format!("FinterLab · {actors} ent. · {omitted} omitidas")}
+            else if report.sampled>0 {format!("Vista reducida · {expected} bloques")}
+            else {format!("FinterLab · {}",mode.label())}
         } else {line};
         let w=draw.text_width(&line)+14.0;
         let x=((width-w)*0.5).floor().max(0.0);
