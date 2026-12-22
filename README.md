@@ -32,7 +32,7 @@ Los bloques del plano sustituyen materiales normales. Sus huecos dejan el mundo 
 - Abre el original en **F8 → Biblioteca → Actualizar**. Se conservan las ranuras de los objetos simples de Minecraft y las tablas de botín de cofres `minecraft:chests/…` con su semilla. La tabla se resuelve cuando el juego abre el contenedor. Una semilla cero permite resultados aleatorios.
 - La biblioteca indica si hubo omisiones al leer. Los objetos con componentes especiales, libros de atril, datos personalizados o tablas incompatibles se omiten. Al colocar se comprueban el registro local y las cantidades. El mensaje final cuenta pilas y tablas. Conserva el archivo original.
 - Al exportar un plano se guarda el contenido portátil en Sponge v3 con la orientación actual. La captura desde el mundo mediante `/flab copy` sigue restringida para contenedores. Si el contenido cambia tras colocar, se detiene el deshacer para protegerlo.
-- Con entidades, gira alrededor de Y. Las vagonetas simples se colocan sin velocidad ni pasajeros.
+- Con entidades, gira alrededor de Y. Los cojines de archivo conservan color y posición. Las vagonetas simples se colocan sin velocidad ni pasajeros.
 
 ## Construcciones grandes
 
@@ -46,7 +46,7 @@ Si el holograma excede el presupuesto de dibujo de Horizon, el HUD muestra **Vis
 
 - `/flab copy`, los archivos Sponge y Litematica aceptan soportes para armadura, animales como vacas, cerdos y ovejas, aldeanos y varios otros mobs. La posición de los pies debe quedar dentro de la selección. Los marcadores dorados indican las posiciones de hasta 128 entidades en la vista previa.
 - Gira en **Y** o refleja en X o Z. Se conserva la posición relativa, la orientación y, en los soportes, la pose y las opciones básicas de brazos, tamaño, base y marcador. El historial retira por UUID solo las entidades que creó la operación y que siguen cargadas. Rehacer crea copias nuevas en sus posiciones iniciales.
-- Se copian solo los datos básicos. No se transfieren equipo, inventarios, variantes, nombres, pasajeros, enlaces ni NBT arbitrario. Jugadores, cuadros, marcos, vehículos salvo vagonetas simples y tipos no admitidos quedan fuera. Revisa el contador de omitidas. Al volver a colocar la misma copia, sus entidades se crean otra vez.
+- Se copian solo los datos básicos. No se transfieren equipo, inventarios, variantes, nombres, pasajeros, enlaces ni NBT arbitrario. Jugadores, cuadros, marcos, cojines capturados directamente del mundo, vehículos salvo vagonetas simples y tipos no admitidos quedan fuera. Revisa el contador de omitidas. Al volver a colocar la misma copia, sus entidades se crean otra vez.
 - Antes de usar un plano en una construcción importante, verifica en una copia del mundo una rotación, la colocación, Ctrl+Z y Ctrl+Y. Comprueba que las entidades originales permanezcan en su sitio.
 
 ## Rendimiento

@@ -48,7 +48,7 @@ static UP:Mutex<Option<ToServer<Packet>>>=Mutex::new(None);
 static DOWN:Mutex<Option<ToClient<Packet>>>=Mutex::new(None);
 
 pub fn register(r:&mut dyn Registrar, state:Arc<Mutex<State>>) {
-    let (up,down)=r.payload_handlers().registrar("5").optional().play_bidirectional_typed(
+    let (up,down)=r.payload_handlers().registrar("6").optional().play_bidirectional_typed(
         PayloadId("finterlab:arch".into()), receive,
         move |packet:Packet,cx:&mut dyn IPayloadContext|{
             let Ok(host)=cx.client_host() else {return Ok(());};
@@ -292,6 +292,10 @@ fn spawn_data(a:&Actor)->mod_api::Compound {
     use mod_api::{Tag,Compound};
     let floats=|v:&[f32]|Tag::List(v.iter().map(|v|Tag::Float(v.to_bits())).collect());
     let mut nbt=Compound::new();
+    if let Some(dye)=a.dye {
+        nbt.insert("color".into(),Tag::String(crate::blueprint::DYES[usize::from(dye)].into()));
+        nbt.insert("block_pos".into(),Tag::IntArray(a.pos.map(|x|x.floor() as i32).to_vec()));
+    }
     nbt.insert("Rotation".into(),floats(&a.rot));
     for (i,&key) in FLAGS.iter().enumerate() {
         if a.flags&(1<<i)!=0 {nbt.insert(key.into(),Tag::Byte(1));}
@@ -505,7 +509,7 @@ mod tests {
 
     #[test]
     fn actor_rotation_uses_raw_nbt_float_bits() {
-        let a=Actor{kind:"minecraft:armor_stand".into(),pos:[0.;3],rot:[-12.5,1.25],flags:2,pose:None};
+        let a=Actor{kind:"minecraft:armor_stand".into(),pos:[0.;3],rot:[-12.5,1.25],flags:2,dye:None,pose:None};
         let nbt=spawn_data(&a);
         let Some(mod_api::Tag::List(angles))=nbt.values().find(|v|matches!(v,mod_api::Tag::List(_))) else {panic!()};
         assert_eq!(angles.len(),2);

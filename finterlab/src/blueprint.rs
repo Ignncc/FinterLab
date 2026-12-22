@@ -7,6 +7,8 @@ pub const NAME:usize=512;
 pub const LIMIT:&str="Dimensiones no válidas o memoria insuficiente para el plano.";
 pub type Error=&'static str;
 pub type Cell=u16;
+pub const DYES:[&str;16]=["white","orange","magenta","light_blue","yellow","lime","pink","gray",
+    "light_gray","cyan","purple","blue","brown","green","red","black"];
 pub const FLAGS:[&str;8]=["Small","ShowArms","NoBasePlate","Marker","NoGravity","Invisible","NoAI","Silent"];
 pub const PARTS:[&str;6]=["Head","Body","LeftArm","RightArm","LeftLeg","RightLeg"];
 
@@ -40,14 +42,15 @@ pub struct Actor {
     pub pos:[f64;3],
     pub rot:[f32;2],
     pub flags:u8,
+    pub dye:Option<u8>,
     pub pose:Option<[[f32;3];6]>,
 }
 impl Actor {
-    // Only spawn portable living types with known behavior. Ignore game UUIDs,
+    // Only spawn portable types with known behavior. Ignore game UUIDs,
     // passengers, equipment, inventories and command-bearing fields.
     pub fn supported(kind:&str)->bool {
         matches!(kind.strip_prefix("minecraft:").unwrap_or(""),
-            "armor_stand"|"minecart"|"villager"|"wandering_trader"|"iron_golem"|"snow_golem"|
+            "armor_stand"|"minecart"|"cushion"|"villager"|"wandering_trader"|"iron_golem"|"snow_golem"|
             "cow"|"pig"|"chicken"|"sheep"|"cat"|"wolf"|"rabbit"|"horse"|"donkey"|"mule"|
             "llama"|"camel"|"parrot"|"bee"|"fox"|"goat"|"mooshroom"|"panda"|"polar_bear"|
             "allay"|"bat"|"ocelot"|"sniffer"|"armadillo"|"frog"|"turtle"|"axolotl"|
@@ -56,7 +59,9 @@ impl Actor {
             "witch"|"pillager"|"piglin"|"zombified_piglin"|"wither_skeleton"|"slime")
     }
     pub fn valid(&self,span:Pos)->bool {
-        Self::supported(&self.kind) && self.rot.iter().all(|r|r.is_finite()) &&
+        Self::supported(&self.kind) &&
+        (self.kind=="minecraft:cushion")==self.dye.is_some() &&
+        self.dye.is_none_or(|d|usize::from(d)<DYES.len()) && self.rot.iter().all(|r|r.is_finite()) &&
         (0..3).all(|i|(0.0..=span[i] as f64).contains(&self.pos[i])) &&
         self.pose.as_ref().is_none_or(|p|self.kind=="minecraft:armor_stand" && p.iter().flatten().all(|v|v.is_finite()))
     }
@@ -196,13 +201,23 @@ impl Blueprint {
         out.ignored=self.ignored;
         for (&i,cargo) in &self.cargo {
             let pos=local_pose.remap(local(self.span,i));
-            out.cargo.insert(index(size,pos),cargo.clone());
+            out.cargo.insert(index(size,pos),self.facing_cargo(i,cargo,p.mirrored));
         }
         Ok(out)
     }
+    fn facing_cargo(&self,i:usize,cargo:&Cargo,mirror:bool)->Cargo {
+        let mut out=cargo.clone();
+        if mirror && self.palette[self.data[i] as usize-1].split('[').next().unwrap_or("").ends_with("_shelf") {
+            if let Cargo::Items(v)=&mut out {
+                for item in v.iter_mut(){item.slot=2-item.slot;}
+                v.reverse();
+            }
+        }
+        out
+    }
     pub fn contents(&self,pose:Pose)->std::collections::BTreeMap<Pos,Cargo>{
         let p=pose.with_span(self.span);
-        self.cargo.iter().map(|(&i,c)|(p.remap(local(self.span,i)),c.clone())).collect()
+        self.cargo.iter().map(|(&i,c)|(p.remap(local(self.span,i)),self.facing_cargo(i,c,p.mirrored))).collect()
     }
     pub fn cargo_notice(&self)->String {
         if self.ignored==0 && self.cargo.is_empty(){return String::new();}
@@ -226,6 +241,7 @@ impl Blueprint {
             buf.push(a.kind.len() as u8);buf.extend(a.kind.as_bytes());
             for x in a.pos {buf.extend(x.to_le_bytes());}
             for x in a.rot {buf.extend(x.to_le_bytes());}
+            if let Some(d)=a.dye {buf.push(d);}
             buf.push(a.flags);buf.push(a.pose.is_some() as u8);
             if let Some(parts)=a.pose {for f in parts.into_iter().flatten(){buf.extend(f.to_le_bytes());}}
         }
@@ -268,6 +284,7 @@ impl Blueprint {
             let kind=std::str::from_utf8(take(&mut bytes,n)?).map_err(|_|BAD)?.to_owned();
             let pos=[num!(f64),num!(f64),num!(f64)];
             let rot=[num!(f32),num!(f32)];
+            let dye=if kind=="minecraft:cushion"{Some(num!(u8))}else{None};
             let flags=num!(u8);
             let pose=match num!(u8) {
                 0=>None,1=>{
@@ -277,7 +294,7 @@ impl Blueprint {
                 }
                 _=>return Err(BAD),
             };
-            actors.push(Actor{kind,pos,rot,flags,pose});
+            actors.push(Actor{kind,pos,rot,flags,pose,dye});
         }
         let mut cargo=CargoMap::new();
         let n=num!(u32) as usize;

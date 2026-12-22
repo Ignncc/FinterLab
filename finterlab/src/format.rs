@@ -1,7 +1,7 @@
 //! Bounded Java edition NBT. Import only the portable subset of entity data.
 use std::{collections::BTreeMap,io::{Read,Write}};
 use flate2::{bufread::GzDecoder,write::GzEncoder,Compression};
-use crate::blueprint::{Actor,Blueprint,Cargo,Stack,slots,volume,NAME,PARTS,FLAGS};
+use crate::blueprint::{Actor,Blueprint,Cargo,Stack,DYES,slots,volume,NAME,PARTS,FLAGS};
 
 pub const FILE_MAX:usize=16*1024*1024;
 const DECODED:usize=64*1024*1024;
@@ -39,6 +39,7 @@ pub fn default_kind(state:&str)->Option<&'static str> {
         "dropper"=>"minecraft:dropper",
         "hopper"=>"minecraft:hopper",
         "brewing_stand"=>"minecraft:brewing_stand",
+        "water_cauldron"=>"minecraft:water_cauldron",
         "crafter"=>"minecraft:crafter",
         "shulker_box"=>"minecraft:shulker_box",
         name if name.ends_with("_shulker_box")=>"minecraft:shulker_box",
@@ -53,7 +54,13 @@ pub fn default_kind(state:&str)->Option<&'static str> {
 
 fn empty_field(key:&str,value:&Tag)->Result<()> {
     match (key,value) {
-        ("Items"|"items",Tag::List(v)) if v.is_empty()=>Ok(()),
+        ("speed_multiplier",Tag::Real(1.0))|("is_waxed",Tag::Num(0))=>Ok(()),
+        ("front_text"|"back_text",Tag::Map(m)) if m.iter().all(|(k,v)|match (k.as_str(),v) {
+            ("messages",Tag::List(lines))=>lines.iter().all(|line|line.text()==Ok("")),
+            ("has_glowing_text",Tag::Num(0))=>true,
+            ("color",Tag::Text(c))=>c=="black",
+            _=>false,
+        })=>Ok(()),
         ("components"|"RecipesUsed"|"recipes_used",Tag::Map(m)) if m.is_empty()=>Ok(()),
         ("lit_total_time"|"lit_time_remaining"|"cooking_time_spent"|"CookTime"|"BurnTime"|
          "align_items_to_bottom"|"Page"|"page",Tag::Num(0))=>Ok(()),
@@ -254,7 +261,13 @@ fn actors(m:&Fields,offset:[f64;3])->Result<(Vec<Actor>,usize)> {
             }
             Some(p)
         } else {None};
-        actors.push(Actor{kind:id.to_owned(),pos,rot,flags,pose});
+        let dye=if id=="minecraft:cushion" {
+            // Position is local to the plan. Never reuse world-space block_pos.
+            let color=data.get("color").map(Tag::text).transpose()?.unwrap_or("white");
+            let Some(index)=DYES.iter().position(|&s|s==color) else{continue};
+            Some(index as u8)
+        } else {None};
+        actors.push(Actor{kind:id.to_owned(),pos,rot,flags,pose,dye});
     }
     let omitted=entries.len()-actors.len();
     Ok((actors,omitted))
@@ -432,6 +445,11 @@ pub fn encode(clip:&Blueprint,version:i32)->Result<Vec<u8>> {
         tag(&mut out,10,"Data");
         tag(&mut out,9,"Rotation");out.extend([5,0,0,0,2]);
         for x in a.rot {out.extend(x.to_be_bytes());}
+        if let Some(dye)=a.dye {
+            tag(&mut out,8,"color");string(&mut out,DYES[usize::from(dye)]);
+            tag(&mut out,11,"block_pos");out.extend(3i32.to_be_bytes());
+            for x in a.pos {out.extend((x.floor() as i32).to_be_bytes());}
+        }
         for (i,key) in FLAGS.iter().enumerate() {
             if a.flags & (1<<i)!=0 {tag(&mut out,1,key);out.push(1);}
         }
@@ -529,7 +547,7 @@ mod tests {
     }
     #[test]
     fn armor_stand_keeps_pose_position_and_rotation_without_uuid() {
-        let a=Actor{kind:"minecraft:armor_stand".into(),pos:[0.5,0.,1.25],rot:[20.,0.],flags:3,pose:Some([[1.,2.,3.];6])};
+        let a=Actor{kind:"minecraft:armor_stand".into(),pos:[0.5,0.,1.25],rot:[20.,0.],flags:3,dye:None,pose:Some([[1.,2.,3.];6])};
         let c=Blueprint::build([3,1,2],vec![],vec![0;6],vec![a],0).unwrap();
         let p=crate::scene::Pose::new([0;3],1,true).unwrap();
         let d=c.oriented(p,vec![]).unwrap();
@@ -677,5 +695,26 @@ mod tests {
         let (data,ignored)=inventory(&m,"minecraft:chest").unwrap();
         assert_eq!(ignored,4);
         assert_eq!(data,Some(Cargo::Items(vec![Stack{slot:3,id:"minecraft:stick".into(),count:5}])));
+    }
+
+    #[test]
+    fn shelf_pair_and_black_cushion_survive_all_horizontal_poses(){
+        let a=Actor{kind:"minecraft:cushion".into(),pos:[1.5,0.3125,0.5],
+            rot:[0.,0.],flags:0,dye:Some(15),pose:None};
+        let mut c=Blueprint::build([2,1,1],vec!["minecraft:mangrove_shelf".into()],vec![1,0],vec![a],0).unwrap();
+        c.cargo.insert(0,Cargo::Items(vec![
+            Stack{slot:0,count:1,id:"minecraft:iron_chain".into()},
+            Stack{slot:2,count:1,id:"minecraft:crimson_button".into()}]));
+        for turn in 0..4 {for flip in [false,true] {
+            let pose=crate::scene::Pose::new([0;3],turn,flip).unwrap();
+            let rotated=c.oriented(pose,c.palette.clone()).unwrap();
+            let received=Blueprint::unpack(&rotated.pack()).unwrap();
+            assert_eq!(received.actors[0].dye,Some(15));
+            let Cargo::Items(items)=received.cargo.values().next().unwrap() else{panic!()};
+            assert_eq!(items[0].slot,0);
+            assert_eq!(items[0].id,if flip {"minecraft:crimson_button"}else{"minecraft:iron_chain"});
+            assert_eq!(c.contents(pose),received.contents(crate::scene::Pose::new([0;3],0,false).unwrap()));
+            assert_eq!(decode(&encode(&received,5023).unwrap(),false).unwrap(),rotated);
+        }}
     }
 }

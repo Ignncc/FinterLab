@@ -68,7 +68,7 @@ impl Capture {
             if !(0..3).all(|i|(low[i]..high[i]).contains(&world[i])) {continue;}
             let Some(kind)=e.kind(host).map(|k|k.id(host)) else {continue};
             if kind=="minecraft:player" {continue;}
-            if !blueprint::Actor::supported(&kind){omitted+=1;continue;}
+            if kind=="minecraft:cushion" || !blueprint::Actor::supported(&kind){omitted+=1;continue;}
             let mut flags=0;
             if let Some(f)=e.armor_stand_flags(host) {
                 flags=u8::from(f.small)|(u8::from(f.show_arms)<<1)|(u8::from(!f.show_base_plate)<<2)|(u8::from(f.marker)<<3);
@@ -78,7 +78,7 @@ impl Capture {
             if e.is_silent(host)==Some(true){flags|=128;}
             let pose=e.armor_stand_pose(host).map(|p|[p.head,p.body,p.left_arm,p.right_arm,p.left_leg,p.right_leg]);
             let pos=std::array::from_fn(|i|world[i]-low[i]);
-            actors.push(blueprint::Actor{kind,pos,rot:e.rotation(host).unwrap_or_default(),flags,pose});
+            actors.push(blueprint::Actor{kind,pos,dye:None,rot:e.rotation(host).unwrap_or_default(),flags,pose});
         }
         Ok(Some(Blueprint::build(*span,std::mem::take(palette),std::mem::take(data),actors,omitted)?))
     }

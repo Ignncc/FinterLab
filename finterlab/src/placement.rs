@@ -525,7 +525,7 @@ mod tests {
             fn spawn(&mut self,a:&Actor)->Option<u128>{self.0+=1;self.1.insert(self.0,a.clone());Some(self.0)}
             fn remove(&mut self,id:u128)->bool{self.1.remove(&id).is_some()}
         }
-        let a=Actor{kind:"minecraft:pig".into(),pos:[0.;3],rot:[10.,0.],flags:0,pose:None};
+        let a=Actor{kind:"minecraft:pig".into(),pos:[0.;3],rot:[10.,0.],flags:0,dye:None,pose:None};
         let mut w=Entities(8,BTreeMap::from([(8,a.clone())]));
         let mut h=Journal::default();
         let mut task=Task::new(&h,Operation::Place,1,vec![],vec![a]).unwrap();
