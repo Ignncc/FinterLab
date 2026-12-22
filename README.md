@@ -1,8 +1,8 @@
-# FinterLab 0.6.1 · Interiores
+# FinterLab 0.7.0 · Superposición
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y colocar el plano con los controles en primer plano. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.6.1.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador en creativo.
+Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.7.0.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador en creativo.
 
 ## Construir con el teclado
 
@@ -19,16 +19,20 @@ Abre una copia o carga un archivo con **F8 → Biblioteca → Ver en mundo**. Si
 
 R y V conservan la posición, el giro y los reflejos. Suelta el ratón antes de cambiar de herramienta. Mantener pulsada una tecla no repite la acción. Escribir en el chat o en un menú deja los atajos del mundo en pausa. Puedes cambiar los cinco atajos en **Opciones → Controles → FinterLab**. Usa teclas del teclado distintas entre sí y evita F8, que abre la biblioteca.
 
-**Enter coloca sin una segunda confirmación** y hace las mismas comprobaciones que `/flab place`. Para revisar el destino antes de colocar, usa `/flab check`. Una obstrucción marca el primer conflicto y conserva la vista. Para revertir la colocación usa `/flab undo`. La opción de colocar desde la biblioteca mantiene su confirmación.
+**Enter coloca sin una segunda confirmación** y hace las mismas comprobaciones que `/flab place`. Para revisar el destino antes de colocar, usa `/flab check`. En el modo normal una obstrucción marca el primer conflicto y conserva la vista. Para revertir la colocación usa `/flab undo`. La opción de colocar desde la biblioteca mantiene su confirmación.
 
-## Interiores de Litematica y Sponge
+## Combinar construcciones
 
-Carga el archivo original en **F8 → Biblioteca → Actualizar**. El importador ya acepta registros de mobiliario vacío. Conserva la orientación, las dos mitades de una cama o cofre doble y los estados de las estanterías. También admite la vagoneta simple junto a los mobs básicos.
+Abre un plano y pulsa **Ver en mundo**. En **F8 → Plano actual** pulsa **Superponer** o escribe `/flab overlay on`. El indicador se vuelve dorado. Usa `/flab check` para anticipar los reemplazos y **Enter** para colocar. **Ctrl+Z** restaura el terreno y **Ctrl+Y** rehace la colocación.
 
-- Admite cofres normales y trampa, barriles, hornos, ahumadores, altos hornos, estantes, camas, atriles sin libro, tolvas, dispensadores y soltadores con datos predeterminados. El juego crea los bloques vacíos a partir de sus estados.
-- Si el plano tiene botín, objetos, libros, datos especiales o eventos pendientes, verás un aviso. Exporta una copia sin esos contenidos si quieres usarla. Conserva el original. La copia de contenedores desde el mundo mediante `/flab copy` sigue restringida.
-- Si cambió el contenido de un bloque después de la colocación, Ctrl+Z detiene la operación. Revisa la posición indicada y devuelve el contenido a su estado anterior para reintentar.
-- Con entidades, gira alrededor de Y. Las vagonetas se colocan en sus posiciones iniciales sin velocidad ni pasajeros. Los modelos de la vista previa pueden ser aproximados.
+Los bloques del plano sustituyen materiales normales. Sus huecos dejan el mundo intacto. Se respetan los cofres y los demás bloques que ya tienen datos en el destino, incluso si están vacíos. Los bloques idénticos se conservan. El modo se desactiva al cerrar el holograma, cargar otro plano o usar `/flab overlay off`.
+
+## Objetos y botín de Litematica y Sponge
+
+- Abre el original en **F8 → Biblioteca → Actualizar**. Se conservan las ranuras de los objetos simples de Minecraft y las tablas de botín de cofres `minecraft:chests/…` con su semilla. La tabla se resuelve cuando el juego abre el contenedor. Una semilla cero permite resultados aleatorios.
+- La biblioteca indica si hubo omisiones al leer. Los objetos con componentes especiales, libros de atril, datos personalizados o tablas incompatibles se omiten. Al colocar se comprueban el registro local y las cantidades. El mensaje final cuenta pilas y tablas. Conserva el archivo original.
+- Al exportar un plano se guarda el contenido portátil en Sponge v3 con la orientación actual. La captura desde el mundo mediante `/flab copy` sigue restringida para contenedores. Si el contenido cambia tras colocar, se detiene el deshacer para protegerlo.
+- Con entidades, gira alrededor de Y. Las vagonetas simples se colocan sin velocidad ni pasajeros.
 
 ## Construcciones grandes
 
@@ -56,7 +60,7 @@ La copia guarda los materiales en una paleta. Las variantes con el mismo modelo 
 3. Busca por nombre o filtra por formato. La rueda pasa de página sobre la lista. Haz clic en una carpeta para entrar o usa **<** junto al nombre para subir un nivel.
 4. Selecciona un archivo para ver la miniatura, el tamaño y la cantidad de bloques. Usa las flechas laterales o la rueda sobre la miniatura para verla desde ocho ángulos. Esto solo mueve la cámara de la ficha.
 5. Pulsa **Ver en mundo** para activar el holograma. Arrastra una flecha con el botón central para moverlo. Con **F8 → Plano actual → Anillos**, un clic central sobre el aro resaltado gira 90°.
-6. Vuelve a **Plano actual** para **Comprobar espacio**. Una vez que te guste la posición, elige **Colocar...** y luego **Confirmar**. Puedes cancelar con Esc. El menú también incluye **Deshacer** y **Rehacer**.
+6. Vuelve a **Plano actual** para **Comprobar**. Una vez que te guste la posición, elige **Colocar...** y luego **Confirmar**. Puedes cancelar con Esc. El menú también incluye **Deshacer** y **Rehacer**.
 
 ### Guardar tu propio plano
 
@@ -108,7 +112,7 @@ Para importar mediante esos comandos, coloca una copia del archivo con el nombre
 - La biblioteca lista hasta 1.024 entradas por carpeta. Se recomienda una interfaz de al menos 320 × 240 píxeles de juego. Si la miniatura no está disponible, puedes usar **Ver en mundo** igualmente.
 
 - Los archivos tienen una protección de 16 MiB de entrada y 64 MiB descomprimidos. La paleta usa índices de 16 bits. El formato de salida Sponge admite hasta 32.767 por eje. Los archivos muy grandes pueden exceder la memoria o el tiempo de ejecución de Horizon.
-- Los carteles con texto, los eventos pendientes y los materiales ausentes del registro local siguen sin admitirse.
+- Se omite el texto de los carteles. Los eventos pendientes y los materiales ausentes del registro local siguen sin admitirse.
 - Para escaleras y otros bloques direccionales usa Y. Las inclinaciones X y Z admiten cubos simples y troncos. Si una propiedad es incompatible, vuelve a `/flab paste`.
 - El HUD indica cuántos bloques usan una representación aproximada, por ejemplo una escalera de esquina o un cubo de color para un modelo ausente. Al colocar se usa el estado registrado en Horizon.
-- Se comprueba cada destino dentro del mundo, en zona cargada y fuera del jugador. Un bloque diferente detiene la operación. Los que ya coinciden quedan fuera del historial. Solo edita el dueño en creativo sin otros jugadores. Hay ocho pasos de historial en la sesión. Las modificaciones manuales posteriores se respetan al deshacer.
+- Se comprueba cada destino dentro del mundo, en zona cargada y fuera del jugador. Con Superponer desactivado un bloque diferente detiene la operación. Los que ya coinciden quedan fuera del historial. Solo edita el dueño en creativo sin otros jugadores. Hay ocho pasos de historial en la sesión. Las modificaciones manuales posteriores se respetan al deshacer.

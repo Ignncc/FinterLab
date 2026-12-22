@@ -80,6 +80,48 @@ impl Actor {
     }
 }
 
+// A portable, bounded inventory, never an arbitrary compound from a file.
+#[derive(Debug,Clone,PartialEq,Eq)]
+pub struct Stack {pub slot:u8,pub id:String,pub count:u8}
+#[derive(Debug,Clone,PartialEq,Eq)]
+pub enum Cargo {Items(Vec<Stack>),Loot(String,i64)}
+pub type CargoMap=std::collections::BTreeMap<usize,Cargo>;
+
+pub fn slots(state:&str)->u8 {
+    match state.split('[').next().unwrap_or("").strip_prefix("minecraft:").unwrap_or("") {
+        "chest"|"trapped_chest"|"barrel"|"shulker_box"=>27,
+        n if n.ends_with("_shulker_box")=>27,
+        "furnace"|"blast_furnace"|"smoker"=>3,
+        "hopper"=>5,
+        "dropper"|"dispenser"|"crafter"=>9,
+        "brewing_stand"=>5,
+        n if n.ends_with("_shelf")=>3,
+        _=>0,
+    }
+}
+fn resource(id:&str)->bool {
+    id.len()<=255 && id.strip_prefix("minecraft:").is_some_and(|s|
+        !s.is_empty() && s.split('/').all(|p| !matches!(p,""|"."|"..")) &&
+        s.bytes().all(|c|c.is_ascii_lowercase() || c.is_ascii_digit() || b"/_.-".contains(&c)))
+}
+impl Stack {
+    pub fn valid(&self,capacity:u8)->bool {
+        self.slot<capacity && (1..=99).contains(&self.count) && resource(&self.id) && self.id!="minecraft:air"
+    }
+}
+impl Cargo {
+    pub fn valid(&self,state:&str)->bool {
+        let n=slots(state);
+        match self {
+            Self::Loot(path,_)=>matches!(n,9|27) && !state.starts_with("minecraft:crafter")
+                && path.starts_with("minecraft:chests/") && resource(path),
+            Self::Items(v)=>!v.is_empty() && v.len()<=usize::from(n) &&
+                v.iter().all(|s|s.valid(n)) && v.windows(2).all(|w|w[0].slot<w[1].slot),
+        }
+    }
+    pub fn units(&self)->usize {match self {Self::Items(v)=>v.len(),Self::Loot(..)=>1}}
+}
+
 #[derive(Debug,Clone,PartialEq)]
 pub struct Blueprint {
     pub span:Pos,
@@ -88,6 +130,8 @@ pub struct Blueprint {
     pub count:usize,
     pub actors:Vec<Actor>,
     pub omitted:usize,
+    pub cargo:CargoMap,
+    pub ignored:usize,
 }
 
 impl Blueprint {
@@ -110,7 +154,7 @@ impl Blueprint {
                 return Err("Estado de bloque no válido.");
             }
         }
-        Ok(Self{span,palette,data,count,actors,omitted})
+        Ok(Self{span,palette,data,count,actors,omitted,cargo:CargoMap::new(),ignored:0})
     }
 
     // Map external palette IDs only on first use. This also deduplicates
@@ -148,10 +192,25 @@ impl Blueprint {
         let actors=self.actors.iter().map(|a|a.transform(local_pose)).collect::<Result<_,_>>()?;
         let mut data=vec![0;self.data.len()];
         for (pos,m) in self.cells(local_pose) {data[index(size,pos)]=(m+1) as Cell;}
-        Self::build(size,states,data,actors,self.omitted)
+        let mut out=Self::build(size,states,data,actors,self.omitted)?;
+        out.ignored=self.ignored;
+        for (&i,cargo) in &self.cargo {
+            let pos=local_pose.remap(local(self.span,i));
+            out.cargo.insert(index(size,pos),cargo.clone());
+        }
+        Ok(out)
+    }
+    pub fn contents(&self,pose:Pose)->std::collections::BTreeMap<Pos,Cargo>{
+        let p=pose.with_span(self.span);
+        self.cargo.iter().map(|(&i,c)|(p.remap(local(self.span,i)),c.clone())).collect()
+    }
+    pub fn cargo_notice(&self)->String {
+        if self.ignored==0 && self.cargo.is_empty(){return String::new();}
+        format!("{} contenedores con datos · {} datos omitidos",self.cargo.len(),self.ignored)
+
     }
     pub fn same_blocks(&self,other:&Self)->bool {
-        self.span==other.span && self.actors==other.actors && self.data.len()==other.data.len() &&
+        self.cargo==other.cargo && self.span==other.span && self.actors==other.actors && self.data.len()==other.data.len() &&
             self.data.iter().zip(&other.data).all(|(&a,&b)|
                 a.checked_sub(1).map(|i|&self.palette[i as usize])==b.checked_sub(1).map(|i|&other.palette[i as usize]))
     }
@@ -169,6 +228,21 @@ impl Blueprint {
             for x in a.rot {buf.extend(x.to_le_bytes());}
             buf.push(a.flags);buf.push(a.pose.is_some() as u8);
             if let Some(parts)=a.pose {for f in parts.into_iter().flatten(){buf.extend(f.to_le_bytes());}}
+        }
+        buf.extend((self.cargo.len() as u32).to_le_bytes());
+        for (&index,contents) in &self.cargo {
+            buf.extend((index as u32).to_le_bytes());
+            match contents {
+                Cargo::Items(stacks)=>{
+                    buf.push(stacks.len() as u8);
+                    for s in stacks {
+                        buf.extend([s.slot,s.count,s.id.len() as u8]);buf.extend(s.id.as_bytes());
+                    }
+                }
+                Cargo::Loot(id,seed)=>{
+                    buf.extend([0,id.len() as u8]);buf.extend(id.as_bytes());buf.extend(seed.to_le_bytes());
+                }
+            }
         }
         for &c in &self.data {buf.extend(c.to_le_bytes());}
         buf
@@ -205,9 +279,39 @@ impl Blueprint {
             };
             actors.push(Actor{kind,pos,rot,flags,pose});
         }
+        let mut cargo=CargoMap::new();
+        let n=num!(u32) as usize;
+        if n>len/2{return Err(BAD);}
+        for _ in 0..n {
+            let pos=num!(u32) as usize;
+            let count=num!(u8);
+            let payload=if count==0 {
+                let size=num!(u8) as usize;
+                let id=std::str::from_utf8(take(&mut bytes,size)?).map_err(|_|BAD)?.to_owned();
+                Cargo::Loot(id,num!(i64))
+            } else {
+                if count>27{return Err(BAD);}
+                let mut stacks=Vec::new();
+                for _ in 0..count {
+                    let slot=num!(u8);
+                    let count=num!(u8);
+                    let size=num!(u8) as usize;
+                    let id=std::str::from_utf8(take(&mut bytes,size)?).map_err(|_|BAD)?.to_owned();
+                    stacks.push(Stack{slot,count,id});
+                }
+                Cargo::Items(stacks)
+            };
+            if pos>=len/2 || cargo.insert(pos,payload).is_some(){return Err(BAD);}
+        }
         if bytes.len()!=len {return Err(BAD);}
         let data=bytes.chunks_exact(2).map(|c|Cell::from_le_bytes([c[0],c[1]])).collect();
-        Self::build(span,palette,data,actors,0)
+        let mut clip=Self::build(span,palette,data,actors,0)?;
+        for (&pos,contents) in &cargo {
+            let material=clip.data[pos].checked_sub(1).ok_or(BAD)?;
+            if !contents.valid(&clip.palette[usize::from(material)]) {return Err(BAD);}
+        }
+        clip.cargo=cargo;
+        Ok(clip)
     }
 }
 #[cfg(test)]

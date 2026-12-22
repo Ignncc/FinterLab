@@ -138,7 +138,10 @@ pub fn oriented(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Blueprint,String>
     let names=result.data.iter().map(|&i|Ok(if i==0 {"minecraft:air"} else {
         result.palette[usize::from(i)-1].as_str()
     }));
-    Blueprint::indexed(result.span,names,result.actors,result.omitted).map_err(Into::into)
+    let mut dedup=Blueprint::indexed(result.span,names,result.actors,result.omitted)?;
+    dedup.cargo=result.cargo;
+    dedup.ignored=result.ignored;
+    Ok(dedup)
 }
 
 fn path(name:&str)->Result<ConfigPath,String> {ConfigPath::new(name).map_err(|e|e.to_string())}

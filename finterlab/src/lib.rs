@@ -23,7 +23,7 @@ use mod_api::{
 use scene::{Tool, Action, Mode, Ray, Scene, AXES, MODES, CONTROLS, Operation, Pos};
 use render::{MODELS, Palette, Report};
 
-const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\nR · Anillos   V · Mover   Enter · Colocar en el mundo\nCtrl+Z · Deshacer   Ctrl+Y · Rehacer\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab check · place (coloca bloques reales) · undo · redo";
+const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\nR · Anillos   V · Mover   Enter · Colocar en el mundo\nCtrl+Z · Deshacer   Ctrl+Y · Rehacer\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab overlay on|off · Superponer bloques\n/flab check · place (coloca bloques reales) · undo · redo";
 
 fn line(message:String)->Text {
     let mut text=Text::literal(format!("FinterLab · {message}"));
@@ -41,6 +41,7 @@ struct State {
     corners:[Option<Pos>;2],
     clip:Option<Arc<blueprint::Blueprint>>,
     demo:bool,
+    overlay:bool,
     clip_name:String,
     preview:Option<Arc<render::Prepared>>,
     scene: Option<Scene>,
@@ -61,6 +62,7 @@ impl State {
     fn clear(&mut self) {
         self.invalidate();
         self.keys.suspend();
+        self.overlay=false;
         self.capture=None;
         self.mode=None;
         self.preview=None;
@@ -94,11 +96,23 @@ impl State {
         }
         match action {
             Action::Help=>return HELP.into(),
+            Action::Overlay(enabled)=>{
+                if self.mode.is_none() || self.mode==Some(Mode::Selection){return "Muestra un plano primero.".into();}
+                self.overlay=enabled;
+                self.invalidate();
+                return if enabled {"Superponer activo · Reemplaza bloques y conserva contenedores.".into()}
+                       else {"Superponer desactivado · Solo espacio libre.".into()};
+            }
             Action::Clear=>{self.clear();return "Vista previa eliminada.".into();}
             Action::Status=>{
                 let Some(mode)=self.mode else {return "Sin vista previa. Usa /flab all.".into()};
                 let mut s=format!("{} · {}",mode.label(),self.report.details());
                 if let Some(e)=self.preview.as_ref().and_then(|v|v.error.as_ref()) {s.push_str(&format!(" · {e}"));}
+                if self.overlay {s.push_str(" · Superponer activo");}
+                if let Some(c)=self.active() {
+                    let note=c.cargo_notice();
+                    if !note.is_empty(){s.push_str(&format!(" · {note}"));}
+                }
                 if let Some(scene)=self.scene {
                     let [x,y,z]=scene.min;
                     s.push_str(&format!(" · origen {x} {y} {z} · {}",scene.orientation()));
@@ -215,8 +229,10 @@ impl FinterLab {
         };
         let actors=clip.actors.len();
         let omitted=clip.omitted;
+        let note=clip.cargo_notice();
+        let details=if note.is_empty(){String::new()}else{format!(" · {note}")};
         self.show_clip(clip,name);
-        Ok(format!("Plano · {w}×{h}×{d} · {count} bloques · {actors} entidades · {omitted} omitidas · F8"))
+        Ok(format!("Plano · {w}×{h}×{d} · {count} bloques · {actors} entidades · {omitted} omitidas{details} · F8"))
     }
 
     fn show_clip(&self,clip:Arc<blueprint::Blueprint>,name:String) {
@@ -229,12 +245,12 @@ impl FinterLab {
     }
 
     fn request(&self,host:&mut dyn ClientHost,op:Operation)->Result<(),String>{
-        let (prepared,clip)={
+        let (prepared,clip,overlay)={
             let mut state=self.state();
-            (state.prepare(op),state.active().cloned())
+            (state.prepare(op),state.active().cloned(),state.overlay)
         };
         let (pose,id)=prepared?;
-        bridge::request(host,op,pose,id,clip.as_deref())
+        bridge::request(host,op,pose,id,clip.as_deref(),overlay)
     }
     fn state(&self)->MutexGuard<'_,State> {
         self.inner.lock().unwrap_or_else(|p|p.into_inner())
@@ -469,10 +485,10 @@ impl Hooks for FinterLab {
     }
 
     fn render_gui_post(&self,host:&dyn ClientHost,event:&mut RenderGuiPostEvent<'_>) {
-        let (mode,scene,report,expected,second,hints,actors,omitted)={
+        let (mode,scene,report,expected,second,hints,actors,omitted,overlay)={
             let state=self.state();
             let Some(mode)=state.mode else {return};
-            (mode,state.scene,state.report,state.expected(),state.corners[1].is_some(),state.keys.hints.clone(),state.active().map_or(0,|c|c.actors.len()),state.active().map_or(0,|c|c.omitted))
+            (mode,state.scene,state.report,state.expected(),state.corners[1].is_some(),state.keys.hints.clone(),state.active().map_or(0,|c|c.actors.len()),state.active().map_or(0,|c|c.omitted),state.overlay)
         };
         if !host.playing() || host.mod_screen()==Some(shelf::ID) {return;}
         let draw=&mut *event.draw;
@@ -513,8 +529,10 @@ impl Hooks for FinterLab {
             } else {suffix};
             format!("FinterLab  ·  {w}×{h}×{d}  ·  {}  ·  {suffix}",scene.orientation())
         } else {"FinterLab  ·  Esperando vista  ·  /flab status".to_owned()};
+        let line=if overlay {color=0xffffc48d;format!("Superponer · {line}")}else{line};
         let line=if draw.text_width(&line)+16.0>width {
-            if report.failed() {"FinterLab · /flab status".to_string()}
+            if overlay {"FinterLab · Superponer activo".into()}
+            else if report.failed() {"FinterLab · /flab status".to_string()}
             else if let Some(spin)=scene.and_then(|s|s.spin) {
                 format!("{}  {:+}°",AXES[spin.hit.axis],if spin.moved {(spin.steps%4)*90} else {90})
             } else if omitted>0 {format!("FinterLab · {actors} ent. · {omitted} omitidas")}
@@ -647,5 +665,17 @@ mod tests {
         st.demo=true;
         assert_eq!(st.expected(),scene::COUNT);
         assert!(st.clip.is_some());
+    }
+
+    #[test]
+    fn overlay_is_scoped_to_visible_preview(){
+        let mut state=State::default();
+        state.command(Action::Overlay(true));
+        assert!(!state.overlay);
+        state.command(Action::Show(Mode::All));
+        state.command(Action::Overlay(true));
+        assert!(state.overlay);
+        state.command(Action::Clear);
+        assert!(!state.overlay);
     }
 }

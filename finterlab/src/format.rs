@@ -1,13 +1,12 @@
 //! Bounded Java edition NBT. Import only the portable subset of entity data.
 use std::{collections::BTreeMap,io::{Read,Write}};
 use flate2::{bufread::GzDecoder,write::GzEncoder,Compression};
-use crate::blueprint::{Actor,Blueprint,volume,NAME,PARTS,FLAGS};
+use crate::blueprint::{Actor,Blueprint,Cargo,Stack,slots,volume,NAME,PARTS,FLAGS};
 
 pub const FILE_MAX:usize=16*1024*1024;
 const DECODED:usize=64*1024*1024;
 const BAD:&str="Archivo NBT incompleto o incompatible.";
 const EXTRA:&str="Datos especiales de bloque incompatibles. Revisa el plano original.";
-const CONTENTS:&str="Hay objetos o botín. Exporta una copia con los contenedores vacíos.";
 const TICKS:&str="Hay eventos pendientes. Espera a que se estabilice la zona y vuelve a copiar.";
 const MISMATCH:&str="Los datos de bloque no coinciden con las posiciones del plano.";
 const LARGE:&str="Archivo demasiado grande o complejo para FinterLab.";
@@ -15,7 +14,7 @@ type Result<T>=std::result::Result<T,&'static str>;
 type Fields=BTreeMap<String,Tag>;
 
 enum Tag {
-    Num(i32), Position([i32;3]), Real(f64), Text(String), Bytes(Vec<u8>), Longs(Vec<u64>),
+    Num(i32), Long(i64), Position([i32;3]), Real(f64), Text(String), Bytes(Vec<u8>), Longs(Vec<u64>),
     List(Vec<Tag>), Map(Fields), Other,
 }
 impl Tag {
@@ -39,6 +38,13 @@ pub fn default_kind(state:&str)->Option<&'static str> {
         "dispenser"=>"minecraft:dispenser",
         "dropper"=>"minecraft:dropper",
         "hopper"=>"minecraft:hopper",
+        "brewing_stand"=>"minecraft:brewing_stand",
+        "crafter"=>"minecraft:crafter",
+        "shulker_box"=>"minecraft:shulker_box",
+        name if name.ends_with("_shulker_box")=>"minecraft:shulker_box",
+        name if name.ends_with("_hanging_sign")=>"minecraft:hanging_sign",
+        name if name.ends_with("_sign")=>"minecraft:sign",
+        name if name.ends_with("_banner")=>"minecraft:banner",
         name if name.ends_with("_bed")=>"minecraft:bed",
         name if name.ends_with("_shelf")=>"minecraft:shelf",
         _=>return None,
@@ -48,7 +54,6 @@ pub fn default_kind(state:&str)->Option<&'static str> {
 fn empty_field(key:&str,value:&Tag)->Result<()> {
     match (key,value) {
         ("Items"|"items",Tag::List(v)) if v.is_empty()=>Ok(()),
-        ("Items"|"items"|"LootTable"|"loot_table"|"LootTableSeed"|"Book"|"book",_)=>Err(CONTENTS),
         ("components"|"RecipesUsed"|"recipes_used",Tag::Map(m)) if m.is_empty()=>Ok(()),
         ("lit_total_time"|"lit_time_remaining"|"cooking_time_spent"|"CookTime"|"BurnTime"|
          "align_items_to_bottom"|"Page"|"page",Tag::Num(0))=>Ok(()),
@@ -59,9 +64,72 @@ fn empty_field(key:&str,value:&Tag)->Result<()> {
     }
 }
 
+fn stack(t:&Tag,capacity:u8)->Option<Stack> {
+    let m=t.map().ok()?;
+    // Reject ambiguous fields and omit the entire stack if it carries
+    // special components. A plain replacement would misrepresent that item.
+    for (key,v) in m {
+        match (key.as_str(),v) {
+            ("id"|"Slot"|"slot"|"Count"|"count",_)=>{},
+            ("components"|"tag",Tag::Map(empty)) if empty.is_empty()=>{},
+            ("Damage",Tag::Num(0))=>{},
+            _=>return None,
+        }
+    }
+    if (m.contains_key("Slot") && m.contains_key("slot")) ||
+       (m.contains_key("Count") && m.contains_key("count")) {return None;}
+    let slot=m.get("Slot").or_else(||m.get("slot"))?.num().ok()?.try_into().ok()?;
+    let count=m.get("Count").or_else(||m.get("count")).map(Tag::num).transpose().ok()?.unwrap_or(1).try_into().ok()?;
+    let s=Stack{slot,id:m.get("id")?.text().ok()?.to_owned(),count};
+    s.valid(capacity).then_some(s)
+}
+
+fn inventory(tile:&Fields,state:&str)->Result<(Option<Cargo>,usize)> {
+    let mut items=BTreeMap::new();
+    let mut ignored=0usize;
+    let mut loot=None;
+    let mut seed=None;
+    let mut special=false;
+    let nested=tile.get("Data").map(Tag::map).transpose()?;
+    let fields=tile.iter().filter(|(k,_)|!matches!(k.as_str(),"id"|"Id"|"x"|"y"|"z"|"Pos"|"Data"));
+    for (k,v) in fields.chain(nested.into_iter().flatten()) {
+        match (k.as_str(),v) {
+            ("Items"|"items",Tag::List(entries))=>{
+                for t in entries {
+                    let Some(s)=stack(t,slots(state)) else {ignored+=1;continue};
+                    if let std::collections::btree_map::Entry::Vacant(e)=items.entry(s.slot){e.insert(s);}
+                    else {ignored+=1;}
+                }
+            }
+            ("LootTable"|"loot_table",Tag::Text(id)) if loot.is_none()=>loot=Some(id.clone()),
+            ("LootTableSeed"|"loot_table_seed",Tag::Long(n)) if seed.is_none()=>seed=Some(*n),
+            ("LootTableSeed"|"loot_table_seed",Tag::Num(n)) if seed.is_none()=>seed=Some(i64::from(*n)),
+            _ if empty_field(k,v).is_ok()=>{},
+            _=>special=true,
+        }
+    }
+    ignored+=usize::from(special);
+    if let Some(id)=loot {
+        let cargo=Cargo::Loot(id,seed.unwrap_or(0));
+        if items.is_empty() && cargo.valid(state){return Ok((Some(cargo),ignored));}
+        ignored+=1;
+    } else if seed.is_some(){ignored+=1;}
+    let cargo=(!items.is_empty()).then(||Cargo::Items(items.into_values().collect()));
+    Ok((cargo,ignored))
+}
+
 // Litematica uses local x/y/z (relative to the minimum block, including
 // negative extents). Sponge uses Pos and, in v3, a nested Data compound.
-fn check_tiles(m:&Fields,clip:&Blueprint,seen:&mut std::collections::HashSet<usize>)->Result<()> {
+fn normalize_lecterns(clip:&mut Blueprint) {
+    for state in &mut clip.palette {
+        if state.starts_with("minecraft:lectern[") && state.contains("has_book=true") {
+            *state=state.replace("has_book=true","has_book=false");
+            clip.ignored+=1;
+        }
+    }
+}
+
+fn check_tiles(m:&Fields,clip:&mut Blueprint,seen:&mut std::collections::HashSet<usize>)->Result<()> {
     for key in ["PendingBlockTicks","PendingFluidTicks"] {
         if let Some(t)=m.get(key) {
             if !matches!(t,Tag::List(v) if v.is_empty()) {return Err(TICKS);}
@@ -84,15 +152,10 @@ fn check_tiles(m:&Fields,clip:&Blueprint,seen:&mut std::collections::HashSet<usi
             let material=clip.data[index].checked_sub(1).ok_or(MISMATCH)?;
             let state=&clip.palette[usize::from(material)];
             if default_kind(state).ok_or(EXTRA)?!=id {return Err(MISMATCH);}
-            for (k,v) in tile {
-                match k.as_str() {
-                    "id"|"Id" if v.text()?==id=>{},
-                    "x"|"y"|"z" if !tile.contains_key("Pos")=>{},
-                    "Pos"=>{},
-                    "Data"=>for (field,value) in v.map()? {empty_field(field,value)?;},
-                    field=>empty_field(field,v)?,
-                }
-            }
+            if tile.get("Id").is_some_and(|alt|alt.text()!=Ok(id)){return Err(MISMATCH);}
+            let (cargo,ignored)=inventory(tile,state)?;
+            if let Some(c)=cargo{clip.cargo.insert(index,c);}
+            clip.ignored+=ignored;
         }
     }
     Ok(())
@@ -120,7 +183,7 @@ impl<'a> Reader<'a> {
             1=>Tag::Num(self.byte()? as i8 as i32),
             2=>Tag::Num(self.short()? as i16 as i32),
             3=>Tag::Num(self.int()?),
-            4=>{self.take(8)?;Tag::Other}
+            4=>Tag::Long(i64::from_be_bytes(self.take(8)?.try_into().unwrap())),
             5=>Tag::Real(f32::from_be_bytes(self.take(4)?.try_into().unwrap()) as f64),
             6=>Tag::Real(f64::from_be_bytes(self.take(8)?.try_into().unwrap())),
             7=>{let n=self.len()?;Tag::Bytes(self.take(n)?.to_vec())}
@@ -224,11 +287,12 @@ fn sponge(m:&Fields)->Result<Blueprint> {
         }
         Ok(palette.get(&id).ok_or(BAD)?.as_str())
     });
-    let clip=Blueprint::indexed(span,states,actors,omitted)?;
+    let mut clip=Blueprint::indexed(span,states,actors,omitted)?;
     if bytes.next().is_some(){return Err(BAD);}
+    normalize_lecterns(&mut clip);
     let mut seen=std::collections::HashSet::new();
-    check_tiles(m,&clip,&mut seen)?;
-    if key=="Data" {check_tiles(blocks,&clip,&mut seen)?;}
+    check_tiles(m,&mut clip,&mut seen)?;
+    if key=="Data" {check_tiles(blocks,&mut clip,&mut seen)?;}
     Ok(clip)
 }
 
@@ -270,8 +334,9 @@ fn litematic(m:&Fields)->Result<Blueprint> {
         if get(dims,k)?.num()?<0 {offset[i]=(span[i]-1) as f64;}
     }
     let (actors,omitted)=actors(r,offset)?;
-    let clip=Blueprint::indexed(span,names,actors,omitted)?;
-    check_tiles(r,&clip,&mut std::collections::HashSet::new())?;
+    let mut clip=Blueprint::indexed(span,names,actors,omitted)?;
+    normalize_lecterns(&mut clip);
+    check_tiles(r,&mut clip,&mut std::collections::HashSet::new())?;
     Ok(clip)
 }
 
@@ -324,7 +389,7 @@ pub fn encode(clip:&Blueprint,version:i32)->Result<Vec<u8>> {
     }
     let len=i32::try_from(out.len()-start-4).map_err(|_|LARGE)?;
     out[start..start+4].copy_from_slice(&len.to_be_bytes());
-    // Write the empty block-entity records explicitly for Sponge readers.
+    // Only emit the typed subset, in the Sponge v3 nested Data compound.
     let kinds:Vec<_>=clip.palette.iter().map(|s|default_kind(s)).collect();
     if kinds.iter().any(Option::is_some) {
         tag(&mut out,9,"BlockEntities");out.push(10);
@@ -336,7 +401,23 @@ pub fn encode(clip:&Blueprint,version:i32)->Result<Vec<u8>> {
             tag(&mut out,8,"Id");string(&mut out,kind);
             tag(&mut out,11,"Pos");out.extend(3i32.to_be_bytes());
             for x in crate::blueprint::local(clip.span,i) {out.extend(x.to_be_bytes());}
-            tag(&mut out,10,"Data");out.extend([0,0]);
+            tag(&mut out,10,"Data");
+            match clip.cargo.get(&i) {
+                Some(Cargo::Loot(id,seed))=>{
+                    tag(&mut out,8,"LootTable");string(&mut out,id);
+                    tag(&mut out,4,"LootTableSeed");out.extend(seed.to_be_bytes());
+                }
+                Some(Cargo::Items(items))=>{
+                    tag(&mut out,9,"Items");out.push(10);out.extend((items.len() as i32).to_be_bytes());
+                    for s in items {
+                        tag(&mut out,1,"Slot");out.push(s.slot);
+                        tag(&mut out,8,"id");string(&mut out,&s.id);
+                        int(&mut out,"count",i32::from(s.count));out.push(0);
+                    }
+                }
+                None=>{},
+            }
+            out.extend([0,0]);
             if out.len()>DECODED {return Err(LARGE);}
             n+=1;
         }
@@ -536,7 +617,7 @@ mod tests {
     }
     #[test]
     fn items_tick_events_and_mismatched_tiles_are_never_silently_dropped() {
-        assert_eq!(decode(&furnished_lite(true,false),true),Err(CONTENTS));
+        assert_eq!(decode(&furnished_lite(true,false),true).unwrap().ignored,1);
         assert_eq!(decode(&furnished_lite(false,true),true),Err(TICKS));
         let mut wrong=furnished_lite(false,false);
         let p=wrong.windows(15).rposition(|s|s==b"minecraft:chest").unwrap();
@@ -550,7 +631,7 @@ mod tests {
         }
     }
     #[test]
-    fn sponge_v2_accepts_only_empty_containers() {
+    fn sponge_v2_ignores_unknown_loot_without_blocking() {
         let mut v=Vec::new();
         tag(&mut v,10,"Schematic");int(&mut v,"Version",2);
         for k in ["Width","Height","Length"] {tag(&mut v,2,k);v.extend([0,1]);}
@@ -563,6 +644,38 @@ mod tests {
         assert_eq!(decode(&v,false).unwrap().count,1);
         v.truncate(v.len()-2);
         tag(&mut v,8,"LootTable");string(&mut v,"custom:loot");v.extend([0,0]);
-        assert_eq!(decode(&v,false),Err(CONTENTS));
+        assert_eq!(decode(&v,false).unwrap().ignored,1);
+    }
+
+    #[test]
+    fn portable_inventory_and_signed_loot_follow_the_rotated_block(){
+        let mut c=decode(&furnished_lite(false,false),true).unwrap();
+        c.cargo.insert(0,Cargo::Items(vec![Stack{slot:26,id:"minecraft:stone".into(),count:31}]));
+        c.cargo.insert(1,Cargo::Loot("minecraft:chests/simple_dungeon".into(),-8_888_888_888_888));
+        for turn in 0..4 {for flip in [true,false] {
+            let p=crate::scene::Pose::new([0;3],turn,flip).unwrap();
+            let rotated=c.oriented(p,c.palette.clone()).unwrap();
+            assert_eq!(rotated.contents(crate::scene::Pose::new([0;3],0,false).unwrap()),c.contents(p));
+            let copy=Blueprint::unpack(&rotated.pack()).unwrap();
+            assert_eq!(copy,rotated);
+            assert!(copy.same_blocks(&decode(&encode(&copy,4671).unwrap(),false).unwrap()));
+        }}
+        c.cargo.insert(0,Cargo::Items(vec![Stack{slot:27,id:"minecraft:stone".into(),count:1}]));
+        assert!(Blueprint::unpack(&c.pack()).is_err());
+        c.cargo.remove(&0);
+        c.cargo.insert(1,Cargo::Loot("minecraft:chests/../bad".into(),0));
+        assert!(Blueprint::unpack(&c.pack()).is_err());
+    }
+    #[test]
+    fn partial_items_preserve_good_slots_and_never_copy_custom_data(){
+        let make=|slot,count|Tag::Map(Fields::from([
+            ("id".into(),Tag::Text("minecraft:stick".into())),
+            ("Slot".into(),Tag::Num(slot)),("Count".into(),Tag::Num(count))]));
+        let mut special=make(2,1);
+        if let Tag::Map(m)=&mut special {m.insert("tag".into(),Tag::Map(Fields::from([("x".into(),Tag::Num(1))])));}
+        let m=Fields::from([("Items".into(),Tag::List(vec![make(3,5),make(3,2),make(27,3),make(0,0),special]))]);
+        let (data,ignored)=inventory(&m,"minecraft:chest").unwrap();
+        assert_eq!(ignored,4);
+        assert_eq!(data,Some(Cargo::Items(vec![Stack{slot:3,id:"minecraft:stick".into(),count:5}])));
     }
 }

@@ -92,7 +92,7 @@ impl Sample {
 pub enum Click {
     Close, Files, Active, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
     Filter(Option<Kind>), Prev, Next, View(i32), Model, Show, Save,
-    Move, Rings, Rotate, Flip, Check, Place, Cancel, Confirm, Hide, Paste, Undo, Redo,
+    Move, Rings, Rotate, Flip, Overlay, Check, Place, Cancel, Confirm, Hide, Paste, Undo, Redo,
 }
 
 #[derive(Default,Clone)]
@@ -111,6 +111,7 @@ pub struct Panel {
     pub live:Option<Pose>,
     pub serial:i64,
     pub confirm:bool,
+    pub overlay:bool,
     pub angle:i32,
     pub notice:Option<(String,bool)>,
     pub targets:Vec<(Rect,Click)>,
@@ -221,6 +222,7 @@ impl FinterLab {
     fn snapshot(&self,host:&dyn ClientHost,ui:&mut Panel)->Result<(),String> {
         let (copy,name,p,serial)={
             let state=self.state();
+            ui.overlay=state.overlay;
             let active=state.mode.is_some() && state.mode!=Some(Mode::Selection);
             let pose=if active {state.scene.and_then(|s|s.pose())} else {None};
             (state.active().cloned(),state.clip_name.clone(),pose,state.serial)
@@ -258,6 +260,8 @@ impl FinterLab {
                 else {
                     ui.selected=None;
                     let clip=clipboard::read_plan(host,path.as_str(),entry.kind==Kind::Lite)?;
+                    let note=clip.cargo_notice();
+                    if !note.is_empty(){ui.notice=Some((note,clip.ignored>0));}
                     ui.selected=Some(Sample::new(host,entry.name.clone(),clip)?);
                     ui.angle=0;
                 }
@@ -280,6 +284,14 @@ impl FinterLab {
                 ui.scan(host,ui.folder.clone())?;
                 ui.active=false;
                 ui.notice=Some((format!("Guardado · {}",dest.as_str()),false));
+            }
+            Overlay=>{
+                let mut state=self.state();
+                if state.serial!=ui.serial || ui.live.is_none(){return Err("La vista cambió. Revisa el plano.".into());}
+                let note=state.command(Action::Overlay(!ui.overlay));
+                ui.overlay=state.overlay;
+                ui.serial=state.serial;
+                ui.notice=Some((note,ui.overlay));
             }
             Move|Rings|Rotate|Flip|Hide=>{
                 let action=match button {

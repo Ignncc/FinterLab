@@ -8,7 +8,7 @@
 #[path="../../finterlab/src/placement.rs"] mod placement;
 use std::{io::{Read,Write},collections::BTreeMap};
 use scene::{Operation,Pose,Pos};
-use blueprint::{Actor,Blueprint};
+use blueprint::{Actor,Blueprint,Cargo};
 use placement::{World,Bounds,Task,History};
 
 #[derive(Default)]
@@ -16,10 +16,15 @@ struct Map {
     blocks:BTreeMap<Pos,usize>,
     actors:BTreeMap<u128,Actor>,
     serial:u128,
+    cargo:BTreeMap<Pos,Cargo>,
 }
-impl World<usize> for Map {
+impl World<usize,Cargo> for Map {
+    fn metadata(&self,p:Pos,_:usize)->placement::Result<Option<Cargo>>{Ok(self.cargo.get(&p).cloned())}
+    fn restore(&mut self,p:Pos,c:&Cargo)->bool {self.cargo.insert(p,c.clone());true}
+    fn load_cargo(&mut self,p:Pos,c:&Cargo)->usize {self.cargo.insert(p,c.clone());0}
     fn read(&self,p:Pos)->Option<usize>{Some(self.blocks.get(&p).copied().unwrap_or(0))}
     fn set(&mut self,p:Pos,s:usize)->bool{
+        self.cargo.remove(&p);
         if s==0 {self.blocks.remove(&p);} else {self.blocks.insert(p,s);}
         true
     }
@@ -33,21 +38,28 @@ impl World<usize> for Map {
 }
 fn check(c:&Blueprint,p:Pose)->Result<(),String> {
     let mut map=Map::default();
-    let mut history=History::<usize,u8>::default();
+    let mut history=History::<usize,u8,Cargo>::default();
     let bounds=Bounds{player:[[-5.,-5.,-5.],[-4.,-4.,-4.]],border:[-3e7,-3e7,3e7,3e7]};
     let expected=c.cells(p).map(|(pos,m)|(pos,m+1)).collect::<BTreeMap<_,_>>();
     assert_eq!(expected.len(),c.count);
+    let cargo=c.contents(p);
+    if let Some(pos)=expected.keys().next(){map.blocks.insert(*pos,usize::MAX);}
+    let initial=map.blocks.clone();
     let actors=c.actors.iter().map(|a|a.transform(p)).collect::<Result<Vec<_>,_>>()?;
     for op in [Operation::Check,Operation::Place,Operation::Undo,Operation::Redo] {
         let (blocks,items)=if matches!(op,Operation::Check|Operation::Place) {
             (expected.iter().map(|(&pos,&m)|(pos,m)).collect(),actors.clone())
         }else{(vec![],vec![])};
         let mut task=Task::new(&history,op,0,blocks,items).map_err(|e|format!("{e:?}"))?;
+        if matches!(op,Operation::Check|Operation::Place) {
+            task.overlay=true;task.cargo=cargo.clone();
+        }
         while task.step(&mut history,&mut map,bounds,4096).map_err(|e|format!("{e:?}"))?.is_none(){}
         if matches!(op,Operation::Check|Operation::Undo){
-            assert!(map.blocks.is_empty() && map.actors.is_empty());
+            assert!(map.blocks==initial && map.actors.is_empty() && map.cargo.is_empty());
         }else{
             assert_eq!(map.blocks,expected);
+            assert_eq!(map.cargo,cargo);
             assert!(map.actors.values().eq(actors.iter()));
         }
     }
@@ -66,6 +78,7 @@ fn main()->Result<(),String>{
     let v=std::env::args().nth(2).ok_or("Missing DataVersion")?.parse().map_err(|_|"Invalid DataVersion")?;
     let bytes=format::encode(&copy,v)?;
     assert!(clip.same_blocks(&format::decode(&bytes,false)?));
+    eprintln!("containers={} ignored={}",clip.cargo.len(),clip.ignored);
     eprintln!("OK {:?} blocks={} palette={} actors={} skipped={} poses=8",clip.span,clip.count,
               clip.palette.len(),clip.actors.len(),clip.omitted);
     std::io::stdout().write_all(&bytes).map_err(|e|e.to_string())

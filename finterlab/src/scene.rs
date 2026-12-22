@@ -33,7 +33,7 @@ pub enum Operation { Check, Place, Undo, Redo }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    Show(Mode), Here, Clear, Status, Help, Rotate(u8), Turn(usize,u8), Flip(usize),
+    Show(Mode), Overlay(bool), Here, Clear, Status, Help, Rotate(u8), Turn(usize,u8), Flip(usize),
     Move(usize, i32), Request(Operation), Library(Tool),
 }
 
@@ -58,6 +58,7 @@ pub const CONTROLS: &[(&str, Action)] = &[
     ("move east", Action::Move(0, 1)), ("move west", Action::Move(0, -1)),
     ("move up", Action::Move(1, 1)), ("move down", Action::Move(1, -1)),
     ("move south", Action::Move(2, 1)), ("move north", Action::Move(2, -1)),
+    ("overlay on",Action::Overlay(true)), ("overlay off",Action::Overlay(false)),
     ("check", Action::Request(Operation::Check)), ("place", Action::Request(Operation::Place)),
     ("undo", Action::Request(Operation::Undo)), ("redo", Action::Request(Operation::Redo)),
 ];

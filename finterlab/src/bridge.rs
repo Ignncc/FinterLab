@@ -6,7 +6,7 @@ use mod_api::{
     PayloadId, PlayerRef, Registrar, ServerHost, ToClient, ToServer,
 };
 use crate::{State, placement::{Bounds, Failure, History, Outcome, Task, World},
-            blueprint::{Blueprint,Actor,FLAGS,PARTS}, clipboard, scene::{Operation, Pos, Pose}};
+            blueprint::{Blueprint,Actor,Cargo,FLAGS,PARTS}, clipboard, scene::{Operation, Pos, Pose}};
 
 const CHECK:i32=1;
 const PLACE:i32=2;
@@ -22,7 +22,7 @@ const BUDGET:usize=4096;
 #[derive(PayloadCodec)]
 struct Packet {
     code:i32, serial:i64, dimension:String,
-    x:i32, y:i32, z:i32, turn:i32, mirrored:bool, data:Vec<u8>,
+    x:i32, y:i32, z:i32, turn:i32, mirrored:bool, overlay:bool, data:Vec<u8>,
 }
 impl Packet {
     fn pose(&self)->Option<Pose> { Pose::new([self.x,self.y,self.z],self.turn,self.mirrored) }
@@ -48,7 +48,7 @@ static UP:Mutex<Option<ToServer<Packet>>>=Mutex::new(None);
 static DOWN:Mutex<Option<ToClient<Packet>>>=Mutex::new(None);
 
 pub fn register(r:&mut dyn Registrar, state:Arc<Mutex<State>>) {
-    let (up,down)=r.payload_handlers().registrar("4").optional().play_bidirectional_typed(
+    let (up,down)=r.payload_handlers().registrar("5").optional().play_bidirectional_typed(
         PayloadId("finterlab:arch".into()), receive,
         move |packet:Packet,cx:&mut dyn IPayloadContext|{
             let Ok(host)=cx.client_host() else {return Ok(());};
@@ -81,7 +81,7 @@ fn dimension(host:&dyn ClientHost)->Option<String> {
     session.client_level()?.dimension().id(host).map(|s|s.to_string())
 }
 
-pub fn request(host:&mut dyn ClientHost, op:Operation, pose:Option<Pose>, serial:i64, clip:Option<&Blueprint>)
+pub fn request(host:&mut dyn ClientHost, op:Operation, pose:Option<Pose>, serial:i64, clip:Option<&Blueprint>, overlay:bool)
     -> Result<(),String>
 {
     let dimension=dimension(host).ok_or("Abre un mundo local de un jugador en creativo.")?;
@@ -94,7 +94,7 @@ pub fn request(host:&mut dyn ClientHost, op:Operation, pose:Option<Pose>, serial
     }
     let data=pose.and(clip).map(Blueprint::pack).unwrap_or_default();
     let Pose{min:[x,y,z],turn,mirrored,..}=pose.unwrap_or_else(||Pose::new([0;3],0,false).unwrap());
-    let packet=Packet{code,serial,dimension,x,y,z,turn:turn.into(),mirrored,data};
+    let packet=Packet{code,serial,dimension,x,y,z,turn:turn.into(),mirrored,overlay,data};
     if UPLOAD.lock().unwrap_or_else(|e|e.into_inner()).is_some(){
         return Err("Ya se está enviando un plano.".into());
     }
@@ -117,7 +117,7 @@ fn fragment(p:&Packet,at:usize)->Packet {
     data.extend((p.data.len() as u32).to_le_bytes());
     data.extend(&p.data[at..(at+CHUNK).min(p.data.len())]);
     Packet{code:FRAGMENT,serial:p.serial,dimension:p.dimension.clone(),x:p.x,y:p.y,z:p.z,
-        turn:p.turn,mirrored:p.mirrored,data}
+        turn:p.turn,mirrored:p.mirrored,overlay:p.overlay,data}
 }
 pub fn pump(host:&mut dyn ClientHost) {
     let pending=UPLOAD.lock().unwrap_or_else(|e|e.into_inner()).take();
@@ -142,7 +142,7 @@ fn assemble(partial:&mut Option<(Packet,usize)>,mut p:Packet)->Result<Option<Pac
     let mut whole=if at==0 {p} else {
         let (last,declared)=partial.take().ok_or(BAD)?;
         if p.serial!=last.serial || p.dimension!=last.dimension || p.pose()!=last.pose() ||
-            last.code!=p.code || last.data.len()!=at || declared!=total {return Err(BAD);}
+            last.overlay!=p.overlay || last.code!=p.code || last.data.len()!=at || declared!=total {return Err(BAD);}
         last
     };
     if at==0 {
@@ -183,8 +183,8 @@ impl World<BlockState,Compound> for Level<'_> {
         }
         self.level.block_state(self.host,p)
     }
-    fn metadata(&self,p:Pos,state:BlockState)->crate::placement::Result<Option<Compound>> {
-        if self.air(state) {return Ok(None);}
+    fn protected(&self,p:Pos,state:BlockState)->crate::placement::Result<bool> {
+        if self.air(state){return Ok(false);}
         let cached=self.has_data.borrow().get(&state).copied();
         let has_data=match cached {
             Some(v)=>v,
@@ -194,10 +194,48 @@ impl World<BlockState,Compound> for Level<'_> {
                 value
             }
         };
-        if !has_data {return Ok(None);}
+        Ok(has_data)
+    }
+    fn metadata(&self,p:Pos,state:BlockState)->crate::placement::Result<Option<Compound>> {
+        if !self.protected(p,state)? {return Ok(None);}
         // A placeholder may have no data until the first interaction.
         let Some(entity)=self.host.block_entity(self.level,p) else {return Ok(None)};
         entity.data(self.host).map(Some).ok_or(Failure::Unavailable(p))
+    }
+    fn restore(&mut self,p:Pos,data:&Compound)->bool {
+        // Only a snapshot read by the integrated server can reach this path.
+        let Some(entity)=self.host.block_entity(self.level,p) else{return false};
+        if entity.data(self.host).as_ref()==Some(data){return true;}
+        entity.replace_data(self.host,data.clone()).is_ok() &&
+            entity.data(self.host).as_ref()==Some(data)
+    }
+    fn load_cargo(&mut self,p:Pos,c:&Cargo)->usize {
+        let Some(entity)=self.host.block_entity(self.level,p) else{return c.units()};
+        let (data,omitted)=cargo_data(c,|id|{
+            let key=self.host.item_key(&mod_api::Identifier::parse(id).ok()?)?;
+            self.host.max_stack_size(key)
+        },|id|self.host.registry_entry("minecraft:loot_table",id).is_some());
+        if data.is_empty() || !matches!(entity.merge_data(self.host,data),Ok(true)) {return c.units();}
+        let Some(actual)=entity.data(self.host) else{return c.units()};
+        // A successful merge may still normalize or discard individual slots.
+        match c {
+            Cargo::Loot(id,seed)=>{
+                let table=actual.get(&"LootTable".into())==Some(&mod_api::Tag::String(id.as_str().into()));
+                let stored=actual.get(&"LootTableSeed".into());
+                usize::from(!table || !(stored==Some(&mod_api::Tag::Long(*seed)) || *seed==0 && stored.is_none()))
+            }
+            Cargo::Items(items)=>{
+                let Some(mod_api::Tag::List(list))=actual.get(&"Items".into()) else{return c.units()};
+                items.iter().filter(|s|!list.iter().any(|v|{
+                    let mod_api::Tag::Compound(m)=v else{return false};
+                    m.get(&"Slot".into())==Some(&mod_api::Tag::Byte(s.slot as i8)) &&
+                    m.get(&"id".into())==Some(&mod_api::Tag::String(s.id.as_str().into())) &&
+                    match m.get(&"count".into()){
+                        Some(mod_api::Tag::Int(n))=>*n==i32::from(s.count),None=>s.count==1,_=>false
+                    }
+                })).count().max(omitted)
+            }
+        }
     }
     fn set(&mut self,p:Pos,state:BlockState)->bool {
         let flags=BlockUpdateFlags::CLIENTS | BlockUpdateFlags::KNOWN_SHAPE
@@ -216,6 +254,34 @@ impl World<BlockState,Compound> for Level<'_> {
         e.discard(self.host)
     }
     fn air(&self,state:BlockState)->bool {self.air.contains(&Some(state))}
+}
+
+// Construct only whitelisted vanilla fields from validated portable data.
+// Lookup happens on the server against the world's own item and loot registries.
+fn cargo_data(c:&Cargo,max:impl Fn(&str)->Option<u32>,exists:impl Fn(&str)->bool)->(Compound,usize){
+    use mod_api::Tag;
+    let mut data=Compound::new();
+    let mut omitted=0;
+    match c {
+        Cargo::Loot(id,seed)=>{
+            if !exists(id){return (data,1);}
+            data.insert("LootTable".into(),Tag::String(id.as_str().into()));
+            data.insert("LootTableSeed".into(),Tag::Long(*seed));
+        }
+        Cargo::Items(stacks)=>{
+            let mut list=Vec::new();
+            for s in stacks {
+                if max(&s.id).is_none_or(|n|u32::from(s.count)>n){omitted+=1;continue;}
+                let mut row=Compound::new();
+                row.insert("Slot".into(),Tag::Byte(s.slot as i8));
+                row.insert("id".into(),Tag::String(s.id.as_str().into()));
+                row.insert("count".into(),Tag::Int(i32::from(s.count)));
+                list.push(Tag::Compound(row));
+            }
+            if !list.is_empty(){data.insert("Items".into(),Tag::List(list));}
+        }
+    }
+    (data,omitted)
 }
 
 fn permitted(owner:bool, creative:bool, players:usize)->bool {
@@ -249,7 +315,7 @@ fn problem(err:Failure)->&'static str {
     match err {
         Failure::Unavailable(_)=>"Fuera del mundo o zona sin cargar.",
         Failure::Contents(_)=>"Cambió el contenido de un bloque. Revísalo antes de deshacer.",
-        Failure::Obstacle(_)=>"Hay un bloque en el camino. Mueve la vista y prueba /flab check.",
+        Failure::Obstacle(_)=>"Hay un bloque en el camino. Activa Superponer en F8 o usa /flab overlay on.",
         Failure::Overlap(_)=>"La construcción te atravesaría. Apártate e inténtalo de nuevo.",
         Failure::Distance(_)=>"Posición del jugador no válida.",
         Failure::Reverted(_)=>"Falló una escritura. Se restauraron los cambios.",
@@ -267,6 +333,7 @@ fn start(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:Packet)->Res
     let pose=packet.pose().ok_or("Posición o giro no válido.")?;
     let mut actors=Vec::new();
     let mut blocks=Vec::new();
+    let mut cargo=Default::default();
     if matches!(op,Operation::Check|Operation::Place) {
         if packet.data.is_empty() {
             let states=pose.names().map(|name|host.block_state_id(name));
@@ -276,11 +343,14 @@ fn start(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:Packet)->Res
             packet.data=vec![];
             let states=clipboard::resolve(host,&clip,pose)?;
             blocks.try_reserve_exact(clip.count).map_err(|_|"Sin memoria para la construcción.")?;
+            cargo=clip.contents(pose);
             blocks.extend(clip.cells(pose).map(|(pos,m)|(pos,states[m])));
             for a in &clip.actors {actors.push(a.transform(pose.with_span(clip.span))?);}
         }
     }else if !packet.data.is_empty(){return Err("Petición de historial no válida.".into());}
-    let task=Task::new(&s.history,op,level,blocks,actors).map_err(problem)?;
+    let mut task=Task::new(&s.history,op,level,blocks,actors).map_err(problem)?;
+    task.cargo=cargo;
+    task.overlay=packet.overlay && matches!(op,Operation::Place|Operation::Check);
     s.job=Some(Job{player:p,task,packet,paused:false});
     advance(s,host);
     if s.job.is_some(){let _=p.tell(host,crate::line("Edición en curso. Espera el resultado antes de salir.".into()));}
@@ -313,6 +383,12 @@ fn advance(s:&mut Session,host:&mut dyn ServerHost) {
             };
             packet.code=if task.op==Operation::Place {PLACED}else{READY};
             let mut msg=format!("{verb} · {count} bloques · {skipped} sin cambios");
+            if task.overlay {
+                msg.push_str(&format!(" · Superponer · {} reemplazos · {} protegidos",task.replaced,task.protected));
+            }
+            if task.loaded+task.omitted>0 && task.op==Operation::Place {
+                msg.push_str(&format!(" · Objetos y botín · {} cargados · {} omitidos",task.loaded,task.omitted));
+            }
             if task.actor_count+task.actor_skipped>0 {
                 msg.push_str(&format!(" · {} entidades · {} omitidas",task.actor_count,task.actor_skipped));
             }
@@ -368,7 +444,7 @@ mod tests {
     #[test]
     fn response_codes_and_invalid_pose_are_not_world_requests() {
         let mut p=Packet{code:PLACED,serial:5,dimension:"minecraft:overworld".into(),
-                         x:-2,y:-60,z:7,turn:3,mirrored:true,data:vec![]};
+                         x:-2,y:-60,z:7,turn:3,mirrored:true,overlay:false,data:vec![]};
         for code in [-1,0,PLACED,READY,OBSTACLE,OBSTACLE+14,i32::MAX] {p.code=code;assert_eq!(p.op(),None);}
         p.code=PLACE;
         assert_eq!(p.op(),Some(Operation::Place));
@@ -381,11 +457,12 @@ mod tests {
     fn typed_request_preserves_the_exact_ghost_for_every_orientation() {
         for turn in 0..24 { for mirrored in [false,true] {
             let p=Packet{code:PLACE,serial:42,dimension:"minecraft:overworld".into(),
-                         x:25,y:-60,z:-7,turn,mirrored,data:vec![]};
+                         x:25,y:-60,z:-7,turn,mirrored,overlay:mirrored,data:vec![]};
             let wire=mod_api::encode_payload(&p,128).unwrap();
             let result=mod_api::decode_payload::<Packet>(&wire).unwrap();
             assert_eq!(result.op(),Some(Operation::Place));
             assert_eq!(result.serial,p.serial);
+            assert_eq!(result.overlay,p.overlay);
             assert_eq!(result.dimension,p.dimension);
             assert_eq!(result.pose().unwrap().cells(),p.pose().unwrap().cells());
             assert_eq!(result.pose().unwrap().names(),p.pose().unwrap().names());
@@ -397,7 +474,7 @@ mod tests {
         let c=Blueprint::new([3,1,2],vec!["minecraft:stone".into()],vec![0,1,1,0,0,1]).unwrap();
         for turn in 0..24 {
             let p=Packet{code:CHECK,serial:4,dimension:"minecraft:overworld".into(),
-                         x:-9,y:64,z:3,turn,mirrored:true,data:c.pack()};
+                         x:-9,y:64,z:3,turn,mirrored:true,overlay:false,data:c.pack()};
             let wire=mod_api::encode_payload(&p,16384).unwrap();
             let received=mod_api::decode_payload::<Packet>(&wire).unwrap();
             let copy=Blueprint::unpack(&received.data).unwrap();
@@ -419,7 +496,7 @@ mod tests {
         let data=(0..2048).map(|i|if i%2==0 {1}else{0}).collect();
         let c=Blueprint::new([16,8,16],vec!["minecraft:stone".into()],data).unwrap();
         let p=Packet{code:PLACE,serial:42,dimension:"minecraft:overworld".into(),
-                     x:-9,y:64,z:3,turn:1,mirrored:true,data:c.pack()};
+                     x:-9,y:64,z:3,turn:1,mirrored:true,overlay:false,data:c.pack()};
         let wire=mod_api::encode_payload(&p,16384).unwrap();
         let received=mod_api::decode_payload::<Packet>(&wire).unwrap();
         assert_eq!(Blueprint::unpack(&received.data).unwrap(),c);
@@ -439,7 +516,7 @@ mod tests {
     #[test]
     fn fragmented_build_rejects_missing_or_mixed_parts() {
         let c=Blueprint::new([100,20,10],vec!["minecraft:stone".into()],vec![1;20000]).unwrap();
-        let mut p=Packet{code:PLACE,serial:5,dimension:"minecraft:overworld".into(),x:0,y:0,z:0,turn:0,mirrored:false,data:c.pack()};
+        let mut p=Packet{code:PLACE,serial:5,dimension:"minecraft:overworld".into(),x:0,y:0,z:0,turn:0,mirrored:false,overlay:false,data:c.pack()};
         let mut pending=None;
         assert!(assemble(&mut pending,fragment(&p,CHUNK)).is_err());
         assert!(assemble(&mut pending,fragment(&p,0)).unwrap().is_none());
@@ -461,5 +538,22 @@ mod tests {
             }
         }
         assert_eq!(packets,1);
+    }
+
+    #[test]
+    fn server_filters_unknown_items_oversized_stacks_and_missing_loot() {
+        use crate::blueprint::Stack;
+        let c=Cargo::Items(vec![
+            Stack{slot:3,id:"minecraft:stick".into(),count:13},
+            Stack{slot:5,id:"minecraft:absent".into(),count:3},
+            Stack{slot:4,id:"minecraft:stick".into(),count:65}]);
+        let (data,skipped)=cargo_data(&c,|id|(id=="minecraft:stick").then_some(64),|_|false);
+        assert_eq!(skipped,2);
+        assert!(matches!(data.get(&"Items".into()),Some(mod_api::Tag::List(v)) if v.len()==1));
+        let loot=Cargo::Loot("minecraft:chests/simple_dungeon".into(),-22);
+        assert_eq!(cargo_data(&loot,|_|None,|_|false),(Compound::new(),1));
+        let (data,skipped)=cargo_data(&loot,|_|None,|_|true);
+        assert_eq!(skipped,0);
+        assert_eq!(data.get(&"LootTableSeed".into()),Some(&mod_api::Tag::Long(-22)));
     }
 }

@@ -209,7 +209,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel)->(Vec<(Rect,Click)>,
             let [a,b,c]=pose.min;
             u.label(&format!("Origen  {a}  {b}  {c}"),[left,mid-6.,w-18.,14.],LILAC,true);
         }
-        u.label("Los obstáculos detienen la operación.",[left,mid+8.,w-18.,14.],MUTED,true);
+        u.label(if p.overlay {"Reemplaza bloques y protege contenedores."} else {"Los obstáculos detienen la operación."},[left,mid+8.,w-18.,14.],MUTED,true);
         u.button([x+w/2.-102.,mid+28.,99.,21.],"Cancelar",Cancel,TILE);
         u.button([x+w/2.+3.,mid+28.,99.,21.],"Confirmar",Confirm,PURPLE);
         hint="Esc para cancelar".to_string();
@@ -249,8 +249,9 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel)->(Vec<(Rect,Click)>,
             for (i,(name,action)) in [("Mover",Move),("Anillos",Rings),("Girar 90°",Rotate),("Espejo X",Flip)].into_iter().enumerate() {
                 u.button([rx+(i%2) as f32*(bw+4.),top+(i/2) as f32*step,bw,bh],name,action,TILE);
             }
-            u.button([rx,top+2.*step,rw,bh],"Comprobar espacio",Check,TILE);
-            u.button([rx,top+3.*step,rw,bh],"Ocultar plano",Hide,TILE);
+            u.button([rx,top+2.*step,bw,bh],"Comprobar",Check,TILE);
+            u.button([rx+bw+4.,top+2.*step,bw,bh],"Ocultar",Hide,TILE);
+            u.button([rx,top+3.*step,rw,bh],if p.overlay {"Superponer · Sí"} else {"Superponer · No"},Overlay,if p.overlay {ACTIVE}else{TILE});
             u.button([rx,bottom-bh,rw,bh],"Colocar...",Place,PURPLE);
         } else if p.current.is_some() {
             u.button([rx,top,rw,21.],"Volver a mostrar",Paste,PURPLE);
@@ -258,6 +259,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel)->(Vec<(Rect,Click)>,
             u.button([rx,top,rw,21.],"Buscar un plano",Files,PURPLE);
         }
         hint=if p.focus==Some(Name) {format!("Guardar en {ROOT}{}",p.folder)}
+             else if p.overlay {"Se reemplazan bloques. El aire deja el mundo intacto.".into()}
              else {"< y > giran la miniatura. Girar 90° cambia el plano.".into()};
     }
     u.fill([x,y+h-19.,w,19.],0xff101320);

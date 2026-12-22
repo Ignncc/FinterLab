@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.6.1"
-description = "Interiores · Importa construcciones amuebladas y vagonetas simples."
+version = "0.7.0"
+description = "Superposición · Combina planos e importa objetos y botín."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

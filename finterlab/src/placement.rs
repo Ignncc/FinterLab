@@ -33,6 +33,10 @@ pub trait World<S,M=()> {
     // Snapshots are server-only. Stored only for the sparse subset of
     // positions with a live block entity, never sent back to a blueprint.
     fn metadata(&self,_:Pos,_:S)->Result<Option<M>> {Ok(None)}
+    fn protected(&self,p:Pos,state:S)->Result<bool>{Ok(self.metadata(p,state)?.is_some())}
+    // Return the number of stacks or loot references that could not be loaded.
+    fn load_cargo(&mut self,_:Pos,cargo:&Cargo)->usize {cargo.units()}
+    fn restore(&mut self,_:Pos,_:&M)->bool {false}
     fn read(&self, pos:Pos) -> Option<S>;
     fn set(&mut self, pos:Pos, state:S) -> bool;
     fn air(&self, state:S) -> bool;
@@ -70,11 +74,11 @@ impl Bounds {
 #[derive(Clone, Copy)]
 struct Change<S> { pos:Pos, before:S, after:S }
 
-use crate::blueprint::Actor;
+use crate::blueprint::{Actor,Cargo};
 #[derive(Clone)]
 struct Instance { spec:Actor, uuid:Option<u128> }
 type Snapshots<M>=std::collections::BTreeMap<Pos,M>;
-struct Entry<S,L,M> { level:L, metadata:Snapshots<M>, changes:Vec<Change<S>>, actors:Vec<Instance> }
+struct Entry<S,L,M> { level:L, metadata:Snapshots<M>, previous:Snapshots<M>, changes:Vec<Change<S>>, actors:Vec<Instance> }
 
 pub struct History<S,L,M=()> {
     done:Vec<Entry<S,L,M>>,
@@ -96,6 +100,13 @@ pub struct Task<S,L,M> {
     changes:Vec<Change<S>>,
     applied:Vec<Instance>,
     metadata:Snapshots<M>,
+    previous:Snapshots<M>,
+    pub overlay:bool,
+    pub replaced:usize,
+    pub protected:usize,
+    pub cargo:Snapshots<Cargo>,
+    pub omitted:usize,
+    pub loaded:usize,
     failed:Option<Pos>,
     partial:bool,
     pub actor_count:usize,
@@ -110,7 +121,8 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
             e.actors.clone()
         }else{actors.into_iter().map(|spec|Instance{spec,uuid:None}).collect()};
         Ok(Self{op,level,blocks,actors,phase:Phase::Scan,cursor:0,changes:vec![],applied:vec![],metadata:Snapshots::new(),
-            failed:None,partial:false,actor_count:0,actor_skipped:0,skipped:0})
+            previous:Snapshots::new(),overlay:false,replaced:0,protected:0,cargo:Snapshots::new(),
+            omitted:0,loaded:0,failed:None,partial:false,actor_count:0,actor_skipped:0,skipped:0})
     }
     pub fn step(&mut self,h:&mut History<S,L,M>,w:&mut impl World<S,M>,bounds:Bounds,budget:usize)
         ->Result<Option<Outcome>>
@@ -134,12 +146,22 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                         let before=w.read(pos).ok_or(Failure::Unavailable(pos))?;
                         if let Some(e)=old {
                             if before!=e.changes[i].after {self.skipped+=1;continue;}
-                            if w.metadata(pos,before)?.as_ref()!=e.metadata.get(&pos) {
-                                return Err(Failure::Contents(pos));
-                            }
+                            let data=w.metadata(pos,before)?;
+                            if data.as_ref()!=e.metadata.get(&pos) {return Err(Failure::Contents(pos));}
+                            if let Some(content)=data {self.previous.insert(pos,content);}
                         } else {
-                            if before==after {self.skipped+=1;continue;}
-                            if !w.air(before) {return Err(Failure::Obstacle(pos));}
+                            if before==after {
+                                if let Some(c)=self.cargo.get(&pos){self.omitted+=c.units();}
+                                self.skipped+=1;continue;
+                            }
+                            if !w.air(before) {
+                                if !self.overlay {return Err(Failure::Obstacle(pos));}
+                                if w.protected(pos,before)? {
+                                    if let Some(c)=self.cargo.get(&pos){self.omitted+=c.units();}
+                                    self.skipped+=1;self.protected+=1;continue;
+                                }
+                                self.replaced+=1;
+                            }
                         }
                         bounds.check(pos,!w.air(after))?;
                         if self.changes.try_reserve(1).is_err(){return Err(Failure::Memory);}
@@ -170,6 +192,7 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                         let c=self.changes[self.cursor];
                         // Never roll back an unrelated edit made between ticks.
                         if bounds.check(c.pos,!w.air(c.after)).is_err() || w.read(c.pos)!=Some(c.before)
+                            || (!replay && !w.air(c.before) && !matches!(w.protected(c.pos,c.before),Ok(false)))
                             || (replay && !matches!(w.metadata(c.pos,c.before),
                                 Ok(ref current) if current.as_ref()==h.source(self.op)?.metadata.get(&c.pos))) {
                             self.failed=Some(c.pos);break;
@@ -178,11 +201,27 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                         if !w.set(c.pos,c.after) || w.read(c.pos)!=Some(c.after) {
                             self.failed=Some(c.pos);break;
                         }
+                        if replay {
+                            if let Some(data)=h.source(self.op)?.previous.get(&c.pos) {
+                                left=left.saturating_sub(96);
+                                if !w.restore(c.pos,data){self.failed=Some(c.pos);}
+                            }
+                        } else if let Some(cargo)=self.cargo.get(&c.pos) {
+                            left=left.saturating_sub(128+cargo.units()*16);
+                            let lost=w.load_cargo(c.pos,cargo).min(cargo.units());
+                            self.omitted+=lost;
+                            self.loaded+=cargo.units()-lost;
+                        }
                         match w.metadata(c.pos,c.after) {
-                            Ok(Some(data))=>{self.metadata.insert(c.pos,data);}
-                            Ok(None)=>{},
+                            Ok(current)=>{
+                                if replay && current.as_ref()!=h.source(self.op)?.previous.get(&c.pos) {
+                                    self.failed=Some(c.pos);
+                                }
+                                if let Some(data)=current {self.metadata.insert(c.pos,data);}
+                            }
                             Err(_)=>{self.failed=Some(c.pos);break;}
                         }
+                        if self.failed.is_some(){break;}
                     }
                     if self.failed.is_some(){self.phase=Phase::Rollback;continue;}
                     self.phase=Phase::Spawn;self.cursor=0;
@@ -196,7 +235,10 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                             Some(v) if v==c.before=>{},
                             Some(v) if v==c.after && matches!(w.metadata(c.pos,v),
                                 Ok(ref current) if current.as_ref()==self.metadata.get(&c.pos))=>{
-                                w.set(c.pos,c.before);self.partial|=w.read(c.pos)!=Some(c.before);
+                                let reset=w.set(c.pos,c.before) && w.read(c.pos)==Some(c.before);
+                                let prior=self.previous.get(&c.pos);
+                                self.partial|= !reset || prior.is_some_and(|data|!w.restore(c.pos,data))
+                                    || !matches!(w.metadata(c.pos,c.before),Ok(ref m) if m.as_ref()==prior);
                             }
                             _=>self.partial=true,
                         }
@@ -226,6 +268,7 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                         let dest=if self.op==Operation::Undo {&mut h.undone}else{&mut h.done};
                         if dest.len()==LIMIT {dest.remove(0);}
                         dest.push(Entry{level:self.level,metadata:std::mem::take(&mut self.metadata),
+                            previous:std::mem::take(&mut self.previous),
                             changes:std::mem::take(&mut self.changes),
                             actors:std::mem::take(&mut self.applied)});
                     }
@@ -505,7 +548,15 @@ mod tests {
     impl World<u8,u16> for Cabinets {
         fn read(&self,p:Pos)->Option<u8>{self.blocks.read(p)}
         fn air(&self,v:u8)->bool{v==0}
-        fn set(&mut self,p:Pos,v:u8)->bool{self.blocks.set(p,v)}
+        fn set(&mut self,p:Pos,v:u8)->bool{
+            if !self.blocks.set(p,v){return false;}
+            if v!=5 && !self.blocks.data.values().any(|&s|s==5){self.items=0;}
+            true
+        }
+        fn load_cargo(&mut self,_:Pos,c:&Cargo)->usize {
+            if let Cargo::Items(v)=c{self.items=u16::from(v[0].count);0}else{1}
+        }
+        fn restore(&mut self,_:Pos,data:&u16)->bool {self.items=*data;true}
         fn metadata(&self,_:Pos,v:u8)->Result<Option<u16>>{Ok((v==5).then_some(self.items))}
     }
     #[test]
@@ -545,5 +596,46 @@ mod tests {
         w.blocks.fail.push(2);
         assert_eq!(place.step(&mut h,&mut w,B,30),Err(Failure::Incomplete(wall)));
         assert_eq!(w.read(chest),Some(5));
+    }
+
+    #[test]
+    fn overlay_replaces_only_plain_material_and_replays_both_directions(){
+        let mut world=Cabinets::default();
+        let mut h=History::<u8,u8,u16>::default();
+        let chest=[2,64,4];let wall=[3,64,4];
+        world.blocks.data.insert(chest,5);world.items=8;
+        world.blocks.data.insert(wall,4);
+        for op in [Operation::Check,Operation::Place] {
+            let mut t=Task::new(&h,op,1,vec![(wall,1),(chest,1)],vec![]).unwrap();
+            t.overlay=true;
+            while t.step(&mut h,&mut world,B,1).unwrap().is_none(){}
+            assert_eq!((t.replaced,t.protected),(1,1));
+            if op==Operation::Check{assert_eq!(world.blocks.writes,0);}
+        }
+        assert_eq!(world.read(wall),Some(1));
+        h.replay(&mut world,B,1,Operation::Undo).unwrap();
+        assert_eq!(world.read(wall),Some(4));
+        h.replay(&mut world,B,1,Operation::Redo).unwrap();
+        assert_eq!(world.read(wall),Some(1));
+        assert_eq!((world.read(chest),world.items),(Some(5),8));
+    }
+    #[test]
+    fn overlap_can_restore_a_loaded_chest_after_undo_and_busy_rollback(){
+        let mut world=Cabinets::default();
+        let mut h=History::<u8,u8,u16>::default();
+        let chest=[2,64,4];let wall=[3,64,4];
+        world.blocks.data.insert(chest,3);
+        let mut t=Task::new(&h,Operation::Place,1,vec![(chest,5),(wall,1)],vec![]).unwrap();
+        t.overlay=true;
+        t.cargo.insert(chest,Cargo::Items(vec![crate::blueprint::Stack{slot:0,id:"minecraft:stone".into(),count:6}]));
+        while t.step(&mut h,&mut world,B,3).unwrap().is_none(){}
+        assert_eq!((world.items,t.loaded,t.omitted),(6,1,0));
+        world.blocks.fail.push(4);
+        assert_eq!(h.replay(&mut world,B,1,Operation::Undo),Err(Failure::Reverted(wall)));
+        assert_eq!((world.items,world.read(chest)),(6,Some(5)));
+        h.replay(&mut world,B,1,Operation::Undo).unwrap();
+        assert_eq!((world.read(chest),world.items),(Some(3),0));
+        h.replay(&mut world,B,1,Operation::Redo).unwrap();
+        assert_eq!((world.read(chest),world.items),(Some(5),6));
     }
 }
