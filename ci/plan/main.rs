@@ -39,7 +39,7 @@ impl World<usize,Cargo> for Map {
 fn check(c:&Blueprint,p:Pose)->Result<(),String> {
     let mut map=Map::default();
     let mut history=History::<usize,u8,Cargo>::default();
-    let bounds=Bounds{player:[[-5.,-5.,-5.],[-4.,-4.,-4.]],border:[-3e7,-3e7,3e7,3e7]};
+    let bounds=Bounds{player:[[-5.,-5.,-5.],[-4.,-4.,-4.]],border:[-3e7,-3e7,3e7,3e7],height:[i32::MIN,i32::MAX]};
     let expected=c.cells(p).map(|(pos,m)|(pos,m+1)).collect::<BTreeMap<_,_>>();
     assert_eq!(expected.len(),c.count);
     let cargo=c.contents(p);

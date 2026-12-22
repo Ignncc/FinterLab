@@ -18,13 +18,13 @@ with zipfile.ZipFile(package) as archive:
     wasm = archive.read("mod.wasm")
     assert manifest["id"] == "finterlab"
     assert manifest["side"] == "both" and manifest["api"] == "0.2"
-    assert manifest["version"] == cargo["version"] == "0.7.1"
+    assert manifest["version"] == cargo["version"] == "0.7.2"
     assert manifest["capabilities"] == ["registries"]
     assert uses["made_for"] == cargo["metadata"]["horizon"]["sdk"] == os.environ["HORIZON"]
     assert not {"internals", "native"}.intersection(manifest)
     assert wasm.startswith(b"\0asm") and hashlib.sha512(wasm).hexdigest() == manifest["wasm"]["sha512"]
     entries = [e["id"] for e in uses["entries"]]
-    for token in ["LevelRef::set_block", "is_singleplayer_owner", "draw_model_instances", "WorldDrawContext::lines", "WorldDrawContext::quads",
+    for token in ["LevelRef::set_block", "LevelRef::height", "is_singleplayer_owner", "draw_model_instances", "WorldDrawContext::lines", "WorldDrawContext::quads",
                   "RenderAssets::model", "mouse_button_pre", "submit_custom_geometry", "screen_render_post", "mod_screen_open", "open_folder", "draw_scene", "ConfigFiles::list", "input_key", "screen_key_pressed_pre", "mod_key"]:
         assert any(token.lower() in e.lower() for e in entries), token
     for forbidden in ["::set_inventory_slot", "::send_command", "::execute_command",
@@ -38,6 +38,6 @@ with zipfile.ZipFile(package) as archive:
 digest = hashlib.sha256(package.read_bytes()).hexdigest()
 out = Path("dist")
 out.mkdir(exist_ok=True)
-destination = out / "finterlab-0.7.1.hmod"
+destination = out / "finterlab-0.7.2.hmod"
 destination.write_bytes(package.read_bytes())
 print("SHA256", digest, destination.name)

@@ -23,7 +23,7 @@ use mod_api::{
 use scene::{Tool, Action, Mode, Ray, Scene, AXES, MODES, CONTROLS, Operation, Pos};
 use render::{MODELS, Palette, Report};
 
-const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\nR · Anillos   V · Mover   Enter · Colocar en el mundo\nCtrl+Z · Deshacer   Ctrl+Y · Rehacer\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab overlay on|off · Superponer bloques\n/flab check · place (coloca bloques reales) · undo · redo";
+const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\nR · Anillos   V · Mover   Enter · Colocar en el mundo\nCtrl+Z · Deshacer   Ctrl+Y · Rehacer\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab overlay on|off · Superponer bloques (activo al abrir un plano)\n/flab check · place (coloca bloques reales) · undo · redo";
 
 fn line(message:String)->Text {
     let mut text=Text::literal(format!("FinterLab · {message}"));
@@ -41,7 +41,7 @@ struct State {
     corners:[Option<Pos>;2],
     clip:Option<Arc<blueprint::Blueprint>>,
     demo:bool,
-    overlay:bool,
+    overlay_disabled:bool,
     clip_name:String,
     preview:Option<Arc<render::Prepared>>,
     scene: Option<Scene>,
@@ -51,6 +51,7 @@ struct State {
     serial: i64,
 }
 impl State {
+    fn overlay(&self)->bool {self.mode.is_some_and(|m|m!=Mode::Selection) && !self.overlay_disabled}
     fn active(&self)->Option<&Arc<blueprint::Blueprint>> {
         if self.demo {None} else {self.clip.as_ref()}
     }
@@ -62,7 +63,7 @@ impl State {
     fn clear(&mut self) {
         self.invalidate();
         self.keys.suspend();
-        self.overlay=false;
+        self.overlay_disabled=false;
         self.capture=None;
         self.mode=None;
         self.preview=None;
@@ -98,7 +99,7 @@ impl State {
             Action::Help=>return HELP.into(),
             Action::Overlay(enabled)=>{
                 if self.mode.is_none() || self.mode==Some(Mode::Selection){return "Muestra un plano primero.".into();}
-                self.overlay=enabled;
+                self.overlay_disabled=!enabled;
                 self.invalidate();
                 return if enabled {"Superponer activo · Reemplaza bloques y conserva contenedores.".into()}
                        else {"Superponer desactivado · Solo espacio libre.".into()};
@@ -108,7 +109,7 @@ impl State {
                 let Some(mode)=self.mode else {return "Sin vista previa. Usa /flab all.".into()};
                 let mut s=format!("{} · {}",mode.label(),self.report.details());
                 if let Some(e)=self.preview.as_ref().and_then(|v|v.error.as_ref()) {s.push_str(&format!(" · {e}"));}
-                if self.overlay {s.push_str(" · Superponer activo");}
+                if self.overlay() {s.push_str(" · Superponer activo");}
                 if let Some(c)=self.active() {
                     let note=c.cargo_notice();
                     if !note.is_empty(){s.push_str(&format!(" · {note}"));}
@@ -247,7 +248,7 @@ impl FinterLab {
     fn request(&self,host:&mut dyn ClientHost,op:Operation)->Result<(),String>{
         let (prepared,clip,overlay)={
             let mut state=self.state();
-            (state.prepare(op),state.active().cloned(),state.overlay)
+            (state.prepare(op),state.active().cloned(),state.overlay())
         };
         let (pose,id)=prepared?;
         bridge::request(host,op,pose,id,clip.as_deref(),overlay)
@@ -488,7 +489,7 @@ impl Hooks for FinterLab {
         let (mode,scene,report,expected,second,hints,actors,omitted,overlay)={
             let state=self.state();
             let Some(mode)=state.mode else {return};
-            (mode,state.scene,state.report,state.expected(),state.corners[1].is_some(),state.keys.hints.clone(),state.active().map_or(0,|c|c.actors.len()),state.active().map_or(0,|c|c.omitted),state.overlay)
+            (mode,state.scene,state.report,state.expected(),state.corners[1].is_some(),state.keys.hints.clone(),state.active().map_or(0,|c|c.actors.len()),state.active().map_or(0,|c|c.omitted),state.overlay())
         };
         if !host.playing() || host.mod_screen()==Some(shelf::ID) {return;}
         let draw=&mut *event.draw;
@@ -671,11 +672,20 @@ mod tests {
     fn overlay_is_scoped_to_visible_preview(){
         let mut state=State::default();
         state.command(Action::Overlay(true));
-        assert!(!state.overlay);
+        assert!(!state.overlay());
         state.command(Action::Show(Mode::All));
-        state.command(Action::Overlay(true));
-        assert!(state.overlay);
+        assert!(state.overlay());
+        state.command(Action::Overlay(false));
+        assert!(!state.overlay());
+        state.command(Action::Show(Mode::Ghost));
+        assert!(!state.overlay());
         state.command(Action::Clear);
-        assert!(!state.overlay);
+        assert!(!state.overlay());
+        state.command(Action::Show(Mode::All));
+        assert!(state.overlay());
+        state.command(Action::Overlay(false));
+        state.clear();
+        state.mode=Some(Mode::Selection);
+        assert!(!state.overlay());
     }
 }

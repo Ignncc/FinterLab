@@ -187,6 +187,9 @@ impl Blueprint {
         Self::build(span,palette,data,Vec::new(),0)
     }
     pub fn build(span:Pos,palette:Vec<String>,data:Vec<Cell>,actors:Vec<Actor>,omitted:usize)->Result<Self,Error> {
+        Self::build_inner(span,palette,data,actors,omitted,false)
+    }
+    fn build_inner(span:Pos,palette:Vec<String>,data:Vec<Cell>,actors:Vec<Actor>,omitted:usize,allow_empty:bool)->Result<Self,Error> {
         if volume(span)?!=data.len() || palette.len()>Cell::MAX as usize {return Err(LIMIT);}
         let mut used=vec![false;palette.len()+1];
         let mut count=0;
@@ -194,7 +197,7 @@ impl Blueprint {
             if usize::from(i)>palette.len(){return Err("Índice de material incorrecto.");}
             if i>0 {count+=1;used[usize::from(i)]=true;}
         }
-        if count==0 && actors.is_empty() {return Err("La selección no contiene bloques ni entidades compatibles.");}
+        if !allow_empty && count==0 && actors.is_empty() {return Err("La selección no contiene bloques ni entidades compatibles.");}
         if actors.iter().any(|a|!a.valid(span)) {return Err("Entidad o posición no válida.");}
         for (k,name) in palette.iter().enumerate() {
             if !used[k+1] || air(name) || name.is_empty() || name.len()>NAME
@@ -209,6 +212,12 @@ impl Blueprint {
     // equivalent states after resolving default properties in the registry.
     pub fn indexed<'a>(span:Pos,names:impl Iterator<Item=Result<&'a str,Error>>,
                        actors:Vec<Actor>,omitted:usize)->Result<Self,Error> {
+        Self::indexed_region(span,names,actors,omitted,false)
+    }
+    // A region may intentionally contain only air. Only the combined plan
+    // is required to contain at least one block or supported entity.
+    pub(crate) fn indexed_region<'a>(span:Pos,names:impl Iterator<Item=Result<&'a str,Error>>,
+                       actors:Vec<Actor>,omitted:usize,allow_empty:bool)->Result<Self,Error> {
         let mut palette=Vec::new();
         let mut lookup=HashMap::new();
         let mut data=Vec::new();
@@ -225,7 +234,7 @@ impl Blueprint {
             };
             data.push(id);
         }
-        Self::build(span,palette,data,actors,omitted)
+        Self::build_inner(span,palette,data,actors,omitted,allow_empty)
     }
     pub fn cells(&self,pose:Pose)->impl Iterator<Item=(Pos,usize)>+'_ {
         let p=pose.with_span(self.span);

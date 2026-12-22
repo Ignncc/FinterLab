@@ -411,9 +411,11 @@ fn advance(s:&mut Session,host:&mut dyn ServerHost) {
     job.paused=false;
     let Some(player)=p.entity().bounding_box(host) else{return};
     let Some(border)=level.world_border(host) else{return};
+    let Some((min_y,height))=level.height(host) else{return};
+    let Some(max_y)=min_y.checked_add(height).filter(|&max|max>min_y) else{return};
     let air=["minecraft:air","minecraft:cave_air","minecraft:void_air"].map(|n|host.block_state_id(n));
     let mut w=Level{host,level,dimension:&job.packet.dimension,air,has_data:Default::default(),loaded:Default::default()};
-    let result=job.task.step(&mut s.history,&mut w,Bounds{player,border},BUDGET);
+    let result=job.task.step(&mut s.history,&mut w,Bounds{player,border,height:[min_y,max_y]},BUDGET);
     if matches!(result,Ok(None)){return;}
     let Job{task,mut packet,..}=s.job.take().unwrap();
     let show=matches!(task.op,Operation::Check|Operation::Place);
@@ -426,7 +428,9 @@ fn advance(s:&mut Session,host:&mut dyn ServerHost) {
                 Operation::Redo=>"Rehecho · Ctrl+Z para deshacer",
             };
             packet.code=if task.op==Operation::Place {PLACED}else{READY};
-            let mut msg=format!("{verb} · {count} bloques · {skipped} sin cambios");
+            let verb=if task.op==Operation::Place && count==0 && task.actor_count==0 {"Nada que colocar"}else{verb};
+            let mut msg=format!("{verb} · {count} bloques · {} sin cambios",skipped-task.outside);
+            if task.outside>0 {msg.push_str(&format!(" · {} fuera de altura, omitidos",task.outside));}
             if task.overlay {
                 msg.push_str(&format!(" · Superponer · {} reemplazos · {} protegidos",task.replaced,task.protected));
             }

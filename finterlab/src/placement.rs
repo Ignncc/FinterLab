@@ -48,10 +48,14 @@ pub trait World<S,M=()> {
 pub struct Bounds {
     pub player: [V;2],
     pub border: [f64;4],
+    /// Inclusive lower build Y, exclusive upper build Y, from this dimension.
+    pub height: [i32;2],
 }
 
 impl Bounds {
+    fn inside_height(self,pos:Pos)->bool {(self.height[0]..self.height[1]).contains(&pos[1])}
     fn check(self, pos:Pos, solid:bool) -> Result<()> {
+        if !self.inside_height(pos){return Err(Failure::Unavailable(pos));}
         let p=pos.map(f64::from);
         let [a,b]=self.player;
         let [x1,z1,x2,z2]=self.border;
@@ -76,7 +80,7 @@ struct Change<S> { pos:Pos, before:S, after:S }
 
 use crate::blueprint::{Actor,Cargo};
 #[derive(Clone)]
-struct Instance { spec:Actor, uuid:Option<u128> }
+struct Instance { spec:Actor, uuid:Option<u128>, clipped:bool }
 type Snapshots<M>=std::collections::BTreeMap<Pos,M>;
 struct Entry<S,L,M> { level:L, metadata:Snapshots<M>, previous:Snapshots<M>, changes:Vec<Change<S>>, actors:Vec<Instance> }
 
@@ -104,6 +108,7 @@ pub struct Task<S,L,M> {
     pub overlay:bool,
     pub replaced:usize,
     pub protected:usize,
+    pub outside:usize,
     pub cargo:Snapshots<Cargo>,
     pub omitted:usize,
     pub loaded:usize,
@@ -119,9 +124,9 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
             let e=history.source(op)?;
             if e.level!=level{return Err(Failure::WrongLevel);}
             e.actors.clone()
-        }else{actors.into_iter().map(|spec|Instance{spec,uuid:None}).collect()};
+        }else{actors.into_iter().map(|spec|Instance{spec,uuid:None,clipped:false}).collect()};
         Ok(Self{op,level,blocks,actors,phase:Phase::Scan,cursor:0,changes:vec![],applied:vec![],metadata:Snapshots::new(),
-            previous:Snapshots::new(),overlay:false,replaced:0,protected:0,cargo:Snapshots::new(),
+            previous:Snapshots::new(),overlay:false,replaced:0,protected:0,outside:0,cargo:Snapshots::new(),
             omitted:0,loaded:0,failed:None,partial:false,actor_count:0,actor_skipped:0,skipped:0})
     }
     pub fn step(&mut self,h:&mut History<S,L,M>,w:&mut impl World<S,M>,bounds:Bounds,budget:usize)
@@ -142,6 +147,13 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                             Some(entry)=>{let c=entry.changes[i];(c.pos,c.before)}
                             None=>self.blocks[i],
                         };
+                        // A known void cell is never a failed read or write. Only
+                        // fresh placements can clip; history must stay retryable.
+                        if !replay && !bounds.inside_height(pos) {
+                            self.outside+=1;self.skipped+=1;
+                            if let Some(c)=self.cargo.get(&pos){self.omitted+=c.units();}
+                            continue;
+                        }
                         bounds.check(pos,false)?;
                         let before=w.read(pos).ok_or(Failure::Unavailable(pos))?;
                         if let Some(e)=old {
@@ -175,12 +187,16 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                         if left==0{return Ok(None);}
                         left-=1;
                         let pos=self.actors[self.cursor].spec.pos.map(|n|n.floor() as i32);
+                        if !replay && !bounds.inside_height(pos) {
+                            self.actors[self.cursor].clipped=true;
+                            self.actor_skipped+=1;self.cursor+=1;continue;
+                        }
                         bounds.check(pos,false)?;
                         w.read(pos).ok_or(Failure::Unavailable(pos))?;
                         self.cursor+=1;
                     }
                     if self.op==Operation::Check {
-                        self.actor_count=self.actors.len();
+                        self.actor_count=self.actors.len()-self.actor_skipped;
                         return Ok(Some(Outcome{count:self.changes.len(),skipped:self.skipped}));
                     }
                     self.phase=Phase::Write;self.cursor=0;
@@ -252,6 +268,7 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                         left=left.saturating_sub(128);
                         let mut a=self.actors[self.cursor].clone();
                         self.cursor+=1;
+                        if a.clipped {continue;}
                         if self.op==Operation::Undo {
                             if !a.uuid.take().is_some_and(|uuid|w.remove(uuid)) {self.actor_skipped+=1;continue;}
                         }else{
@@ -324,7 +341,7 @@ mod tests {
         }
     }
     type Journal=History<u8,u8>;
-    const B:Bounds=Bounds{player:[[25.2,-60.,7.1],[25.8,-58.2,7.7]],border:[-300.,-300.,300.,300.]};
+    const B:Bounds=Bounds{player:[[25.2,-60.,7.1],[25.8,-58.2,7.7]],border:[-300.,-300.,300.,300.],height:[-64,320]};
     const PAL:[u8;5]=[1,2,3,4,5];
     fn pose()->Pose {Pose::new([26,-60,14],0,false).unwrap()}
 
@@ -360,6 +377,74 @@ mod tests {
         w.missing=Some(last);
         assert_eq!(h.arch(&mut w,B,1,pose(),PAL,true),Err(Failure::Unavailable(last)));
         assert!(h.done.is_empty() && w.writes==0);
+    }
+    #[test]
+    fn clips_void_at_both_build_limits_and_replays_only_written_cells(){
+        let mut h=Journal::default();
+        let b=Bounds{height:[-32,96],..B};
+        let blocks=vec![([0,-33,0],1),([0,-32,0],2),([0,95,0],3),([0,96,0],4)];
+        let mut w=Map{missing:Some([0,-33,0]),..Map::default()};
+        w.data.insert([0,95,0],7);
+        let initial=w.data.clone();
+        for op in [Operation::Check,Operation::Place]{
+            let mut t=Task::new(&h,op,1,blocks.clone(),vec![]).unwrap();
+            t.overlay=true;
+            let outcome=loop {
+                if let Some(v)=t.step(&mut h,&mut w,b,1).unwrap(){break v;}
+            };
+            assert_eq!(outcome,Outcome{count:2,skipped:2});
+            assert_eq!(t.outside,2);
+            assert_eq!(t.replaced,1);
+            if op==Operation::Check {assert_eq!(w.data,initial);assert_eq!(w.writes,0);}
+        }
+        assert_eq!(w.data,BTreeMap::from([([0,-32,0],2),([0,95,0],3)]));
+        assert_eq!(h.replay(&mut w,b,1,Operation::Undo).unwrap().count,2);
+        assert_eq!(w.data,initial);
+        assert_eq!(h.replay(&mut w,b,1,Operation::Redo).unwrap().count,2);
+        assert_eq!(w.data,BTreeMap::from([([0,-32,0],2),([0,95,0],3)]));
+        assert_eq!(w.writes,6);
+    }
+    #[test]
+    fn empty_clipped_placement_creates_no_history_and_missing_chunk_still_aborts(){
+        let mut h=Journal::default();
+        let mut w=Map{missing:Some([0,0,0]),..Map::default()};
+        assert_eq!(h.place(&mut w,B,1,&[([0,-65,0],1),([0,320,0],2)],true),
+            Ok(Outcome{count:0,skipped:2}));
+        assert_eq!(h.place(&mut w,B,1,&[([0,-65,0],1),([0,1,0],2),([0,0,0],3)],true),
+            Err(Failure::Unavailable([0,0,0])));
+        assert!(w.data.is_empty() && h.done.is_empty() && w.writes==0);
+    }
+    #[test]
+    fn entities_outside_build_height_never_spawn_or_enter_history(){
+        struct MapWithActors(Vec<(u128,Actor)>,u128);
+        impl World<u8> for MapWithActors{
+            fn read(&self,p:Pos)->Option<u8>{assert!((-64..320).contains(&p[1]));Some(0)}
+            fn set(&mut self,_:Pos,_:u8)->bool{panic!("unexpected block")}
+            fn air(&self,v:u8)->bool{v==0}
+            fn spawn(&mut self,a:&Actor)->Option<u128>{
+                assert!((-64.0..320.0).contains(&a.pos[1]));
+                self.1+=1;self.0.push((self.1,a.clone()));Some(self.1)
+            }
+            fn remove(&mut self,id:u128)->bool{
+                let old=self.0.len();self.0.retain(|a|a.0!=id);self.0.len()!=old
+            }
+        }
+        let actors=vec![-64.1,-64.,319.9,320.].into_iter().map(|y|Actor{
+            kind:"minecraft:pig".into(),pos:[0.,y,0.],rot:[0.;2],flags:0,dye:None,pose:None,
+        }).collect::<Vec<_>>();
+        let mut w=MapWithActors(vec![],0);
+        let mut h=Journal::default();
+        for op in [Operation::Check,Operation::Place]{
+            let mut t=Task::new(&h,op,1,vec![],actors.clone()).unwrap();
+            assert!(t.step(&mut h,&mut w,B,500).unwrap().is_some());
+            assert_eq!((t.actor_count,t.actor_skipped),(2,2));
+        }
+        assert_eq!(w.0.len(),2);
+        assert_eq!(h.done[0].actors.len(),2);
+        h.replay(&mut w,B,1,Operation::Undo).unwrap();
+        assert!(w.0.is_empty());
+        h.replay(&mut w,B,1,Operation::Redo).unwrap();
+        assert_eq!(w.0.len(),2);
     }
     #[test]
     fn matching_blocks_holes_and_alternate_air_are_preserved() {

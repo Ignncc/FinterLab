@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.7.1"
-description = "Superposición · Importa redstone, crafters y carteles simples."
+version = "0.7.2"
+description = "Superposición · Varias regiones y recorte de altura."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

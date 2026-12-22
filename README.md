@@ -1,8 +1,8 @@
-# FinterLab 0.7.1 · Superposición
+# FinterLab 0.7.2 · Superposición
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y colocar el plano con los controles en primer plano. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.7.1.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador en creativo.
+Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.7.2.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador en creativo.
 
 ## Construir con el teclado
 
@@ -19,13 +19,21 @@ Abre una copia o carga un archivo con **F8 → Biblioteca → Ver en mundo**. Si
 
 R y V conservan la posición, el giro y los reflejos. Suelta el ratón antes de cambiar de herramienta. Mantener pulsada una tecla no repite la acción. Escribir en el chat o en un menú deja los atajos del mundo en pausa. Puedes cambiar los cinco atajos en **Opciones → Controles → FinterLab**. Usa teclas del teclado distintas entre sí y evita F8, que abre la biblioteca.
 
-**Enter coloca sin una segunda confirmación** y hace las mismas comprobaciones que `/flab place`. Para revisar el destino antes de colocar, usa `/flab check`. En el modo normal una obstrucción marca el primer conflicto y conserva la vista. Para revertir la colocación usa `/flab undo`. La opción de colocar desde la biblioteca mantiene su confirmación.
+**Enter coloca sin una segunda confirmación** y hace las mismas comprobaciones que `/flab place`. Para revisar el destino antes de colocar, usa `/flab check`. Con Superponer desactivado una obstrucción marca el primer conflicto y conserva la vista. Para revertir la colocación usa `/flab undo`. La opción de colocar desde la biblioteca mantiene su confirmación.
 
 ## Combinar construcciones
 
-Abre un plano y pulsa **Ver en mundo**. En **F8 → Plano actual** pulsa **Superponer** o escribe `/flab overlay on`. El indicador se vuelve dorado. Usa `/flab check` para anticipar los reemplazos y **Enter** para colocar. **Ctrl+Z** restaura el terreno y **Ctrl+Y** rehace la colocación.
+Abre un plano y pulsa **Ver en mundo**. Superponer está activo por defecto al mostrar un plano. En **F8 → Plano actual** puedes desactivarlo o usar `/flab overlay off`. El indicador dorado muestra que está activo. Usa `/flab check` para anticipar los reemplazos y **Enter** para colocar. **Ctrl+Z** restaura el terreno y **Ctrl+Y** rehace la colocación.
 
-Los bloques del plano sustituyen materiales normales. Sus huecos dejan el mundo intacto. Se respetan los cofres y los demás bloques que ya tienen datos en el destino, incluso si están vacíos. Los bloques idénticos se conservan. El modo se desactiva al cerrar el holograma, cargar otro plano o usar `/flab overlay off`.
+Los bloques del plano sustituyen materiales normales. Sus huecos dejan el mundo intacto. Se respetan los cofres y los demás bloques que ya tienen datos en el destino, incluso si están vacíos. Los bloques idénticos se conservan. El cambio a desactivado dura hasta abrir otro plano o limpiar la vista. El ajuste predeterminado siempre es activo.
+
+## Planos fuera de la altura de construcción
+
+Si parte del holograma está por debajo o por encima de la altura de construcción de la dimensión, se omiten únicamente esos bloques y entidades. El resto se puede colocar y el mensaje informa de las omisiones. Deshacer y rehacer afectan únicamente a los bloques y entidades colocados. No se intenta leer ni escribir fuera de la altura; los chunks sin cargar, los bordes horizontales y los conflictos con el jugador conservan sus comprobaciones.
+
+## Archivos con múltiples regiones
+
+Se leen las posiciones y tamaños (también negativos) de todas las regiones de Litematica como un plano conjunto. Se conservan los huecos, estados, posiciones de entidades y datos portátiles. En una superposición entre regiones gana el primer bloque no vacío por nombre de región y se contabilizan los conflictos. Se deduplican entidades con el mismo UUID de origen y coincidencias de entidades sin UUID entre regiones. Los UUID originales no se guardan en el plano. El cuadro delimitador combinado debe caber dentro del presupuesto de 64 MiB de datos de celdas; regiones demasiado separadas se rechazan con una explicación.
 
 ## Objetos y botín de Litematica y Sponge
 
@@ -89,7 +97,7 @@ La biblioteca permite nombres libres. Los comandos de la versión anterior sigue
 | `/flab overwrite 1` | Permite reemplazar el plano de esa ranura. |
 | `/flab load 1` | Recupera el plano guardado como fantasma. |
 | `/flab import schem 1` | Abre `1.schem` en formato Sponge v2 o v3. |
-| `/flab import litematic 1` | Abre `1.litematic` de una sola región. |
+| `/flab import litematic 1` | Abre `1.litematic` con una o varias regiones. |
 
 Para importar mediante esos comandos, coloca una copia del archivo con el nombre numérico correspondiente en la raíz de la carpeta indicada. Puedes guardar el resultado en una ranura. La importación conserva los bloques y sus estados compatibles con el registro actual. Omite el origen absoluto, biomas, metadatos y puntos de anclaje del archivo. El contenido reaparece frente a ti. Para exportar, copia el archivo `slot-1.schem` fuera de esa carpeta.
 

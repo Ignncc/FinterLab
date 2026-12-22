@@ -1,5 +1,5 @@
 //! Bounded Java edition NBT. Import only the portable subset of entity data.
-use std::{collections::BTreeMap,io::{Read,Write}};
+use std::{collections::{BTreeMap,HashMap,HashSet},io::{Read,Write}};
 use flate2::{bufread::GzDecoder,write::GzEncoder,Compression};
 use crate::blueprint::{Actor,Blueprint,Cargo,Stack,SignSide,DYES,slots,volume,NAME,PARTS,FLAGS};
 
@@ -289,9 +289,24 @@ fn vector<const N:usize>(field:&Tag)->Result<[f64;N]> {
     Ok(v)
 }
 fn actors(m:&Fields,offset:[f64;3])->Result<(Vec<Actor>,usize)> {
-    let Some(entries)=m.get("Entities") else {return Ok((vec![],0))};
+    let (actors,omitted,_)=actors_with_ids(m,offset)?;
+    Ok((actors,omitted))
+}
+// UUIDs are used only to deduplicate overlapping regions, never exported
+// or sent to the game. Older long-pair and current int-array encodings.
+type EntityId=[i32;4];
+fn entity_id(data:&Fields)->Option<EntityId>{
+    if let Some(Tag::Ints(v))=data.get("UUID"){return v.as_slice().try_into().ok();}
+    if let (Some(Tag::Long(a)),Some(Tag::Long(b)))=(data.get("UUIDMost"),data.get("UUIDLeast")){
+        return Some([(*a>>32) as i32,*a as i32,(*b>>32) as i32,*b as i32]);
+    }
+    None
+}
+fn actors_with_ids(m:&Fields,offset:[f64;3])->Result<(Vec<Actor>,usize,Vec<Option<EntityId>>)> {
+    let Some(entries)=m.get("Entities") else {return Ok((vec![],0,vec![]))};
     let Tag::List(entries)=entries else {return Err(BAD)};
     let mut actors=Vec::new();
+    let mut ids=Vec::new();
     for entry in entries {
         let outer=entry.map()?;
         let data=outer.get("Data").or_else(||outer.get("EntityData")).map(Tag::map).transpose()?.unwrap_or(outer);
@@ -319,9 +334,10 @@ fn actors(m:&Fields,offset:[f64;3])->Result<(Vec<Actor>,usize)> {
             Some(index as u8)
         } else {None};
         actors.push(Actor{kind:id.to_owned(),pos,rot,flags,pose,dye});
+        ids.push(entity_id(data).or_else(||entity_id(outer)));
     }
     let omitted=entries.len()-actors.len();
-    Ok((actors,omitted))
+    Ok((actors,omitted,ids))
 }
 
 fn sponge(m:&Fields)->Result<Blueprint> {
@@ -360,13 +376,16 @@ fn sponge(m:&Fields)->Result<Blueprint> {
     Ok(clip)
 }
 
-fn litematic(m:&Fields)->Result<Blueprint> {
-    let regions=get(m,"Regions")?.map()?;
-    if regions.len()!=1 {return Err("Elige un .litematic con una sola región.");}
-    let r=regions.values().next().ok_or(BAD)?.map()?;
-    let dims=get(r,"Size")?.map()?;
-    let dim=|key:&str|get(dims,key)?.num()?.checked_abs().ok_or(BAD);
-    let span=[dim("x")?,dim("y")?,dim("z")?];
+fn xyz(m:&Fields)->Result<[i32;3]> {Ok([get(m,"x")?.num()?,get(m,"y")?.num()?,get(m,"z")?.num()?])}
+fn lite_size(r:&Fields)->Result<([i32;3],[i32;3])>{
+    let signed=xyz(get(r,"Size")?.map()?)?;
+    let [x,y,z]=signed;
+    let span=[x.checked_abs().ok_or(BAD)?,y.checked_abs().ok_or(BAD)?,z.checked_abs().ok_or(BAD)?];
+    volume(span)?;
+    Ok((signed,span))
+}
+fn lite_region(r:&Fields,allow_empty:bool)->Result<(Blueprint,Vec<Option<EntityId>>)>{
+    let (signed,span)=lite_size(r)?;
     let count=volume(span)?;
     let Tag::List(entries)=get(r,"BlockStatePalette")? else {return Err(BAD)};
     let Tag::Longs(words)=get(r,"BlockStates")? else {return Err(BAD)};
@@ -394,14 +413,103 @@ fn litematic(m:&Fields)->Result<Blueprint> {
     });
     // Litematica stores entity offsets from the first (signed) corner.
     let mut offset=[0.;3];
-    for (i,k) in ["x","y","z"].iter().enumerate() {
-        if get(dims,k)?.num()?<0 {offset[i]=(span[i]-1) as f64;}
+    for i in 0..3 {
+        if signed[i]<0 {offset[i]=(span[i]-1) as f64;}
     }
-    let (actors,omitted)=actors(r,offset)?;
-    let mut clip=Blueprint::indexed(span,names,actors,omitted)?;
+    let (actors,omitted,ids)=actors_with_ids(r,offset)?;
+    let mut clip=Blueprint::indexed_region(span,names,actors,omitted,allow_empty)?;
     normalize_lecterns(&mut clip);
-    check_tiles(r,&mut clip,&mut std::collections::HashSet::new())?;
-    Ok(clip)
+    check_tiles(r,&mut clip,&mut HashSet::new())?;
+    Ok((clip,ids))
+}
+
+fn litematic(m:&Fields)->Result<Blueprint> {
+    use crate::blueprint::{Cell,local,index};
+    let regions=get(m,"Regions")?.map()?;
+    if regions.len()==1{return Ok(lite_region(regions.values().next().unwrap().map()?,false)?.0);}
+    if regions.is_empty(){return Err(BAD);}
+    // Positions are signed first corners relative to the same schematic origin.
+    // Compute exclusive maxima in i64 before converting to the combined grid.
+    let mut parts=Vec::new();
+    let mut min=[i64::MAX;3];
+    let mut max=[i64::MIN;3];
+    for value in regions.values(){
+        let r=value.map()?;
+        let (signed,span)=lite_size(r)?;
+        let origin=xyz(get(r,"Position")?.map()?)?.map(i64::from);
+        let low: [i64;3]=std::array::from_fn(|i|origin[i]+i64::from(signed[i].min(0))+i64::from(signed[i]<0));
+        for i in 0..3{min[i]=min[i].min(low[i]);max[i]=max[i].max(low[i]+i64::from(span[i]));}
+        parts.push((r,low));
+    }
+    let span=[i32::try_from(max[0]-min[0]).map_err(|_|LARGE)?,
+        i32::try_from(max[1]-min[1]).map_err(|_|LARGE)?,i32::try_from(max[2]-min[2]).map_err(|_|LARGE)?];
+    let n=volume(span)?;
+    // A tiny sparse file can imply a huge dense bounding box. Bound that
+    // allocation to the existing expanded-NBT memory budget.
+    if n>DECODED/size_of::<Cell>() {return Err("Regiones demasiado separadas para la memoria del plano.");}
+    let mut data=Vec::<Cell>::new();data.try_reserve_exact(n).map_err(|_|LARGE)?;data.resize(n,0);
+    let mut palette=Vec::<String>::new();
+    let mut lookup=HashMap::<String,Cell>::new();
+    let mut cargo=crate::blueprint::CargoMap::new();
+    let mut actors=Vec::new();let mut ignored=0;let mut omitted=0;
+    let mut uuids=HashSet::new();
+    // Older files sometimes lack UUIDs. Count equivalent entities per region
+    // (not globally) so a pair of identical mobs in one region is not collapsed.
+    let mut prior_counts=HashMap::<String,usize>::new();
+    for (r,low) in parts {
+        let (clip,ids)=lite_region(r,true)?;
+        let delta: [i32;3]=std::array::from_fn(|i|(low[i]-min[i]) as i32);
+        let base=delta;
+        ignored+=clip.ignored;omitted+=clip.omitted;
+        for (i,&id) in clip.data.iter().enumerate(){
+            if id==0{continue;}
+            let q=local(clip.span,i);
+            let j=index(span,std::array::from_fn(|k|q[k]+base[k]));
+            let name=&clip.palette[usize::from(id)-1];
+            // Region names are ordered. First non-air wins at conflicting
+            // positions; identical overlaps can still contribute missing cargo.
+            if data[j]!=0{
+                if &palette[usize::from(data[j])-1]!=name {
+                    ignored+=1+clip.cargo.get(&i).map_or(0,Cargo::units);
+                    continue;
+                }
+            }else{
+                let global=if let Some(&id)=lookup.get(name){id}else{
+                    let id=Cell::try_from(palette.len()+1).map_err(|_|LARGE)?;
+                    palette.push(name.clone());lookup.insert(name.clone(),id);id
+                };
+                data[j]=global;
+            }
+            if let Some(c)=clip.cargo.get(&i){
+                use std::collections::btree_map::Entry;
+                match cargo.entry(j){
+                    Entry::Vacant(v)=>{v.insert(c.clone());}
+                    Entry::Occupied(v)=>{if v.get()!=c{ignored+=c.units();}}
+                }
+            }
+        }
+        let mut local_counts=HashMap::<String,usize>::new();
+        for (mut a,id) in clip.actors.into_iter().zip(ids){
+            for i in 0..3{a.pos[i]+=f64::from(base[i]);}
+            if let Some(id)=id{
+                if !uuids.insert(id){continue;}
+            }else{
+                // Actor carries only portable finite values. Include all
+                // attributes in the identity used for UUID-less records.
+                let key=format!("{a:?}");
+                let count=local_counts.entry(key.clone()).or_default();
+                *count+=1;
+                if *count<=prior_counts.get(&key).copied().unwrap_or(0){continue;}
+            }
+            actors.push(a);
+        }
+        for (key,count) in local_counts {
+            let prior=prior_counts.entry(key).or_default();*prior=(*prior).max(count);
+        }
+    }
+    let mut out=Blueprint::build(span,palette,data,actors,omitted)?;
+    out.cargo=cargo;out.ignored=ignored;
+    Ok(out)
 }
 
 pub fn decode(input:&[u8],lite:bool)->Result<Blueprint> {
@@ -593,6 +701,74 @@ mod tests {
         assert_eq!(c.count,1);
         assert_eq!(c.data[21],1);
         assert_eq!(c.palette,["minecraft:oak_log[axis=x]"]);
+    }
+    fn lite_part(pos:[i32;3],size:[i32;3],names:&[&str],indices:&[u64])->Fields{
+        fn xyz_tag(p:[i32;3])->Tag {
+            Tag::Map(["x","y","z"].into_iter().zip(p).map(|(k,n)|(k.into(),Tag::Num(n))).collect())
+        }
+        let palette=names.iter().map(|n|Tag::Map(Fields::from([("Name".into(),Tag::Text(format!("minecraft:{n}")))]))).collect();
+        assert!(names.len()<=4 && indices.len()<=32);
+        let word=indices.iter().enumerate().fold(0u64,|v,(i,&id)|v|(id<<(2*i)));
+        Fields::from([("Position".into(),xyz_tag(pos)),("Size".into(),xyz_tag(size)),
+            ("BlockStatePalette".into(),Tag::List(palette)),("BlockStates".into(),Tag::Longs(vec![word]))])
+    }
+    fn lite_pig(x:f64,id:Option<i32>)->Tag {
+        let mut m=Fields::from([("id".into(),Tag::Text("minecraft:pig".into())),
+            ("Pos".into(),Tag::List([x,0.,0.5].into_iter().map(Tag::Real).collect()))]);
+        if let Some(id)=id{m.insert("UUID".into(),Tag::Ints(vec![1,2,3,id]));}
+        Tag::Map(m)
+    }
+    #[test]
+    fn multiple_lite_regions_merge_signed_positions_palettes_cargo_and_entities(){
+        // A occupies x=-3,-2,-1. B starts at x=1, extends to x=-2.
+        // First non-air wins, air never erases, identical records combine.
+        let mut a=lite_part([-3,2,-5],[3,1,1],&["air","stone","chest"],&[1,2,0]);
+        let mut b=lite_part([1,2,-5],[-4,1,1],&["air","chest","stone","glass"],&[1,3,0,2]);
+        b.insert("TileEntities".into(),Tag::List(vec![Tag::Map(Fields::from([
+            ("id".into(),Tag::Text("minecraft:chest".into())),("x".into(),Tag::Num(0)),
+            ("y".into(),Tag::Num(0)),("z".into(),Tag::Num(0)),
+            ("Items".into(),Tag::List(vec![Tag::Map(Fields::from([
+                ("Slot".into(),Tag::Num(1)),("count".into(),Tag::Num(2)),("id".into(),Tag::Text("minecraft:iron_ingot".into()))
+            ]))]))
+        ]))]));
+        a.insert("Entities".into(),Tag::List(vec![lite_pig(1.5,Some(9)),lite_pig(1.5,None),lite_pig(1.5,None)]));
+        b.insert("Entities".into(),Tag::List(vec![lite_pig(-2.5,Some(9)),lite_pig(-2.5,Some(10)),lite_pig(-2.5,None)]));
+        let air=lite_part([3,2,-5],[1,1,1],&["air"],&[0]);
+        let root=Fields::from([("Regions".into(),Tag::Map(Fields::from([
+            ("A".into(),Tag::Map(a)),("B".into(),Tag::Map(b)),("C".into(),Tag::Map(air))
+        ])))]);
+        let clip=litematic(&root).unwrap();
+        assert_eq!(clip.span,[7,1,1]);
+        let states=clip.data.iter().map(|&id|id.checked_sub(1).map(|i|clip.palette[i as usize].as_str())).collect::<Vec<_>>();
+        assert_eq!(states,[Some("minecraft:stone"),Some("minecraft:chest"),Some("minecraft:glass"),None,Some("minecraft:stone"),None,None]);
+        assert_eq!(clip.count,4);
+        assert_eq!(clip.cargo[&1],Cargo::Items(vec![Stack{slot:1,id:"minecraft:iron_ingot".into(),count:2}]));
+        assert_eq!(clip.actors.len(),4);
+        assert!(clip.actors.iter().all(|a|a.pos==[1.5,0.,0.5]));
+        assert!(clip.same_blocks(&Blueprint::unpack(&clip.pack()).unwrap()));
+        assert!(clip.same_blocks(&decode(&encode(&clip,5136).unwrap(),false).unwrap()));
+        for turn in 0..4 {for mirror in [false,true]{
+            let pose=crate::scene::Pose::new([0;3],turn,mirror).unwrap();
+            let rotated=clip.oriented(pose,clip.palette.clone()).unwrap();
+            assert!(rotated.same_blocks(&decode(&encode(&rotated,5136).unwrap(),false).unwrap()));
+        }}
+    }
+    #[test]
+    fn multiple_lite_regions_first_solid_wins_and_separated_regions_are_bounded(){
+        let a=lite_part([0,0,0],[2,1,1],&["stone"],&[0,0]);
+        let b=lite_part([1,0,0],[1,1,1],&["gold_block"],&[0]);
+        let root=Fields::from([("Regions".into(),Tag::Map(Fields::from([
+            ("A".into(),Tag::Map(a)),("B".into(),Tag::Map(b))
+        ])))]);
+        let clip=litematic(&root).unwrap();
+        assert_eq!((clip.count,clip.ignored),(2,1));
+        assert_eq!(clip.palette,["minecraft:stone"]);
+        let a=lite_part([0,0,0],[1;3],&["stone"],&[0]);
+        let b=lite_part([40_000_000,0,0],[1;3],&["gold_block"],&[0]);
+        let far=Fields::from([("Regions".into(),Tag::Map(Fields::from([
+            ("A".into(),Tag::Map(a)),("B".into(),Tag::Map(b))
+        ])))]);
+        assert!(litematic(&far).is_err());
     }
     #[test]
     fn refuses_excessive_nesting_and_inflated_input() {

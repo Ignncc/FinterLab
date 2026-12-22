@@ -222,7 +222,7 @@ impl FinterLab {
     fn snapshot(&self,host:&dyn ClientHost,ui:&mut Panel)->Result<(),String> {
         let (copy,name,p,serial)={
             let state=self.state();
-            ui.overlay=state.overlay;
+            ui.overlay=state.overlay();
             let active=state.mode.is_some() && state.mode!=Some(Mode::Selection);
             let pose=if active {state.scene.and_then(|s|s.pose())} else {None};
             (state.active().cloned(),state.clip_name.clone(),pose,state.serial)
@@ -289,7 +289,7 @@ impl FinterLab {
                 let mut state=self.state();
                 if state.serial!=ui.serial || ui.live.is_none(){return Err("La vista cambió. Revisa el plano.".into());}
                 let note=state.command(Action::Overlay(!ui.overlay));
-                ui.overlay=state.overlay;
+                ui.overlay=state.overlay();
                 ui.serial=state.serial;
                 ui.notice=Some((note,ui.overlay));
             }
