@@ -1,8 +1,8 @@
-# FinterLab 0.6.0 · Grandes construcciones
+# FinterLab 0.6.1 · Interiores
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y colocar el plano con los controles en primer plano. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.6.0.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador en creativo.
+Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.6.1.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador en creativo.
 
 ## Construir con el teclado
 
@@ -21,6 +21,15 @@ R y V conservan la posición, el giro y los reflejos. Suelta el ratón antes de 
 
 **Enter coloca sin una segunda confirmación** y hace las mismas comprobaciones que `/flab place`. Para revisar el destino antes de colocar, usa `/flab check`. Una obstrucción marca el primer conflicto y conserva la vista. Para revertir la colocación usa `/flab undo`. La opción de colocar desde la biblioteca mantiene su confirmación.
 
+## Interiores de Litematica y Sponge
+
+Carga el archivo original en **F8 → Biblioteca → Actualizar**. El importador ya acepta registros de mobiliario vacío. Conserva la orientación, las dos mitades de una cama o cofre doble y los estados de las estanterías. También admite la vagoneta simple junto a los mobs básicos.
+
+- Admite cofres normales y trampa, barriles, hornos, ahumadores, altos hornos, estantes, camas, atriles sin libro, tolvas, dispensadores y soltadores con datos predeterminados. El juego crea los bloques vacíos a partir de sus estados.
+- Si el plano tiene botín, objetos, libros, datos especiales o eventos pendientes, verás un aviso. Exporta una copia sin esos contenidos si quieres usarla. Conserva el original. La copia de contenedores desde el mundo mediante `/flab copy` sigue restringida.
+- Si cambió el contenido de un bloque después de la colocación, Ctrl+Z detiene la operación. Revisa la posición indicada y devuelve el contenido a su estado anterior para reintentar.
+- Con entidades, gira alrededor de Y. Las vagonetas se colocan en sus posiciones iniciales sin velocidad ni pasajeros. Los modelos de la vista previa pueden ser aproximados.
+
 ## Construcciones grandes
 
 Se eliminaron los topes de 1.024 bloques, 2.048 celdas, 32 por eje y 48 estados. La cantidad que cabe depende de la memoria de Horizon, el archivo y los chunks cargados. Para construir lejos del jugador, mantén el destino cargado. La comprobación abarca el plano entero antes de empezar a escribir.
@@ -33,7 +42,7 @@ Si el holograma excede el presupuesto de dibujo de Horizon, el HUD muestra **Vis
 
 - `/flab copy`, los archivos Sponge y Litematica aceptan soportes para armadura, animales como vacas, cerdos y ovejas, aldeanos y varios otros mobs. La posición de los pies debe quedar dentro de la selección. Los marcadores dorados indican las posiciones de hasta 128 entidades en la vista previa.
 - Gira en **Y** o refleja en X o Z. Se conserva la posición relativa, la orientación y, en los soportes, la pose y las opciones básicas de brazos, tamaño, base y marcador. El historial retira por UUID solo las entidades que creó la operación y que siguen cargadas. Rehacer crea copias nuevas en sus posiciones iniciales.
-- Se copian solo los datos básicos. No se transfieren equipo, inventarios, variantes, nombres, pasajeros, enlaces ni NBT arbitrario. Jugadores, cuadros, marcos, vehículos y tipos no admitidos quedan fuera. Revisa el contador de omitidas. Al volver a colocar la misma copia, sus entidades se crean otra vez.
+- Se copian solo los datos básicos. No se transfieren equipo, inventarios, variantes, nombres, pasajeros, enlaces ni NBT arbitrario. Jugadores, cuadros, marcos, vehículos salvo vagonetas simples y tipos no admitidos quedan fuera. Revisa el contador de omitidas. Al volver a colocar la misma copia, sus entidades se crean otra vez.
 - Antes de usar un plano en una construcción importante, verifica en una copia del mundo una rotación, la colocación, Ctrl+Z y Ctrl+Y. Comprueba que las entidades originales permanezcan en su sitio.
 
 ## Rendimiento
@@ -99,7 +108,7 @@ Para importar mediante esos comandos, coloca una copia del archivo con el nombre
 - La biblioteca lista hasta 1.024 entradas por carpeta. Se recomienda una interfaz de al menos 320 × 240 píxeles de juego. Si la miniatura no está disponible, puedes usar **Ver en mundo** igualmente.
 
 - Los archivos tienen una protección de 16 MiB de entrada y 64 MiB descomprimidos. La paleta usa índices de 16 bits. El formato de salida Sponge admite hasta 32.767 por eje. Los archivos muy grandes pueden exceder la memoria o el tiempo de ejecución de Horizon.
-- Se rechazan bloques con datos adicionales como cofres y carteles, archivos con eventos pendientes y materiales que faltan en el registro local.
+- Los carteles con texto, los eventos pendientes y los materiales ausentes del registro local siguen sin admitirse.
 - Para escaleras y otros bloques direccionales usa Y. Las inclinaciones X y Z admiten cubos simples y troncos. Si una propiedad es incompatible, vuelve a `/flab paste`.
 - El HUD indica cuántos bloques usan una representación aproximada, por ejemplo una escalera de esquina o un cubo de color para un modelo ausente. Al colocar se usa el estado registrado en Horizon.
 - Se comprueba cada destino dentro del mundo, en zona cargada y fuera del jugador. Un bloque diferente detiene la operación. Los que ya coinciden quedan fuera del historial. Solo edita el dueño en creativo sin otros jugadores. Hay ocho pasos de historial en la sesión. Las modificaciones manuales posteriores se respetan al deshacer.

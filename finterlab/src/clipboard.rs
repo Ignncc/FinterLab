@@ -3,13 +3,20 @@ use std::collections::HashMap;
 use mod_api::{BlockState,ClientHost,ConfigPath,Host,HostBlockStates,StructureMirror,StructureRotation};
 use crate::{blueprint::{self,Blueprint},format,scene::{Pos,Pose}};
 
-fn allowed(host:&dyn Host,state:BlockState)->Result<(),String> {
+fn allowed(host:&dyn Host,state:BlockState,from_plan:bool)->Result<(),String> {
     let facts=host.block_states();
     if facts.is_air(state)!=Some(false) {return Err("Estado desconocido o vacío.".into());}
-    if facts.has_block_entity(state)!=Some(false) {
-        return Err("Hay un bloque con datos extra, como un cofre. Exclúyelo de la selección.".into());
+    match facts.has_block_entity(state) {
+        Some(false)=>Ok(()),
+        Some(true) if from_plan=>{
+            let name=host.block_state_string(state).ok_or("No se pudo leer el estado.")?;
+            if format::default_kind(&name).is_some(){Ok(())}
+            else {Err(format!("Bloque con datos no admitidos · {}",name.split('[').next().unwrap_or(&name)))}
+        }
+        // Client-side copies cannot establish that a server inventory is empty.
+        Some(true)=>Err("La copia desde el mundo no incluye contenedores. Usa un plano sin objetos.".into()),
+        None=>Err("El juego no reconoce el estado de este bloque.".into()),
     }
-    Ok(())
 }
 
 pub struct Capture {
@@ -42,7 +49,7 @@ impl Capture {
                 std::collections::hash_map::Entry::Vacant(e)=>{
                     let name=host.block_state_string(state).ok_or("Estado desconocido.")?;
                     let index=if blueprint::air(&name){0}else{
-                        allowed(host,state)?;
+                        allowed(host,state,false)?;
                         palette.push(name);
                         u16::try_from(palette.len()).map_err(|_|"Demasiados materiales diferentes.")?
                     };
@@ -99,7 +106,7 @@ pub fn resolve(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Vec<BlockState>,St
     let facts=host.block_states();
     clip.palette.iter().map(|name|{
         let mut state=host.block_state_id(name).ok_or_else(||format!("Bloque ausente o incompatible · {name}"))?;
-        allowed(host,state)?;
+        allowed(host,state,true)?;
         if p.turn>=4 {
             let canonical=host.block_state_string(state).ok_or("No se pudo leer el estado.")?;
             let target=tilted(&canonical,p)?;
@@ -116,7 +123,7 @@ pub fn resolve(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Vec<BlockState>,St
             };
             if let Some(rot)=rot {state=facts.rotated(state,p.min,rot).ok_or("No se pudo girar el bloque.")?;}
         }
-        if p.turn!=0 || p.mirrored {allowed(host,state)?;}
+        if p.turn!=0 || p.mirrored {allowed(host,state,true)?;}
         Ok(state)
     }).collect()
 }

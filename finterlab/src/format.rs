@@ -6,13 +6,16 @@ use crate::blueprint::{Actor,Blueprint,volume,NAME,PARTS,FLAGS};
 pub const FILE_MAX:usize=16*1024*1024;
 const DECODED:usize=64*1024*1024;
 const BAD:&str="Archivo NBT incompleto o incompatible.";
-const EXTRA:&str="El plano contiene datos de bloque o eventos pendientes que no se pueden conservar.";
+const EXTRA:&str="Datos especiales de bloque incompatibles. Revisa el plano original.";
+const CONTENTS:&str="Hay objetos o botín. Exporta una copia con los contenedores vacíos.";
+const TICKS:&str="Hay eventos pendientes. Espera a que se estabilice la zona y vuelve a copiar.";
+const MISMATCH:&str="Los datos de bloque no coinciden con las posiciones del plano.";
 const LARGE:&str="Archivo demasiado grande o complejo para FinterLab.";
 type Result<T>=std::result::Result<T,&'static str>;
 type Fields=BTreeMap<String,Tag>;
 
 enum Tag {
-    Num(i32), Real(f64), Text(String), Bytes(Vec<u8>), Longs(Vec<u64>),
+    Num(i32), Position([i32;3]), Real(f64), Text(String), Bytes(Vec<u8>), Longs(Vec<u64>),
     List(Vec<Tag>), Map(Fields), Other,
 }
 impl Tag {
@@ -21,10 +24,75 @@ impl Tag {
     fn text(&self)->Result<&str> {if let Self::Text(t)=self {Ok(t)} else {Err(BAD)}}
 }
 fn get<'a>(m:&'a Fields,key:&str)->Result<&'a Tag> {m.get(key).ok_or(BAD)}
-fn simple(m:&Fields)->Result<()> {
-    for key in ["TileEntities","BlockEntities","PendingBlockTicks","PendingFluidTicks"] {
+/// Only blocks whose empty block entity Horizon can create from the block
+/// state alone. Never forward file NBT into the game or accept custom namespaces.
+pub fn default_kind(state:&str)->Option<&'static str> {
+    let id=state.split('[').next()?.strip_prefix("minecraft:")?;
+    Some(match id {
+        "chest"=>"minecraft:chest",
+        "trapped_chest"=>"minecraft:trapped_chest",
+        "barrel"=>"minecraft:barrel",
+        "furnace"=>"minecraft:furnace",
+        "blast_furnace"=>"minecraft:blast_furnace",
+        "smoker"=>"minecraft:smoker",
+        "lectern" if !state.contains("has_book=true")=>"minecraft:lectern",
+        "dispenser"=>"minecraft:dispenser",
+        "dropper"=>"minecraft:dropper",
+        "hopper"=>"minecraft:hopper",
+        name if name.ends_with("_bed")=>"minecraft:bed",
+        name if name.ends_with("_shelf")=>"minecraft:shelf",
+        _=>return None,
+    })
+}
+
+fn empty_field(key:&str,value:&Tag)->Result<()> {
+    match (key,value) {
+        ("Items"|"items",Tag::List(v)) if v.is_empty()=>Ok(()),
+        ("Items"|"items"|"LootTable"|"loot_table"|"LootTableSeed"|"Book"|"book",_)=>Err(CONTENTS),
+        ("components"|"RecipesUsed"|"recipes_used",Tag::Map(m)) if m.is_empty()=>Ok(()),
+        ("lit_total_time"|"lit_time_remaining"|"cooking_time_spent"|"CookTime"|"BurnTime"|
+         "align_items_to_bottom"|"Page"|"page",Tag::Num(0))=>Ok(()),
+        ("cooking_total_time"|"CookTimeTotal",Tag::Num(0|200))=>Ok(()),
+        ("TransferCooldown",Tag::Num(-1|0))=>Ok(()),
+        ("Lock"|"CustomName",Tag::Text(s)) if s.is_empty()=>Ok(()),
+        _=>Err(EXTRA),
+    }
+}
+
+// Litematica uses local x/y/z (relative to the minimum block, including
+// negative extents). Sponge uses Pos and, in v3, a nested Data compound.
+fn check_tiles(m:&Fields,clip:&Blueprint,seen:&mut std::collections::HashSet<usize>)->Result<()> {
+    for key in ["PendingBlockTicks","PendingFluidTicks"] {
         if let Some(t)=m.get(key) {
-            if !matches!(t,Tag::List(v) if v.is_empty()) {return Err(EXTRA);}
+            if !matches!(t,Tag::List(v) if v.is_empty()) {return Err(TICKS);}
+        }
+    }
+    for key in ["TileEntities","BlockEntities"] {
+        let Some(tag)=m.get(key) else {continue};
+        let Tag::List(tiles)=tag else {return Err(BAD)};
+        for t in tiles {
+            let tile=t.map()?;
+            let id=tile.get("id").or_else(||tile.get("Id")).ok_or(EXTRA)?.text()?;
+            let pos=match tile.get("Pos") {
+                Some(Tag::Position(p))=>*p,
+                None=>[get(tile,"x")?.num()?,get(tile,"y")?.num()?,get(tile,"z")?.num()?],
+                _=>return Err(MISMATCH),
+            };
+            if (0..3).any(|i|!(0..clip.span[i]).contains(&pos[i])) {return Err(MISMATCH);}
+            let index=crate::blueprint::index(clip.span,pos);
+            if !seen.insert(index){return Err(MISMATCH);}
+            let material=clip.data[index].checked_sub(1).ok_or(MISMATCH)?;
+            let state=&clip.palette[usize::from(material)];
+            if default_kind(state).ok_or(EXTRA)?!=id {return Err(MISMATCH);}
+            for (k,v) in tile {
+                match k.as_str() {
+                    "id"|"Id" if v.text()?==id=>{},
+                    "x"|"y"|"z" if !tile.contains_key("Pos")=>{},
+                    "Pos"=>{},
+                    "Data"=>for (field,value) in v.map()? {empty_field(field,value)?;},
+                    field=>empty_field(field,v)?,
+                }
+            }
         }
     }
     Ok(())
@@ -75,7 +143,10 @@ impl<'a> Reader<'a> {
                 }
                 Tag::Map(m)
             }
-            11=>{let n=self.len()?;self.take(n.checked_mul(4).ok_or(BAD)?)?;Tag::Other}
+            11=>match self.len()? {
+                3=>Tag::Position([self.int()?,self.int()?,self.int()?]),
+                n=>{self.take(n.checked_mul(4).ok_or(BAD)?)?;Tag::Other}
+            }
             12=>{
                 let n=self.len()?;
                 let v=self.take(n.checked_mul(8).ok_or(BAD)?)?.chunks_exact(8)
@@ -128,14 +199,12 @@ fn actors(m:&Fields,offset:[f64;3])->Result<(Vec<Actor>,usize)> {
 
 fn sponge(m:&Fields)->Result<Blueprint> {
     let m=match m.get("Schematic"){Some(t)=>t.map()?,None=>m};
-    simple(m)?;
     let span=[get(m,"Width")?.num()?,get(m,"Height")?.num()?,get(m,"Length")?.num()?];
     let count=volume(span)?;
     let (blocks,key)=match get(m,"Version")?.num()? {
         2=>(m,"BlockData"),3=>(get(m,"Blocks")?.map()?,"Data"),
         _=>return Err("Usa un archivo Sponge .schem v2 o v3."),
     };
-    simple(blocks)?;
     let mut palette=BTreeMap::new();
     for (name,id) in get(blocks,"Palette")?.map()? {
         let id=id.num()?;
@@ -157,6 +226,9 @@ fn sponge(m:&Fields)->Result<Blueprint> {
     });
     let clip=Blueprint::indexed(span,states,actors,omitted)?;
     if bytes.next().is_some(){return Err(BAD);}
+    let mut seen=std::collections::HashSet::new();
+    check_tiles(m,&clip,&mut seen)?;
+    if key=="Data" {check_tiles(blocks,&clip,&mut seen)?;}
     Ok(clip)
 }
 
@@ -164,7 +236,6 @@ fn litematic(m:&Fields)->Result<Blueprint> {
     let regions=get(m,"Regions")?.map()?;
     if regions.len()!=1 {return Err("Elige un .litematic con una sola región.");}
     let r=regions.values().next().ok_or(BAD)?.map()?;
-    simple(r)?;
     let dims=get(r,"Size")?.map()?;
     let dim=|key:&str|get(dims,key)?.num()?.checked_abs().ok_or(BAD);
     let span=[dim("x")?,dim("y")?,dim("z")?];
@@ -199,7 +270,9 @@ fn litematic(m:&Fields)->Result<Blueprint> {
         if get(dims,k)?.num()?<0 {offset[i]=(span[i]-1) as f64;}
     }
     let (actors,omitted)=actors(r,offset)?;
-    Blueprint::indexed(span,names,actors,omitted)
+    let clip=Blueprint::indexed(span,names,actors,omitted)?;
+    check_tiles(r,&clip,&mut std::collections::HashSet::new())?;
+    Ok(clip)
 }
 
 pub fn decode(input:&[u8],lite:bool)->Result<Blueprint> {
@@ -251,6 +324,24 @@ pub fn encode(clip:&Blueprint,version:i32)->Result<Vec<u8>> {
     }
     let len=i32::try_from(out.len()-start-4).map_err(|_|LARGE)?;
     out[start..start+4].copy_from_slice(&len.to_be_bytes());
+    // Write the empty block-entity records explicitly for Sponge readers.
+    let kinds:Vec<_>=clip.palette.iter().map(|s|default_kind(s)).collect();
+    if kinds.iter().any(Option::is_some) {
+        tag(&mut out,9,"BlockEntities");out.push(10);
+        let start=out.len();
+        out.extend([0;4]);
+        let mut n=0i32;
+        for (i,&cell) in clip.data.iter().enumerate() {
+            let Some(kind)=cell.checked_sub(1).and_then(|m|kinds[usize::from(m)]) else {continue};
+            tag(&mut out,8,"Id");string(&mut out,kind);
+            tag(&mut out,11,"Pos");out.extend(3i32.to_be_bytes());
+            for x in crate::blueprint::local(clip.span,i) {out.extend(x.to_be_bytes());}
+            tag(&mut out,10,"Data");out.extend([0,0]);
+            if out.len()>DECODED {return Err(LARGE);}
+            n+=1;
+        }
+        out[start..start+4].copy_from_slice(&n.to_be_bytes());
+    }
     out.push(0);
     tag(&mut out,9,"Entities");out.push(10);out.extend((clip.actors.len() as i32).to_be_bytes());
     for a in &clip.actors {
@@ -389,5 +480,89 @@ mod tests {
         let c=decode(&v,true).unwrap();
         assert_eq!(c.actors[0].pos,[0.5,0.,0.5]);
         assert_eq!((c.count,c.actors.len(),c.omitted),(3,1,1));
+    }
+    fn furnished_lite(item:bool,tick:bool)->Vec<u8>{
+        let mut v=Vec::new();
+        for k in ["","Regions","Room","Size"] {tag(&mut v,10,k);}
+        int(&mut v,"x",6);int(&mut v,"y",1);int(&mut v,"z",1);v.push(0);
+        let palette=["chest","barrel","red_bed","furnace","oak_shelf","lectern"];
+        tag(&mut v,9,"BlockStatePalette");v.extend([10,0,0,0,6]);
+        for name in palette {
+            tag(&mut v,8,"Name");string(&mut v,&format!("minecraft:{name}"));v.push(0);
+        }
+        tag(&mut v,12,"BlockStates");v.extend([0,0,0,1]);
+        v.extend((0u64..6).fold(0u64,|bits,i|bits|(i<<(3*i))).to_be_bytes());
+        tag(&mut v,9,"TileEntities");v.extend([10,0,0,0,6]);
+        for (i,id) in ["chest","barrel","bed","furnace","shelf","lectern"].iter().enumerate() {
+            tag(&mut v,8,"id");string(&mut v,&format!("minecraft:{id}"));
+            int(&mut v,"x",i as i32);int(&mut v,"y",0);int(&mut v,"z",0);
+            tag(&mut v,10,"components");v.push(0);
+            if i==0 && item {
+                tag(&mut v,9,"Items");v.extend([10,0,0,0,1]);
+                tag(&mut v,8,"id");string(&mut v,"minecraft:diamond");v.push(0);
+            } else if i!=2 && i!=5 {tag(&mut v,9,"Items");v.extend([0;5]);}
+            if i==3 {
+                for key in ["lit_total_time","cooking_time_spent","lit_time_remaining","cooking_total_time"] {
+                    int(&mut v,key,0);
+                }
+                tag(&mut v,10,"RecipesUsed");v.push(0);
+            }
+            if i==4 {tag(&mut v,1,"align_items_to_bottom");v.push(0);}
+            v.push(0);
+        }
+        tag(&mut v,9,"PendingBlockTicks");v.extend([10,0,0,0,tick as u8]);
+        if tick {v.push(0);}
+        tag(&mut v,9,"PendingFluidTicks");v.extend([0;5]);
+        v.extend([0,0,0]);
+        v
+    }
+
+    #[test]
+    fn empty_decorations_survive_litematic_wire_and_sponge_v3() {
+        let c=decode(&furnished_lite(false,false),true).unwrap();
+        assert_eq!(c.count,6);
+        assert_eq!(c.palette.len(),6);
+        assert_eq!(Blueprint::unpack(&c.pack()).unwrap(),c);
+        for turn in 0..4 {for flip in [false,true] {
+            let pose=crate::scene::Pose::new([0;3],turn,flip).unwrap();
+            let rotated=c.oriented(pose,c.palette.clone()).unwrap();
+            let bytes=encode(&rotated,4671).unwrap();
+            assert!(rotated.same_blocks(&decode(&bytes,false).unwrap()));
+        }}
+        assert!(Actor::supported("minecraft:minecart"));
+        assert!(!Actor::supported("minecraft:chest_minecart"));
+        assert!(default_kind("other:chest").is_none());
+        assert!(default_kind("minecraft:lectern[has_book=true]").is_none());
+    }
+    #[test]
+    fn items_tick_events_and_mismatched_tiles_are_never_silently_dropped() {
+        assert_eq!(decode(&furnished_lite(true,false),true),Err(CONTENTS));
+        assert_eq!(decode(&furnished_lite(false,true),true),Err(TICKS));
+        let mut wrong=furnished_lite(false,false);
+        let p=wrong.windows(15).rposition(|s|s==b"minecraft:chest").unwrap();
+        wrong[p..p+15].copy_from_slice(b"minecraft:shelf");
+        assert_eq!(decode(&wrong,true),Err(MISMATCH));
+        let mut out=furnished_lite(false,false);
+        let x=out.windows(4).rposition(|s|s==[3,0,1,b'x']).unwrap()+4;
+        for invalid in [-1i32,6,0] {
+            out[x..x+4].copy_from_slice(&invalid.to_be_bytes());
+            assert_eq!(decode(&out,true),Err(MISMATCH));
+        }
+    }
+    #[test]
+    fn sponge_v2_accepts_only_empty_containers() {
+        let mut v=Vec::new();
+        tag(&mut v,10,"Schematic");int(&mut v,"Version",2);
+        for k in ["Width","Height","Length"] {tag(&mut v,2,k);v.extend([0,1]);}
+        tag(&mut v,10,"Palette");int(&mut v,"minecraft:chest",1);v.push(0);
+        tag(&mut v,7,"BlockData");v.extend([0,0,0,1,1]);
+        tag(&mut v,9,"BlockEntities");v.extend([10,0,0,0,1]);
+        tag(&mut v,8,"Id");string(&mut v,"minecraft:chest");
+        tag(&mut v,11,"Pos");v.extend(3i32.to_be_bytes());v.extend([0;12]);
+        tag(&mut v,9,"Items");v.extend([0;5]);v.extend([0,0]);
+        assert_eq!(decode(&v,false).unwrap().count,1);
+        v.truncate(v.len()-2);
+        tag(&mut v,8,"LootTable");string(&mut v,"custom:loot");v.extend([0,0]);
+        assert_eq!(decode(&v,false),Err(CONTENTS));
     }
 }

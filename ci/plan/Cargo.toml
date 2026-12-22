@@ -1,0 +1,12 @@
+[package]
+name = "check-plan"
+version = "0.1.0"
+publish = false
+edition = "2024"
+
+[[bin]]
+name = "check-plan"
+path = "main.rs"
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

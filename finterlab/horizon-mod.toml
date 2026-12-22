@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.6.0"
-description = "Grandes construcciones · Planos por tandas, entidades y deshacer o rehacer con Ctrl+Z y Ctrl+Y."
+version = "0.6.1"
+description = "Interiores · Importa construcciones amuebladas y vagonetas simples."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

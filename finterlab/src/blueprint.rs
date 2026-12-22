@@ -47,7 +47,7 @@ impl Actor {
     // passengers, equipment, inventories and command-bearing fields.
     pub fn supported(kind:&str)->bool {
         matches!(kind.strip_prefix("minecraft:").unwrap_or(""),
-            "armor_stand"|"villager"|"wandering_trader"|"iron_golem"|"snow_golem"|
+            "armor_stand"|"minecart"|"villager"|"wandering_trader"|"iron_golem"|"snow_golem"|
             "cow"|"pig"|"chicken"|"sheep"|"cat"|"wolf"|"rabbit"|"horse"|"donkey"|"mule"|
             "llama"|"camel"|"parrot"|"bee"|"fox"|"goat"|"mooshroom"|"panda"|"polar_bear"|
             "allay"|"bat"|"ocelot"|"sniffer"|"armadillo"|"frog"|"turtle"|"axolotl"|

@@ -7,13 +7,13 @@ const LIMIT: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
-    Unavailable(Pos), Obstacle(Pos), Overlap(Pos), Distance(Pos),
+    Unavailable(Pos), Contents(Pos), Obstacle(Pos), Overlap(Pos), Distance(Pos),
     Reverted(Pos), Incomplete(Pos), NoHistory, WrongLevel, Memory,
 }
 impl Failure {
     pub fn marker(&self) -> Option<Pos> {
         match *self {
-            Self::Unavailable(p)|Self::Obstacle(p)|Self::Overlap(p)|Self::Distance(p)
+            Self::Unavailable(p)|Self::Contents(p)|Self::Obstacle(p)|Self::Overlap(p)|Self::Distance(p)
             |Self::Reverted(p)|Self::Incomplete(p)=>Some(p),
             _=>None,
         }
@@ -29,7 +29,10 @@ pub struct Outcome {
 pub type Result<T> = std::result::Result<T,Failure>;
 
 /// The runtime boundary must refuse unknown chunks and out-of-range positions.
-pub trait World<S> {
+pub trait World<S,M=()> {
+    // Snapshots are server-only. Stored only for the sparse subset of
+    // positions with a live block entity, never sent back to a blueprint.
+    fn metadata(&self,_:Pos,_:S)->Result<Option<M>> {Ok(None)}
     fn read(&self, pos:Pos) -> Option<S>;
     fn set(&mut self, pos:Pos, state:S) -> bool;
     fn air(&self, state:S) -> bool;
@@ -70,19 +73,20 @@ struct Change<S> { pos:Pos, before:S, after:S }
 use crate::blueprint::Actor;
 #[derive(Clone)]
 struct Instance { spec:Actor, uuid:Option<u128> }
-struct Entry<S,L> { level:L, changes:Vec<Change<S>>, actors:Vec<Instance> }
+type Snapshots<M>=std::collections::BTreeMap<Pos,M>;
+struct Entry<S,L,M> { level:L, metadata:Snapshots<M>, changes:Vec<Change<S>>, actors:Vec<Instance> }
 
-pub struct History<S,L> {
-    done:Vec<Entry<S,L>>,
-    undone:Vec<Entry<S,L>>,
+pub struct History<S,L,M=()> {
+    done:Vec<Entry<S,L,M>>,
+    undone:Vec<Entry<S,L,M>>,
 }
-impl<S,L> Default for History<S,L> {
+impl<S,L,M> Default for History<S,L,M> {
     fn default()->Self {Self{done:Vec::new(),undone:Vec::new()}}
 }
 
 #[derive(PartialEq,Eq)]
 enum Phase { Scan, Entities, Write, Spawn, Rollback }
-pub struct Task<S,L> {
+pub struct Task<S,L,M> {
     pub op:Operation,
     pub level:L,
     blocks:Vec<(Pos,S)>,
@@ -91,23 +95,24 @@ pub struct Task<S,L> {
     cursor:usize,
     changes:Vec<Change<S>>,
     applied:Vec<Instance>,
+    metadata:Snapshots<M>,
     failed:Option<Pos>,
     partial:bool,
     pub actor_count:usize,
     pub actor_skipped:usize,
     skipped:usize,
 }
-impl<S:Copy+Eq,L:Copy+Eq> Task<S,L> {
-    pub fn new(history:&History<S,L>,op:Operation,level:L,blocks:Vec<(Pos,S)>,actors:Vec<Actor>)->Result<Self> {
+impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
+    pub fn new(history:&History<S,L,M>,op:Operation,level:L,blocks:Vec<(Pos,S)>,actors:Vec<Actor>)->Result<Self> {
         let actors=if matches!(op,Operation::Undo|Operation::Redo){
             let e=history.source(op)?;
             if e.level!=level{return Err(Failure::WrongLevel);}
             e.actors.clone()
         }else{actors.into_iter().map(|spec|Instance{spec,uuid:None}).collect()};
-        Ok(Self{op,level,blocks,actors,phase:Phase::Scan,cursor:0,changes:vec![],applied:vec![],
+        Ok(Self{op,level,blocks,actors,phase:Phase::Scan,cursor:0,changes:vec![],applied:vec![],metadata:Snapshots::new(),
             failed:None,partial:false,actor_count:0,actor_skipped:0,skipped:0})
     }
-    pub fn step(&mut self,h:&mut History<S,L>,w:&mut impl World<S>,bounds:Bounds,budget:usize)
+    pub fn step(&mut self,h:&mut History<S,L,M>,w:&mut impl World<S,M>,bounds:Bounds,budget:usize)
         ->Result<Option<Outcome>>
     {
         let replay=matches!(self.op,Operation::Undo|Operation::Redo);
@@ -129,6 +134,9 @@ impl<S:Copy+Eq,L:Copy+Eq> Task<S,L> {
                         let before=w.read(pos).ok_or(Failure::Unavailable(pos))?;
                         if let Some(e)=old {
                             if before!=e.changes[i].after {self.skipped+=1;continue;}
+                            if w.metadata(pos,before)?.as_ref()!=e.metadata.get(&pos) {
+                                return Err(Failure::Contents(pos));
+                            }
                         } else {
                             if before==after {self.skipped+=1;continue;}
                             if !w.air(before) {return Err(Failure::Obstacle(pos));}
@@ -161,12 +169,19 @@ impl<S:Copy+Eq,L:Copy+Eq> Task<S,L> {
                         left=left.saturating_sub(4);
                         let c=self.changes[self.cursor];
                         // Never roll back an unrelated edit made between ticks.
-                        if bounds.check(c.pos,!w.air(c.after)).is_err() || w.read(c.pos)!=Some(c.before) {
+                        if bounds.check(c.pos,!w.air(c.after)).is_err() || w.read(c.pos)!=Some(c.before)
+                            || (replay && !matches!(w.metadata(c.pos,c.before),
+                                Ok(ref current) if current.as_ref()==h.source(self.op)?.metadata.get(&c.pos))) {
                             self.failed=Some(c.pos);break;
                         }
                         self.cursor+=1;
                         if !w.set(c.pos,c.after) || w.read(c.pos)!=Some(c.after) {
                             self.failed=Some(c.pos);break;
+                        }
+                        match w.metadata(c.pos,c.after) {
+                            Ok(Some(data))=>{self.metadata.insert(c.pos,data);}
+                            Ok(None)=>{},
+                            Err(_)=>{self.failed=Some(c.pos);break;}
                         }
                     }
                     if self.failed.is_some(){self.phase=Phase::Rollback;continue;}
@@ -179,7 +194,8 @@ impl<S:Copy+Eq,L:Copy+Eq> Task<S,L> {
                         let c=self.changes[self.cursor];
                         match w.read(c.pos) {
                             Some(v) if v==c.before=>{},
-                            Some(v) if v==c.after=>{
+                            Some(v) if v==c.after && matches!(w.metadata(c.pos,v),
+                                Ok(ref current) if current.as_ref()==self.metadata.get(&c.pos))=>{
                                 w.set(c.pos,c.before);self.partial|=w.read(c.pos)!=Some(c.before);
                             }
                             _=>self.partial=true,
@@ -209,7 +225,8 @@ impl<S:Copy+Eq,L:Copy+Eq> Task<S,L> {
                         if self.op==Operation::Place {h.undone.clear();}
                         let dest=if self.op==Operation::Undo {&mut h.undone}else{&mut h.done};
                         if dest.len()==LIMIT {dest.remove(0);}
-                        dest.push(Entry{level:self.level,changes:std::mem::take(&mut self.changes),
+                        dest.push(Entry{level:self.level,metadata:std::mem::take(&mut self.metadata),
+                            changes:std::mem::take(&mut self.changes),
                             actors:std::mem::take(&mut self.applied)});
                     }
                     return Ok(Some(Outcome{count,skipped:self.skipped}));
@@ -218,25 +235,25 @@ impl<S:Copy+Eq,L:Copy+Eq> Task<S,L> {
         }
     }
 }
-impl<S:Copy+Eq,L:Copy+Eq> History<S,L> {
-    fn stack(&mut self,op:Operation)->&mut Vec<Entry<S,L>> {
+impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> History<S,L,M> {
+    fn stack(&mut self,op:Operation)->&mut Vec<Entry<S,L,M>> {
         if op==Operation::Undo {&mut self.done}else{&mut self.undone}
     }
-    fn source(&self,op:Operation)->Result<&Entry<S,L>> {
+    fn source(&self,op:Operation)->Result<&Entry<S,L,M>> {
         let stack=if op==Operation::Undo {&self.done}else{&self.undone};
         stack.last().ok_or(Failure::NoHistory)
     }
     #[cfg(test)]
-    fn arch(&mut self,w:&mut impl World<S>,b:Bounds,l:L,p:Pose,pal:[S;MATERIALS],commit:bool)->Result<Outcome>{
+    fn arch(&mut self,w:&mut impl World<S,M>,b:Bounds,l:L,p:Pose,pal:[S;MATERIALS],commit:bool)->Result<Outcome>{
         self.place(w,b,l,&p.cells().map(|(pos,i)|(pos,pal[i])),commit)
     }
     #[cfg(test)]
-    fn place(&mut self,w:&mut impl World<S>,b:Bounds,l:L,blocks:&[(Pos,S)],commit:bool)->Result<Outcome>{
+    fn place(&mut self,w:&mut impl World<S,M>,b:Bounds,l:L,blocks:&[(Pos,S)],commit:bool)->Result<Outcome>{
         let op=if commit{Operation::Place}else{Operation::Check};
         Ok(Task::new(self,op,l,blocks.to_vec(),vec![])?.step(self,w,b,usize::MAX)?.unwrap())
     }
     #[cfg(test)]
-    fn replay(&mut self,w:&mut impl World<S>,b:Bounds,l:L,op:Operation)->Result<Outcome>{
+    fn replay(&mut self,w:&mut impl World<S,M>,b:Bounds,l:L,op:Operation)->Result<Outcome>{
         Ok(Task::new(self,op,l,vec![],vec![])?.step(self,w,b,usize::MAX)?.unwrap())
     }
 }
@@ -478,5 +495,55 @@ mod tests {
         assert_eq!(w.1[&10].pos,[0.;3]);
         h.replay(&mut w,B,1,Operation::Undo).unwrap();
         assert_eq!(w.1.len(),1);
+    }
+
+    #[derive(Default)]
+    struct Cabinets {
+        blocks:Map,
+        items:u16,
+    }
+    impl World<u8,u16> for Cabinets {
+        fn read(&self,p:Pos)->Option<u8>{self.blocks.read(p)}
+        fn air(&self,v:u8)->bool{v==0}
+        fn set(&mut self,p:Pos,v:u8)->bool{self.blocks.set(p,v)}
+        fn metadata(&self,_:Pos,v:u8)->Result<Option<u16>>{Ok((v==5).then_some(self.items))}
+    }
+    #[test]
+    fn undo_protects_new_inventory_and_is_retryable_after_emptying() {
+        let mut world=Cabinets::default();
+        let mut h=History::<u8,u8,u16>::default();
+        let chest=[3,65,5];
+        let blocks=[([2,65,5],2),(chest,5)];
+        h.place(&mut world,B,1,&blocks,true).unwrap();
+        world.items=8;
+        assert_eq!(h.replay(&mut world,B,1,Operation::Undo),Err(Failure::Contents(chest)));
+        assert_eq!(world.blocks.writes,2);
+        world.items=0;
+        assert_eq!(h.replay(&mut world,B,1,Operation::Undo).unwrap().count,2);
+        assert_eq!(h.replay(&mut world,B,1,Operation::Redo).unwrap().count,2);
+        world.items=9;
+        assert_eq!(h.replay(&mut world,B,1,Operation::Undo),Err(Failure::Contents(chest)));
+    }
+    #[test]
+    fn inventory_changed_between_ticks_survives_commit_and_rollback() {
+        let mut world=Cabinets::default();
+        let mut h=History::<u8,u8,u16>::default();
+        let chest=[3,65,5];
+        let wall=[2,65,5];
+        let blocks=[(wall,2),(chest,5)];
+        h.place(&mut world,B,1,&blocks,true).unwrap();
+        let mut undo=Task::new(&h,Operation::Undo,1,vec![],vec![]).unwrap();
+        assert_eq!(undo.step(&mut h,&mut world,B,6),Ok(None));
+        world.items=5;
+        assert_eq!(undo.step(&mut h,&mut world,B,30),Err(Failure::Reverted(chest)));
+        assert_eq!(world.read(chest),Some(5));
+        assert_eq!(world.read(wall),Some(2));
+        let mut w=Cabinets::default();
+        let mut place=Task::new(&h,Operation::Place,1,vec![(chest,5),(wall,2)],vec![]).unwrap();
+        assert_eq!(place.step(&mut h,&mut w,B,6),Ok(None));
+        w.items=4;
+        w.blocks.fail.push(2);
+        assert_eq!(place.step(&mut h,&mut w,B,30),Err(Failure::Incomplete(wall)));
+        assert_eq!(w.read(chest),Some(5));
     }
 }

@@ -69,7 +69,26 @@ jobs:
       - name: Upload the ready-to-use mod
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: finterlab-0.6.0-hmod
-          path: dist/finterlab-0.6.0.hmod
+          name: finterlab-0.6.1-hmod
+          path: dist/finterlab-0.6.1.hmod
           if-no-files-found: error
           retention-days: 30
+
+  # A separate diagnostic artifact for running private fixtures offline.
+  plan-checker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build standalone plan inspector
+        run: |
+          rustup target add wasm32-wasip1
+          cargo build --release --manifest-path ci/plan/Cargo.toml --target wasm32-wasip1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: diagnostic-plan-checker
+          path: ci/plan/target/wasm32-wasip1/release/check-plan.wasm
+          if-no-files-found: error
+          retention-days: 3

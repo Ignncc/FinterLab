@@ -2,7 +2,7 @@
 //! entry, the full footprint and the owner before any block can change.
 use std::sync::{Arc, Mutex};
 use mod_api::{
-    BlockState, BlockUpdateFlags, ClientHost, GameMode, IPayloadContext, LevelRef, PayloadCodec,
+    BlockState, BlockUpdateFlags, Compound, HostBlockStates, ClientHost, GameMode, IPayloadContext, LevelRef, PayloadCodec,
     PayloadId, PlayerRef, Registrar, ServerHost, ToClient, ToServer,
 };
 use crate::{State, placement::{Bounds, Failure, History, Outcome, Task, World},
@@ -34,10 +34,10 @@ impl Packet {
     }
 }
 
-type Journal=History<BlockState,LevelRef>;
+type Journal=History<BlockState,LevelRef,Compound>;
 struct Job {
     player:PlayerRef,
-    task:Task<BlockState,LevelRef>,
+    task:Task<BlockState,LevelRef,Compound>,
     packet:Packet,
     paused:bool,
 }
@@ -168,12 +168,13 @@ struct Level<'a> {
     air:[Option<BlockState>;3],
     // Only lives for this synchronous main-thread operation. The game
     // cannot stream in another chunk or tick between these reads.
+    has_data:std::cell::RefCell<std::collections::HashMap<BlockState,bool>>,
     loaded:std::cell::RefCell<std::collections::HashSet<Pos>>,
 }
 
 fn layer([x,y,z]:Pos)->Pos {[x.div_euclid(16),y,z.div_euclid(16)]}
 
-impl World<BlockState> for Level<'_> {
+impl World<BlockState,Compound> for Level<'_> {
     fn read(&self,p:Pos)->Option<BlockState> {
         let key=layer(p);
         if !self.loaded.borrow().contains(&key) {
@@ -181,6 +182,22 @@ impl World<BlockState> for Level<'_> {
             self.loaded.borrow_mut().insert(key);
         }
         self.level.block_state(self.host,p)
+    }
+    fn metadata(&self,p:Pos,state:BlockState)->crate::placement::Result<Option<Compound>> {
+        if self.air(state) {return Ok(None);}
+        let cached=self.has_data.borrow().get(&state).copied();
+        let has_data=match cached {
+            Some(v)=>v,
+            None=>{
+                let value=self.host.block_states().has_block_entity(state).ok_or(Failure::Unavailable(p))?;
+                self.has_data.borrow_mut().insert(state,value);
+                value
+            }
+        };
+        if !has_data {return Ok(None);}
+        // A placeholder may have no data until the first interaction.
+        let Some(entity)=self.host.block_entity(self.level,p) else {return Ok(None)};
+        entity.data(self.host).map(Some).ok_or(Failure::Unavailable(p))
     }
     fn set(&mut self,p:Pos,state:BlockState)->bool {
         let flags=BlockUpdateFlags::CLIENTS | BlockUpdateFlags::KNOWN_SHAPE
@@ -231,6 +248,7 @@ fn validate(host:&dyn ServerHost,p:PlayerRef,dim:&str)->Result<LevelRef,&'static
 fn problem(err:Failure)->&'static str {
     match err {
         Failure::Unavailable(_)=>"Fuera del mundo o zona sin cargar.",
+        Failure::Contents(_)=>"Cambió el contenido de un bloque. Revísalo antes de deshacer.",
         Failure::Obstacle(_)=>"Hay un bloque en el camino. Mueve la vista y prueba /flab check.",
         Failure::Overlap(_)=>"La construcción te atravesaría. Apártate e inténtalo de nuevo.",
         Failure::Distance(_)=>"Posición del jugador no válida.",
@@ -280,7 +298,7 @@ fn advance(s:&mut Session,host:&mut dyn ServerHost) {
     let Some(player)=p.entity().bounding_box(host) else{return};
     let Some(border)=level.world_border(host) else{return};
     let air=["minecraft:air","minecraft:cave_air","minecraft:void_air"].map(|n|host.block_state_id(n));
-    let mut w=Level{host,level,dimension:&job.packet.dimension,air,loaded:Default::default()};
+    let mut w=Level{host,level,dimension:&job.packet.dimension,air,has_data:Default::default(),loaded:Default::default()};
     let result=job.task.step(&mut s.history,&mut w,Bounds{player,border},BUDGET);
     if matches!(result,Ok(None)){return;}
     let Job{task,mut packet,..}=s.job.take().unwrap();
