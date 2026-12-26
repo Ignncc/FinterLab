@@ -1,6 +1,6 @@
 # FinterLab · Guía de desarrollo para survival
 
-**26 de diciembre de 2026** · [FinterLab 0.8.0](https://github.com/Ignncc/FinterLab/tree/39ea07786429a414df3e7c513102873e5a25d92a) · Horizon `c666da0` · Rust → WASM → `.hmod`
+**26 de diciembre de 2026** · FinterLab 0.8.1 · Horizon `c666da0` · Rust → WASM → `.hmod`
 
 En un mundo local de supervivencia, el jugador construye a mano. Abre la biblioteca con **F8** y elige **Ver en mundo**. Usa **V** para mover el plano, **R** para girarlo y **Enter** para fijar la guía. Después, usa **Enter** o **Re Pág** para subir una capa y **Av Pág** para bajar. **F8 → Plano actual → Materiales** compara el trabajo pendiente con el inventario al abrir el menú.
 
@@ -13,7 +13,7 @@ Para retomar una tarea, lee hasta la tabla y abre los archivos de la fila corres
 | Tarea | Punto de entrada | Qué comprobar |
 | --- | --- | --- |
 | Progreso y errores | [survival.rs](finterlab/src/survival.rs) · `compare`, `Guide::scan`, `hint` | Solo se cuentan bloques del plano dentro de altura. Una zona sin cargar queda por verificar. |
-| Mundo e inventario | [guide.rs](finterlab/src/guide.rs) · `start_guide`, `tick_guide`, `inventory` | La capa visible tiene prioridad. El límite es de 192 lecturas por ciclo, hasta 96 en la primera pasada de la capa. |
+| Mundo e inventario | [guide.rs](finterlab/src/guide.rs) · `start_guide`, `tick_guide`, `inventory` | Todas las capas al fijar la guía. Si se elige una capa, esa capa tiene prioridad. El límite es de 192 lecturas por ciclo, hasta 96 en la primera pasada de la capa. |
 | Materiales y menú | [survival.rs](finterlab/src/survival.rs) · `requirement`, `materials` → [shelf.rs](finterlab/src/shelf.rs) · `snapshot` → [panel.rs](finterlab/src/panel.rs) | El total incluye todas las capas y los bloques sin verificar. Un inventario desconocido se muestra con un guion. |
 | Holograma y giro | [scene.rs](finterlab/src/scene.rs) · `Pose`, [clipboard.rs](finterlab/src/clipboard.rs) · `oriented`, [render.rs](finterlab/src/render.rs) · `prepare`, `stage` | Dibujar y comparar la misma orientación. Los aciertos desaparecen y los errores aparecen en rojo. |
 | Importación | [format.rs](finterlab/src/format.rs) · `decode`, `lite_region`, `litematic`, `check_tiles` → [blueprint.rs](finterlab/src/blueprint.rs) | Distinguir errores de lectura de un bloque ausente del registro de Horizon en `clipboard::resolve`. |
@@ -59,6 +59,8 @@ Desde la raíz, con Rust disponible, el [comprobador](ci/plan/main.rs) permite r
 cargo test --manifest-path ci/plan/Cargo.toml
 cargo run --quiet --manifest-path ci/plan/Cargo.toml -- litematic 5023 < arbol.litematic > prueba.schem
 ```
+
+En 0.8.1 el holograma conserva el color del material esperado y usa esquinas rojas para los conflictos. Incluye modelos adicionales de alfombras, losas dobles, escaleras y trampillas, y reduce el panel de materiales a páginas con iconos nativos del inventario. La API de la Nightly fijada no expone una conversión general de los estados portátiles a los índices numéricos requeridos por `block_state_model`; algunas geometrías de estados complejos aún se aproximan.
 
 En 0.8.0 se probó el árbol de 47 × 36 × 34 con `Version=7`, `SubVersion=1` y `MinecraftDataVersion=5023`. Se recuperaron 7.745 bloques, 10 nidos y 24 abejas libres. La simulación llegó a 7.745/7.745. Las dos casas dieron 985 y 444 bloques y la granja de hierro, 29.276. El comprobador ensaya ocho orientaciones con reflejos y simula el progreso. La interfaz, el inventario real y el rendimiento requieren pruebas en Horizon.
 

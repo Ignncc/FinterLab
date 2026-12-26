@@ -13,6 +13,12 @@ const DEPTH: WorldDepth = WorldDepth::Tested;
 // the selection itself and keep picking on the original pivot and radii.
 const HANDLES: WorldDepth = WorldDepth::ThroughWalls;
 const GHOST: u32 = 0x80ff_ffff;
+// The guide is brighter than the creative preview. Preserve the expected
+// texture even when a different, real block shares its position.
+const GUIDE_MISSING_ALPHA:u32=0xb0;
+const GUIDE_WRONG_ALPHA:u32=0xe8;
+const GUIDE_UNKNOWN_ALPHA:u32=0x90;
+const CONFLICT_COLOR:u32=0xffff626b;
 pub const MODELS: [&str;MATERIALS] = [
     "minecraft:block/stone_bricks", "minecraft:block/oak_planks", "minecraft:block/diamond_block",
     "minecraft:block/gold_block", "minecraft:block/oak_log",
@@ -136,23 +142,24 @@ pub fn model_paths()->Vec<String> {
         paths.insert(format!("minecraft:block/{name}"));
     }
     for base in ["oak","spruce","birch","jungle","acacia","dark_oak","cherry","mangrove","pale_oak"] {
-        for suffix in ["planks","log","stairs","slab","slab_top","leaves"] {
+        for suffix in ["planks","log","stairs","stairs_inner","stairs_outer","slab","slab_top","leaves","trapdoor_bottom","trapdoor_top","trapdoor_open"] {
             paths.insert(format!("minecraft:block/{base}_{suffix}"));
         }
         paths.insert(format!("minecraft:block/stripped_{base}_log"));
     }
     for base in ["stone","cobblestone","stone_brick","brick","quartz","sandstone",
                  "nether_brick","deepslate_brick","deepslate_tile","cobbled_deepslate"] {
-        for suffix in ["stairs","slab","slab_top"] {
+        for suffix in ["stairs","stairs_inner","stairs_outer","slab","slab_top"] {
             paths.insert(format!("minecraft:block/{base}_{suffix}"));
         }
     }
     for dye in ["white","light_gray","gray","black","brown","red","orange","yellow","lime",
                 "green","cyan","light_blue","blue","purple","magenta","pink"] {
-        for suffix in ["wool","concrete","terracotta","stained_glass"] {
+        for suffix in ["wool","carpet","concrete","terracotta","stained_glass","stained_glass_pane_post"] {
             paths.insert(format!("minecraft:block/{dye}_{suffix}"));
         }
     }
+    paths.insert("minecraft:block/glass_pane_post".into());
     paths.into_iter().collect()
 }
 
@@ -174,20 +181,44 @@ impl Prepared {
 
 fn model_name(name:&str)->Option<String> {
     let id=name.split('[').next()?.strip_prefix("minecraft:")?;
-    if id.ends_with("_slab") && name.contains("type=double") {return None;}
-    let top=if id.ends_with("_slab") && name.contains("type=top") {"_top"} else {""};
-    Some(format!("minecraft:block/{id}{top}"))
+    if id.ends_with("_slab") && name.contains("type=double") {
+        let base=id.strip_suffix("_slab")?;
+        let full=match base {
+            "oak"|"spruce"|"birch"|"jungle"|"acacia"|"dark_oak"|"cherry"|"mangrove"|"pale_oak" =>
+                format!("{base}_planks"),
+            "stone_brick"|"nether_brick"|"deepslate_brick"|"deepslate_tile" => format!("{base}s"),
+            "brick"=>"bricks".into(), "quartz"=>"quartz_block".into(),
+            other=>other.to_owned(),
+        };
+        return Some(format!("minecraft:block/{full}"));
+    }
+    let variant=if id.ends_with("_slab") && name.contains("type=top") {"_top"}
+        else if id.ends_with("_stairs") && name.contains("shape=inner") {"_inner"}
+        else if id.ends_with("_stairs") && name.contains("shape=outer") {"_outer"}
+        else if id.ends_with("_trapdoor") {
+            if name.contains("open=true") {"_open"}
+            else if name.contains("half=top") {"_top"} else {"_bottom"}
+        } else if id.ends_with("glass_pane") {"_post"} else {""};
+    Some(format!("minecraft:block/{id}{variant}"))
 }
 
 fn orient_model(copy:&mut ModelInstance,name:&str) {
     if name.contains("axis=x") || name.contains("axis=z") {horizontal(copy,name.contains("axis=x"));}
-    if !name.contains("_stairs[") {return;}
-    // The unbaked stair ascends east. Keep the determinant positive on upper stairs.
-    if name.contains("half=top") {
+    let stair=name.contains("_stairs[");
+    let trapdoor=name.contains("_trapdoor[");
+    if !stair && !trapdoor {return;}
+    // Standalone stairs ascend east. Trapdoor open models face north.
+    let top=stair && name.contains("half=top");
+    if top {
         copy.transform=[1.,0.,0.,0., 0.,-1.,0.,1., 0.,0.,-1.,1.];
     }
-    let turns=if name.contains("facing=north") {3} else if name.contains("facing=west"){2}
+    let mut turns=if name.contains("facing=north") {3} else if name.contains("facing=west"){2}
         else if name.contains("facing=south"){1} else {0};
+    if trapdoor {turns=(turns+1)%4;}
+    if stair && (name.contains("shape=inner") || name.contains("shape=outer")) {
+        if name.contains("_left") {turns=(turns+3)%4;}
+        if top {turns=(turns+1)%4;}
+    }
     for _ in 0..turns {
         let a=copy.transform;
         copy.transform=[-a[8],-a[9],-a[10],1.-a[11], a[4],a[5],a[6],a[7], a[0],a[1],a[2],a[3]];
@@ -239,7 +270,8 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
                 .and_then(|v|facts.map_color_rgba(v*4+2))
                 .map(|[r,g,b,_]|u32::from_be_bytes([255,r,g,b])).unwrap_or(0xffde82ff)
         } else {0xffff_ffff};
-        let approx=proxy || name.contains("shape=inner") || name.contains("shape=outer")
+        let approx=proxy || name.contains("glass_pane") || name.contains("shape=inner")
+            || name.contains("shape=outer") || name.contains("_trapdoor[")
             || name.contains("waterlogged=true") || name.contains("snowy=true");
         // Multiple orientations of one material share a draw submission.
         let group=*groups.entry(if proxy {None}else{path}).or_insert_with(||{
@@ -302,19 +334,23 @@ fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:
             match g.mark(pos) {
                 Mark::Done|Mark::Outside=>false,
                 Mark::Wrong=>{
-                    if lines.len()<96*12 {
-                        obstruction(std::array::from_fn(|a|min[a] as i32+pos[a]),lines);
+                    if lines.len()<96*24 {
+                        guide_conflict(std::array::from_fn(|a|min[a] as i32+pos[a]),lines);
                     }
-                    m.color=0x80ff4958;
+                    m.color=(m.color&0x00ff_ffff)|(GUIDE_WRONG_ALPHA<<24);
                     true
                 }
-                Mark::Unknown|Mark::Missing=>true,
+                Mark::Unknown|Mark::Missing=>{
+                    let alpha=if g.mark(pos)==Mark::Missing {GUIDE_MISSING_ALPHA}else{GUIDE_UNKNOWN_ALPHA};
+                    m.color=(m.color&0x00ff_ffff)|(alpha<<24);
+                    true
+                },
             }
         });
     }
     for instance in batch {
         for axis in 0..3 {instance.origin[axis]+=min[axis];}
-        if !solid {instance.color &= GHOST;}
+        if !solid && guide.is_none() {instance.color &= GHOST;}
         offset_model(instance,eye);
     }
 }
@@ -441,6 +477,20 @@ fn obstruction(pos:Pos, lines:&mut Vec<WorldLine>) {
             if m&(1<<a)==0 {
                 lines.push(WorldLine::new(corner(m),corner(m|(1<<a)),0xffff4958,4.2,DEPTH));
             }
+        }
+    }
+}
+
+// Small corner brackets preserve material readability instead of drawing
+// a continuous red grid over every conflicting block. They stay anchored
+// to the actual target, even when a slab or carpet is hidden inside terrain.
+fn guide_conflict(pos:Pos,lines:&mut Vec<WorldLine>) {
+    let p=pos.map(|n|f64::from(n)-0.008);
+    for mask in 0..8 {
+        let corner:V=std::array::from_fn(|i|p[i]+if mask&(1<<i)==0 {0.}else{1.016});
+        for axis in 0..3 {
+            let delta=if mask&(1<<axis)==0 {0.16}else{-0.16};
+            lines.push(WorldLine::new(corner,shift(corner,axis,delta),CONFLICT_COLOR,1.8,DEPTH));
         }
     }
 }
@@ -652,7 +702,10 @@ mod tests {
         assert_eq!(model_name("minecraft:oak_slab[type=top,waterlogged=false]").unwrap(),"minecraft:block/oak_slab_top");
         assert!(model_name("custom:oak_planks").is_none());
         let models=model_paths();
-        assert!(models.len()<256);
+        assert!(models.len()<400);
+        for name in ["minecraft:block/gray_carpet","minecraft:block/oak_stairs_inner","minecraft:block/spruce_trapdoor_open","minecraft:block/glass_pane_post"] {assert!(models.iter().any(|s|s==name));}
+        assert_eq!(model_name("minecraft:oak_slab[type=double]").unwrap(),"minecraft:block/oak_planks");
+        assert_eq!(model_name("minecraft:oak_stairs[shape=outer_left]").unwrap(),"minecraft:block/oak_stairs_outer");
         for id in MODELS {assert!(models.iter().any(|s|s==id));}
     }
 
@@ -701,9 +754,17 @@ mod tests {
         let (mut batch,mut lines)=(vec![],vec![]);
         stage(&mut batch,&local,[17.,-53.,-12.],[0.;3],false,Some(&view),&mut lines);
         assert_eq!(batch.len(),2);
-        assert_eq!(lines.len(),12);
-        assert_eq!(batch[0].color,GHOST);
-        assert_eq!(batch[1].color,0x80ff4958);
+        assert_eq!(lines.len(),24);
+        assert_eq!(batch[0].color,(GUIDE_MISSING_ALPHA<<24)|0x00ff_ffff);
+        assert_eq!(batch[1].color,(GUIDE_WRONG_ALPHA<<24)|0x00ff_ffff);
+        assert!(lines.iter().all(|l|l.color==CONFLICT_COLOR && l.width<2. && l.depth==DEPTH));
+        // Proxy RGB, tint and the exact target position must survive warnings.
+        let mut proxy=local[2].with_color(0xff55aa33);
+        proxy.tint=0xffaa8866;
+        stage(&mut batch,&[proxy],[17.,-53.,-12.],[0.;3],false,Some(&view),&mut vec![]);
+        assert_eq!(batch[0].color,0xe855aa33);
+        assert_eq!(batch[0].tint,proxy.tint);
+        assert_eq!(batch[0].origin,towards_camera([19.,-53.,-12.],[0.;3],GHOST_LAYER));
     }
 
     #[test]

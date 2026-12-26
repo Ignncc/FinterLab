@@ -305,6 +305,8 @@ impl Hooks for FinterLab {
         state.palette=palette;
         state.preview=None;
         state.report=Report::default();
+        drop(state);
+        if let Some(p)=self.desk().panel.as_mut(){p.icons=Default::default();}
     }
 
     fn register_client_commands(&self,_:&mut dyn ClientHost,event:&mut RegisterClientCommandsEvent<'_>) {
@@ -422,8 +424,19 @@ impl Hooks for FinterLab {
         if host.mod_screen()!=Some(shelf::ID){return;}
         let panel=self.desk().panel.clone();
         let Some(panel)=panel else {return;};
-        let (targets,rows,offset)=panel::paint(&mut *event.draw,event.screen.mouse,&panel);
+        // Resolve only visible material rows. Cache registry keys while the
+        // panel is open; use the native GUI renderer with its current textures.
+        let mut icons=panel.icons.clone();
+        let (targets,rows,offset)=panel::paint(&mut *event.draw,event.screen.mouse,&panel,|id,draw,at,size|{
+            let key=if let Some(cached)=icons.get(id) {*cached} else {
+                let key=Identifier::parse(id).ok().and_then(|name|host.item_key(&name));
+                if icons.len()<1024 {Arc::make_mut(&mut icons).insert(id.to_owned(),key);}
+                key
+            };
+            key.is_some_and(|key|draw.item_stack(&mod_api::ItemStack::of(key),at,size))
+        });
         if let Some(p)=self.desk().panel.as_mut() {
+            p.icons=icons;
             p.targets=targets;
             p.rows=rows;
             p.offset=offset;

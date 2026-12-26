@@ -125,8 +125,8 @@ impl Guide {
             marks[i]=Mark::Unknown;
         }
         total.unknown=total.total;
-        let y=*layers.keys().next().ok_or("Sin bloques dentro de la altura del mundo. Mueve el plano.")?;
-        let view=View{clip,layer:Some(y),marks:Arc::new(marks)};
+        layers.keys().next().ok_or("Sin bloques dentro de la altura del mundo. Mueve el plano.")?;
+        let view=View{clip,layer:None,marks:Arc::new(marks)};
         Ok(Self{view,min,total,layers,pending,global:0,focus:0,hint:None})
     }
 
@@ -259,6 +259,10 @@ mod tests {
     #[test]
     fn skips_empty_layers_and_clipped_blocks() {
         let mut g=guide();
+        assert_eq!(g.view.layer,None);
+        assert_eq!(g.view.range(),0..6);
+        assert_eq!(g.current().total,3);
+        g.change(1);
         assert_eq!(g.view.range(),0..2);
         g.change(1);
         assert_eq!(g.view.range(),4..6);

@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.8.0"
-description = "Guía de supervivencia · Capas, materiales y progreso al construir."
+version = "0.8.1"
+description = "Guía de supervivencia · Holograma más claro e iconos de materiales."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

@@ -1,17 +1,17 @@
-# FinterLab 0.8.0 · Guía de supervivencia
+# FinterLab 0.8.1 · Guía de supervivencia
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.8.0.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Abre un mundo de un jugador. FinterLab detecta el modo de juego.
+Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.8.1.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Abre un mundo de un jugador. FinterLab detecta el modo de juego.
 
 ## Construir en supervivencia
 
 1. En **F8 → Biblioteca** elige un .schem o .litematic y pulsa **Ver en mundo**. Para practicar sin archivo usa `/flab demo`.
 2. Ajusta el plano con **V** para mover y **R** para girar. Usa el botón central sobre una flecha o un aro y suéltalo antes de continuar.
-3. Pulsa **Enter** o **F8 → Plano actual → Fijar guía**. Empiezas en la primera capa que contiene bloques dentro de la altura del mundo. Coloca tú los bloques. La guía solo lee el mundo y el inventario.
-4. Un bloque correcto desaparece del holograma. Si lo rompes, vuelve a aparecer. Un material o una orientación incorrectos se marcan en rojo. La barra superior muestra la capa, el avance y las coordenadas de una posición pendiente. El juego actualiza por tandas la capa visible y el resto del plano.
-5. **Re Pág** o **Enter** sube una capa y **Av Pág** baja una. F8 permite subir, bajar y mostrar todas las capas. También puedes usar `/flab guide`, `/flab layer up`, `/flab layer down`, `/flab layer all` y `/flab status`.
-6. Abre **F8 → Plano actual → Materiales** para ver, por objeto, cuánto queda por colocar, cuánto llevas en el inventario principal y cuánto te falta conseguir. La rueda cambia de página. Cierra y vuelve a abrir F8 para actualizar la lista.
+3. Pulsa **Enter** o **F8 → Plano actual → Fijar guía**. Empiezas con todas las capas visibles dentro de la altura del mundo. Coloca tú los bloques. La guía solo lee el mundo y el inventario.
+4. Un bloque correcto desaparece del holograma. Si lo rompes, vuelve a aparecer. Un material o una orientación incorrectos tienen pequeñas esquinas rojas. El fantasma conserva el material esperado y aumenta su opacidad en los conflictos. El terreno sólido puede ocultar partes del fantasma bajo tierra. La barra superior muestra la capa, el avance y las coordenadas de una posición pendiente. El juego actualiza por tandas la capa visible y el resto del plano.
+5. **Re Pág** o **Enter** empieza en la capa inferior y luego sube por capas. **Av Pág** desde la vista completa empieza en la superior y luego baja. F8 permite subir, bajar y mostrar todas las capas. También puedes usar `/flab guide`, `/flab layer up`, `/flab layer down`, `/flab layer all` y `/flab status`.
+6. Abre **F8 → Plano actual → Materiales** para ver el icono del inventario de cada objeto, cuánto queda por colocar, cuánto llevas en el inventario principal y cuánto te falta conseguir. La rueda cambia de página. Un signo de interrogación indica un objeto sin icono disponible. Cierra y vuelve a abrir F8 para actualizar la lista.
 7. **V** o **R** libera el plano para ajustarlo. Pulsa **Enter** para volver a verificar el lugar. **Ocultar** o `/flab clear` retira la guía. Si cambias de modo con la guía fijada, se oculta por seguridad. La posición se conserva solo durante la sesión mientras la vista esté activa.
 
 El recuento abarca los bloques de todas las capas, excluye el aire y las posiciones fuera de altura. Las zonas sin cargar quedan por verificar y se incluyen en el cálculo de materiales hasta poder revisarlas. La lista es una estimación. Agrupa variantes, losas dobles, camas, puertas y algunos objetos como el polvo de redstone. Líquidos, plantas, bloques especiales y piezas parcialmente construidas pueden requerir cantidades distintas. El guion indica que el inventario no está disponible.

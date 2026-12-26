@@ -104,6 +104,7 @@ pub struct Panel {
     pub survival:bool,
     pub materials:bool,
     pub supplies:Arc<Vec<crate::survival::Material>>,
+    pub icons:Arc<std::collections::HashMap<String,Option<mod_api::ItemKey>>>,
     pub progress:Option<String>,
     pub unverified:usize,
     pub mat_offset:usize,

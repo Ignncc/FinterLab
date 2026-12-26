@@ -119,8 +119,10 @@ impl Ui<'_> {
         self.label(headline,[x+2.,mid,w-4.,14.],PAPER,true);
         self.label(hint,[x+2.,mid+14.,w-4.,14.],MUTED,true);
     }
-    fn materials(&mut self,p:&Panel,[x,y,w,h]:Rect)->usize {
-        let rows=(((h-40.)/17.).floor() as usize).max(1);
+    fn materials(&mut self,p:&Panel,[x,y,w,h]:Rect,
+                 icon:&mut impl FnMut(&str,&mut dyn DrawContext,[f32;2],f32)->bool)->usize {
+        const ROW:f32=21.;
+        let rows=(((h-40.)/ROW).floor() as usize).max(1);
         let offset=p.mat_offset.min(p.supplies.len().saturating_sub(1));
         let step=(w*0.18).clamp(46.,77.);
         let name_width=w-3.*step;
@@ -130,15 +132,21 @@ impl Ui<'_> {
             self.label(title,[x+name_width+i as f32*step,y,step,16.],PAPER,true);
         }
         for (i,m) in p.supplies.iter().skip(offset).take(rows).enumerate() {
-            let top=y+18.+i as f32*17.;
+            let top=y+18.+i as f32*ROW;
             let tint=match m.missing() {Some(0)=>GREEN,Some(_)=>GOLD,None=>MUTED};
-            self.fill([x,top,w,16.],if i%2==0 {TILE}else{0xff1e2236});
-            self.fill([x,top,2.,16.],tint);
+            self.fill([x,top,w,ROW-1.],if i%2==0 {TILE}else{0xff1e2236});
+            self.fill([x,top,2.,ROW-1.],tint);
+            let slot=[x+5.,top+2.];
+            self.fill([slot[0],slot[1],16.,16.],DARK);
+            // Native inventory model, including non-block ingredients.
+            if !icon(&m.id,self.d,slot,16.) {
+                self.label("?",[slot[0],slot[1],16.,16.],MUTED,true);
+            }
             let title=m.id.trim_start_matches("minecraft:").replace('_'," ");
-            self.label(&title,[x+6.,top,name_width-8.,16.],PAPER,false);
+            self.label(&title,[x+26.,top,name_width-28.,ROW-1.],PAPER,false);
             for (col,n) in [Some(m.need),m.have,m.missing()].into_iter().enumerate() {
                 let text=n.map_or_else(||"–".into(),|v|v.to_string());
-                self.label(&text,[x+name_width+col as f32*step,top,step,16.],if col==2 {tint}else{LILAC},true);
+                self.label(&text,[x+name_width+col as f32*step,top,step,ROW-1.],if col==2 {tint}else{LILAC},true);
             }
         }
         if p.supplies.is_empty(){self.label("Sin materiales pendientes",[x,y+18.,w,h-40.],GREEN,true);}
@@ -196,7 +204,8 @@ impl Ui<'_> {
     }
 }
 
-pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel)->(Vec<(Rect,Click)>,usize,usize) {
+pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
+             mut icon:impl FnMut(&str,&mut dyn DrawContext,[f32;2],f32)->bool)->(Vec<(Rect,Click)>,usize,usize) {
     let [sw,sh]=d.size();
     let mut u=Ui{d,mouse,targets:Vec::new()};
     u.fill([0.,0.,sw,sh],0x75050915);
@@ -234,7 +243,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel)->(Vec<(Rect,Click)>,
     if p.materials {
         u.label("Materiales del plano",[left,y+33.,w-102.,17.],LILAC,false);
         u.button([right-91.,y+33.,82.,17.],"Volver",Active,TILE);
-        rows=u.materials(p,[left,top,w-18.,body]);
+        rows=u.materials(p,[left,top,w-18.,body],&mut icon);
         hint=if p.unverified>0 {format!("Estimación · {} bloques sin verificar. Acércate al plano.",p.unverified)}
             else {"Estimación · Inventario principal al abrir F8.".into()};
     } else if p.confirm {
@@ -354,22 +363,53 @@ mod tests {
         p.survival=true;
         p.live=crate::scene::Pose::new([0;3],0,false);
         let mut d=TestDraw([292.,204.],0);
-        let (buttons,_,_)=paint(&mut d,[0.;2],&p);
+        let (buttons,_,_)=paint(&mut d,[0.;2],&p,|_,_,_,_|false);
         assert!(buttons.iter().any(|(_,c)|*c==Guide));
         assert!(!buttons.iter().any(|(_,c)|matches!(c,Place|Confirm|Undo|Redo|Overlay)));
         p.progress=Some("Y 12".into());
         p.supplies=Arc::new(vec![crate::survival::Material{
             id:"minecraft:dark_oak_planks".into(),need:65,have:Some(10)};30]);
-        let (buttons,_,_)=paint(&mut d,[0.;2],&p);
+        let (buttons,_,_)=paint(&mut d,[0.;2],&p,|_,_,_,_|false);
         assert!(buttons.iter().any(|(_,c)|*c==Materials));
         p.queue(Materials);
-        let (buttons,rows,_)=paint(&mut d,[0.;2],&p);
+        let (buttons,rows,_)=paint(&mut d,[0.;2],&p,|_,_,_,_|false);
         p.rows=rows;
         assert!(buttons.iter().any(|(_,c)|*c==MatNext));
         assert!(p.key("key.keyboard.page.down"));
         assert_eq!(p.mat_offset,rows);
         assert!(p.key("key.keyboard.escape"));
         assert!(!p.materials && p.active);
+    }
+
+    #[test]
+    fn material_icons_use_the_visible_page_and_leave_space_for_counts() {
+        let mut p=Panel::default();
+        p.active=true;p.materials=true;p.survival=true;
+        p.supplies=Arc::new((0..38).map(|i|crate::survival::Material{
+            id:format!("minecraft:material_{i}"),need:64,have:Some(0)
+        }).collect());
+        for size in [[292.,204.],[320.,240.],[640.,360.],[960.,540.]] {
+            let mut d=TestDraw(size,0);
+            p.mat_offset=0;
+            let mut calls=Vec::new();
+            let (buttons,rows,_)=paint(&mut d,[0.;2],&p,|id,_,at,s| {
+                calls.push((id.to_owned(),at,s));true
+            });
+            assert!(rows>0 && rows<38);
+            assert_eq!(calls.len(),rows);
+            let next=buttons.iter().find(|(_,c)|*c==MatNext).unwrap().0;
+            for (i,(id,[x,y],s)) in calls.iter().enumerate() {
+                assert_eq!(id,&format!("minecraft:material_{i}"));
+                assert_eq!(*s,16.);
+                assert!(*x>=0. && *y>=0. && *x+s<=size[0] && *y+s<=next[1]);
+                if i>0 {assert!(*y>=calls[i-1].1[1]+16.);}
+            }
+            p.mat_offset=rows;
+            let mut ids=Vec::new();
+            paint(&mut d,[0.;2],&p,|id,_,_,_|{ids.push(id.to_owned());false});
+            assert_eq!(ids.first().unwrap(),&format!("minecraft:material_{rows}"));
+            assert_eq!(ids.len(),rows.min(38-rows));
+        }
     }
 
     #[test]
@@ -385,7 +425,7 @@ mod tests {
             let mut d=TestDraw(size,0);
             for (active,confirm,expected) in [(false,false,Show),(true,false,Place),(true,true,Confirm)] {
                 p.active=active;p.confirm=confirm;
-                let (targets,_,_)=paint(&mut d,[0.;2],&p);
+                let (targets,_,_)=paint(&mut d,[0.;2],&p,|_,_,_,_|false);
                 assert!(targets.iter().any(|(_,click)|*click==expected));
                 if confirm {assert!(targets.iter().all(|(_,c)|matches!(c,Confirm|Cancel|Close)));}
                 for (i,&([x,y,w,h],c)) in targets.iter().enumerate() {
