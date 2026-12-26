@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.9.0"
-description = "Guía de supervivencia · Reanudar planos, render de vallas y muros, intensidad configurable."
+version = "0.9.1"
+description = "Compatibilidad de planos · Fogatas, vasijas y datos especiales; conserva el holograma."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

@@ -1,8 +1,14 @@
-# FinterLab 0.9.0 · Guía de supervivencia
+# FinterLab 0.9.1 · Guía de supervivencia
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.9.0.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Abre un mundo de un jugador. FinterLab detecta el modo de juego.
+Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.9.1.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Abre un mundo de un jugador. FinterLab detecta el modo de juego.
+
+## Corrección 0.9.1 · Compatibilidad
+
+- Se admiten fogatas normales y de almas, vasijas decoradas (estado de bloque; patrones especiales no importados) y otros bloques decorativos con datos. Los tiempos de cocción vacíos y las cuatro caras de ladrillo de una vasija normal no se cuentan como pérdida.
+- Los datos de bloques desconocidos se omiten y se contabilizan, pero el holograma puede mostrar el bloque si Horizon lo reconoce. Crear esos bloques en creativo sigue sujeto a la lista de tipos admitidos. No se ejecutan eventos pendientes ni NBT arbitrario.
+- Si faltan bloques en el registro, el estado es inválido o hay posiciones de datos contradictorias, se sigue informando del error. No se sustituyen bloques por otros materiales.
 
 ## Construir en supervivencia
 
@@ -149,7 +155,7 @@ Para importar mediante esos comandos, coloca una copia del archivo con el nombre
 - La biblioteca lista hasta 1.024 entradas por carpeta. Se recomienda una interfaz de al menos 320 × 240 píxeles de juego. Si la miniatura no está disponible, puedes usar **Ver en mundo** igualmente.
 
 - Los archivos tienen una protección de 16 MiB de entrada y 64 MiB descomprimidos. La paleta usa índices de 16 bits. El formato de salida Sponge admite hasta 32.767 por eje. Los archivos muy grandes pueden exceder la memoria o el tiempo de ejecución de Horizon.
-- Se omiten los componentes complejos de los carteles. Los eventos pendientes y los materiales ausentes del registro local siguen sin admitirse.
+- Se omiten los componentes complejos de los carteles. Las actualizaciones pendientes del archivo se omiten y se contabilizan, sin ejecutarlas. Los materiales ausentes del registro local siguen sin admitirse.
 - Para escaleras y otros bloques direccionales usa Y. Las inclinaciones X y Z admiten cubos simples y troncos. Si una propiedad es incompatible, vuelve a `/flab paste`.
 - El HUD indica cuántos bloques usan una representación aproximada, por ejemplo una escalera de esquina o un cubo de color para un modelo ausente. Al colocar se usa el estado registrado en Horizon.
 - Se comprueba cada destino dentro del mundo, en zona cargada y fuera del jugador. Con Superponer desactivado un bloque diferente detiene la operación. Los que ya coinciden quedan fuera del historial. Solo edita el dueño en creativo sin otros jugadores. Hay ocho pasos de historial en la sesión. Las modificaciones manuales posteriores se respetan al deshacer.

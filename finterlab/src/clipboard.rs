@@ -102,11 +102,22 @@ fn tilted(name:&str,p:Pose)->Result<String,String> {
     Ok(format!("{block}[{}]",pairs.join(",")))
 }
 
+// The server uses this stricter resolver before any edits.
 pub fn resolve(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Vec<BlockState>,String> {
+    resolve_impl(host,clip,p,true)
+}
+
+// Registered states can be inspected and exported even if their block
+// entity type is not on the creative placement allow-list.
+pub fn resolve_preview(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Vec<BlockState>,String> {
+    resolve_impl(host,clip,p,false)
+}
+fn resolve_impl(host:&dyn Host,clip:&Blueprint,p:Pose,creative:bool)->Result<Vec<BlockState>,String> {
     let facts=host.block_states();
     clip.palette.iter().map(|name|{
         let mut state=host.block_state_id(name).ok_or_else(||format!("Bloque ausente o incompatible · {name}"))?;
-        allowed(host,state,true)?;
+        if creative {allowed(host,state,true)?;}
+        else if facts.is_air(state)!=Some(false){return Err(format!("Estado desconocido o vacío · {name}"));}
         if p.turn>=4 {
             let canonical=host.block_state_string(state).ok_or("No se pudo leer el estado.")?;
             let target=tilted(&canonical,p)?;
@@ -123,13 +134,16 @@ pub fn resolve(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Vec<BlockState>,St
             };
             if let Some(rot)=rot {state=facts.rotated(state,p.min,rot).ok_or("No se pudo girar el bloque.")?;}
         }
-        if p.turn!=0 || p.mirrored {allowed(host,state,true)?;}
+        if p.turn!=0 || p.mirrored {
+            if creative {allowed(host,state,true)?;}
+            else if facts.is_air(state)!=Some(false){return Err(format!("Estado girado desconocido · {name}"));}
+        }
         Ok(state)
     }).collect()
 }
 
 pub fn oriented(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Blueprint,String> {
-    let names=resolve(host,clip,p)?.into_iter().map(|s|host.block_state_string(s)
+    let names=resolve_preview(host,clip,p)?.into_iter().map(|s|host.block_state_string(s)
         .ok_or("No se pudo recuperar un estado.")).collect::<Result<Vec<_>,_>>()?;
     // Some imported palettes declare the same state both with and without defaults.
     let result=clip.oriented(p,names)?;

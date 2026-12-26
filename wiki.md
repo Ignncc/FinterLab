@@ -1,6 +1,6 @@
 # FinterLab · Guía de desarrollo para survival
 
-**26 de diciembre de 2026** · FinterLab 0.9.0 · Horizon `c666da0` · Rust → WASM → `.hmod`
+**26 de diciembre de 2026** · FinterLab 0.9.1 · Horizon `c666da0` · Rust → WASM → `.hmod`
 
 En un mundo local de supervivencia, el jugador construye a mano. Abre la biblioteca con **F8** y elige **Ver en mundo**. Usa **V** para mover el plano, **R** para girarlo y **Enter** para fijar la guía. Después, usa **Enter** o **Re Pág** para subir una capa y **Av Pág** para bajar. **F8 → Plano actual → Materiales** compara el trabajo pendiente con el inventario al abrir el menú.
 
@@ -45,11 +45,15 @@ Litematica [separa totales, faltantes, errores y existencias][cantidades] y [con
 
 Al abrir F8, `layer_materials` recorre las marcas de la capa elegida en memoria. El botón de alcance alterna entre ese recuento y el global sin volver a leer el mundo. Queda mejorar las cantidades parciales de nieve y velas.
 
+## Compatibilidad 0.9.1
+
+El informe medieval de 31 × 25 × 22 (2.652 bloques, formato 7.1, DataVersion 5023) contenía 16 fogatas y 3 vasijas no reconocidas por `default_kind`. Las fogatas vacías y vasijas con cuatro lados de ladrillo son ahora compatibles, junto con sus variantes admitidas. Los campos especiales (p. ej. patrones de cerámica o contenido en cocción) se omiten con aviso. También se reconoce la identidad vanilla `chest` para cofres trampa. No se conserva NBT desconocido ni se reproducen ticks del archivo. Los estados reconocidos por Horizon admiten vista previa aunque su entidad de bloque no esté permitida para colocación creativa; la resolución del servidor sigue siendo estricta.
+
 ## Si falla un plano
 
 1. Revisar `Version`, `SubVersion`, `MinecraftDataVersion` y [las regiones del formato v7][regiones]. Comprobar tamaños negativos, paleta e índices que cruzan palabras de 64 bits. FinterLab combina las regiones en una sola cuadrícula.
 2. Ante «Datos especiales de bloque incompatibles», comparar el bloque de la paleta con el identificador de `TileEntities` en `default_kind`. Tanto `bee_nest` como `beehive` usan `minecraft:beehive`. Se omiten los vínculos a flores del mundo original y los ocupantes internos. Las abejas libres se leen aparte.
-3. Si hay eventos de bloques o fluidos pendientes, volver a capturar una vez estabilizada la zona. Mantener las comprobaciones de posición, identidad y tamaño.
+3. Desde 0.9.1 se omiten y contabilizan actualizaciones pendientes de bloques o fluidos, sin reproducirlas. Se mantienen las comprobaciones de posición, identidad y tamaño.
 
 ## Verificación rápida
 

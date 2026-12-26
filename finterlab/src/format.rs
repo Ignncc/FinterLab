@@ -7,7 +7,6 @@ pub const FILE_MAX:usize=16*1024*1024;
 const DECODED:usize=64*1024*1024;
 const BAD:&str="Archivo NBT incompleto o incompatible.";
 const EXTRA:&str="Datos especiales de bloque incompatibles. Revisa el plano original.";
-const TICKS:&str="Hay eventos pendientes. Espera a que se estabilice la zona y vuelve a copiar.";
 const MISMATCH:&str="Los datos de bloque no coinciden con las posiciones del plano.";
 const LARGE:&str="Archivo demasiado grande o complejo para FinterLab.";
 type Result<T>=std::result::Result<T,&'static str>;
@@ -29,7 +28,7 @@ pub fn default_kind(state:&str)->Option<&'static str> {
     let id=state.split('[').next()?.strip_prefix("minecraft:")?;
     Some(match id {
         "chest"=>"minecraft:chest",
-        "trapped_chest"=>"minecraft:trapped_chest",
+        "trapped_chest"=>"minecraft:chest",
         "barrel"=>"minecraft:barrel",
         "furnace"=>"minecraft:furnace",
         "blast_furnace"=>"minecraft:blast_furnace",
@@ -43,6 +42,16 @@ pub fn default_kind(state:&str)->Option<&'static str> {
         "crafter"=>"minecraft:crafter",
         "comparator"=>"minecraft:comparator",
         "bee_nest"|"beehive"=>"minecraft:beehive",
+        "campfire"|"soul_campfire"=>"minecraft:campfire",
+        "decorated_pot"=>"minecraft:decorated_pot",
+        "bell"=>"minecraft:bell",
+        "beacon"=>"minecraft:beacon",
+        "conduit"=>"minecraft:conduit",
+        "enchanting_table"=>"minecraft:enchanting_table",
+        "ender_chest"=>"minecraft:ender_chest",
+        "skull"|"skeleton_skull"|"skeleton_wall_skull"|"wither_skeleton_skull"|"wither_skeleton_wall_skull"|
+        "zombie_head"|"zombie_wall_head"|"player_head"|"player_wall_head"|"creeper_head"|"creeper_wall_head"|
+        "dragon_head"|"dragon_wall_head"|"piglin_head"|"piglin_wall_head"=>"minecraft:skull",
         "shulker_box"=>"minecraft:shulker_box",
         name if name.ends_with("_shulker_box")=>"minecraft:shulker_box",
         name if name.ends_with("_hanging_sign")=>"minecraft:hanging_sign",
@@ -127,6 +136,13 @@ fn inventory(tile:&Fields,state:&str)->Result<(Option<Cargo>,usize)> {
         match (k.as_str(),v) {
             ("Bees"|"bees",Tag::List(v)) if v.is_empty() &&
                 matches!(block,"minecraft:bee_nest"|"minecraft:beehive")=>{},
+            ("CookingTimes"|"CookingTotalTimes",Tag::Ints(times)) if
+                matches!(block,"minecraft:campfire"|"minecraft:soul_campfire") && times.len()==4 && times.iter().all(|&n|n==0)=>{},
+            ("sherds",Tag::Map(sides)) if block=="minecraft:decorated_pot" && sides.len()==4 &&
+                ["back","left","front","right"].iter().all(|&side|sides.get(side).and_then(|t|t.map().ok())
+                    .is_some_and(|m|m.len()==1 && m.get("id").is_some_and(|id|id.text()==Ok("minecraft:brick"))))=>{},
+            ("sherds",Tag::List(sides)) if block=="minecraft:decorated_pot" && sides.len()==4 &&
+                sides.iter().all(|v|v.text()==Ok("minecraft:brick"))=>{},
             ("Items"|"items",Tag::List(entries))=>{
                 for t in entries {
                     let Some(s)=stack(t,slots(state)) else {ignored+=1;continue};
@@ -191,7 +207,10 @@ fn normalize_lecterns(clip:&mut Blueprint) {
 fn check_tiles(m:&Fields,clip:&mut Blueprint,seen:&mut std::collections::HashSet<usize>)->Result<()> {
     for key in ["PendingBlockTicks","PendingFluidTicks"] {
         if let Some(t)=m.get(key) {
-            if !matches!(t,Tag::List(v) if v.is_empty()) {return Err(TICKS);}
+            let Tag::List(v)=t else{return Err(BAD)};
+            // An import is a portable snapshot, not a replay of scheduled
+            // updates from a different world. Keep the blocks and report omissions.
+            clip.ignored+=v.len();
         }
     }
     for key in ["TileEntities","BlockEntities"] {
@@ -210,8 +229,16 @@ fn check_tiles(m:&Fields,clip:&mut Blueprint,seen:&mut std::collections::HashSet
             if !seen.insert(index){return Err(MISMATCH);}
             let material=clip.data[index].checked_sub(1).ok_or(MISMATCH)?;
             let state=&clip.palette[usize::from(material)];
-            if default_kind(state).ok_or(EXTRA)?!=id {return Err(MISMATCH);}
             if tile.get("Id").is_some_and(|alt|alt.text()!=Ok(id)){return Err(MISMATCH);}
+            // Future or modded block entities can be inspected as blocks,
+            // but their opaque NBT is never kept. Creative placement still
+            // validates the allow-list against the live registry.
+            let Some(kind)=default_kind(state) else {
+                clip.ignored+=1;
+                continue;
+            };
+            let legacy_trapped=state.split('[').next()==Some("minecraft:trapped_chest") && id=="minecraft:trapped_chest";
+            if kind!=id && !legacy_trapped {return Err(MISMATCH);}
             let (cargo,ignored)=inventory(tile,state)?;
             if let Some(c)=cargo{clip.cargo.insert(index,c);}
             clip.ignored+=ignored;
@@ -840,6 +867,39 @@ mod tests {
             assert!(clip.same_blocks(&decode(&encode(&clip,4671).unwrap(),false).unwrap()));
         }
     }
+    #[test]
+    fn medieval_decorations_keep_blocks_and_omit_only_nonportable_data(){
+        let mut c=Blueprint::new([5,1,1],
+            ["minecraft:campfire[lit=false]","minecraft:soul_campfire","minecraft:decorated_pot",
+             "minecraft:trapped_chest","custom:ornament"].map(str::to_owned).to_vec(),vec![1,2,3,4,5]).unwrap();
+        let mut tiles=Vec::new();
+        for (i,kind) in ["minecraft:campfire","minecraft:campfire","minecraft:decorated_pot","minecraft:chest","custom:ornament"].iter().enumerate(){
+            let mut tile=Fields::from([("id".into(),Tag::Text((*kind).into())),("Pos".into(),Tag::Ints(vec![i as i32,0,0]))]);
+            if i<2 {
+                tile.insert("CookingTimes".into(),Tag::Ints(vec![0;4]));
+                tile.insert("CookingTotalTimes".into(),Tag::Ints(vec![0;4]));
+                tile.insert("Items".into(),Tag::List(vec![]));
+            }
+            if i==2 {
+                tile.insert("sherds".into(),Tag::Map(["back","left","front","right"].into_iter().map(|k|
+                    (k.into(),Tag::Map(Fields::from([("id".into(),Tag::Text("minecraft:brick".into()))])))).collect()));
+            }
+            if i==4 {tile.insert("unknown".into(),Tag::Text("opaque".into()));}
+            tiles.push(Tag::Map(tile));
+        }
+        let fields=Fields::from([("TileEntities".into(),Tag::List(tiles))]);
+        check_tiles(&fields,&mut c,&mut HashSet::new()).unwrap();
+        assert_eq!(c.ignored,1);
+        assert_eq!(c.count,5);
+        assert!(c.cargo.is_empty());
+        let restored=decode(&encode(&c,5023).unwrap(),false).unwrap();
+        assert!(c.same_blocks(&restored));
+        let data=Fields::from([("CookingTimes".into(),Tag::Ints(vec![1,0,0,0]))]);
+        assert_eq!(inventory(&data,"minecraft:campfire").unwrap(),(None,1));
+        let patterned=Fields::from([("sherds".into(),Tag::List(vec![Tag::Text("minecraft:angler_pottery_sherd".into())]))]);
+        assert_eq!(inventory(&patterned,"minecraft:decorated_pot").unwrap(),(None,1));
+    }
+
     fn furnished_lite(item:bool,tick:bool)->Vec<u8>{
         let mut v=Vec::new();
         for k in ["","Regions","Room","Size"] {tag(&mut v,10,k);}
@@ -896,7 +956,7 @@ mod tests {
     #[test]
     fn items_tick_events_and_mismatched_tiles_are_never_silently_dropped() {
         assert_eq!(decode(&furnished_lite(true,false),true).unwrap().ignored,1);
-        assert_eq!(decode(&furnished_lite(false,true),true),Err(TICKS));
+        assert_eq!(decode(&furnished_lite(false,true),true).unwrap().ignored,1);
         let mut wrong=furnished_lite(false,false);
         let p=wrong.windows(15).rposition(|s|s==b"minecraft:chest").unwrap();
         wrong[p..p+15].copy_from_slice(b"minecraft:shelf");
