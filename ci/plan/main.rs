@@ -8,6 +8,7 @@
 #[path="../../finterlab/src/placement.rs"] mod placement;
 use std::{io::{Read,Write},collections::BTreeMap};
 #[path="../../finterlab/src/survival.rs"] mod survival;
+#[path="../../finterlab/src/resume_data.rs"] mod resume_data;
 use scene::{Operation,Pose,Pos};
 use blueprint::{Actor,Blueprint,Cargo};
 use placement::{World,Bounds,Task,History};

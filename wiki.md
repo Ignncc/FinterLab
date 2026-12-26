@@ -1,6 +1,6 @@
 # FinterLab · Guía de desarrollo para survival
 
-**26 de diciembre de 2026** · FinterLab 0.8.2 · Horizon `c666da0` · Rust → WASM → `.hmod`
+**26 de diciembre de 2026** · FinterLab 0.9.0 · Horizon `c666da0` · Rust → WASM → `.hmod`
 
 En un mundo local de supervivencia, el jugador construye a mano. Abre la biblioteca con **F8** y elige **Ver en mundo**. Usa **V** para mover el plano, **R** para girarlo y **Enter** para fijar la guía. Después, usa **Enter** o **Re Pág** para subir una capa y **Av Pág** para bajar. **F8 → Plano actual → Materiales** compara el trabajo pendiente con el inventario al abrir el menú.
 
@@ -27,11 +27,11 @@ Las siguientes mejoras son propuestas para Horizon. Las referencias Java sirven 
 
 ### 1. Retomar la construcción al volver al mundo
 
-Recomiendo empezar aquí porque hoy se pierde la posición al salir. Litematica separa [los datos por mundo y dimensión][mundo] de [la posición y las opciones de cada plano][posicion].
+Implementado en 0.9.0 para guías fijadas de supervivencia. Litematica separa [los datos por mundo y dimensión][mundo] de [la posición y las opciones de cada plano][posicion].
 
-Guardar la ruta relativa del archivo, su versión o huella, el origen, el giro, el reflejo y la capa. Comprobar primero cómo identifica Horizon cada mundo. Al volver, restaurar solo la vista en la misma dimensión y recalcular el progreso leyendo el terreno. Si cambió el archivo, ofrecer volver a vincularlo. Una copia temporal necesita guardarse antes.
+El SDK fijado expone ClientServer.save_folder y Host.dimension. resume_data.rs guarda el plano portátil comprimido, el nombre, origen, transformación y capa. El nombre del archivo se deriva de la carpeta y dimensión; el contenido también verifica ambos valores. resume.rs recupera solo guías visuales de supervivencia del mundo correspondiente y empieza con todas las marcas Unknown. El mod guarda en el siguiente ciclo tras fijar o cambiar de capa. No guarda el historial creativo.
 
-Para comprobarlo, gira el plano, coloca un bloque, sal y vuelve a entrar. La guía debería conservar el giro y la posición, reconocer el bloque y mantenerse oculta en otro mundo.
+Para comprobarlo, gira el plano, fija una capa, coloca un bloque, sal y vuelve a entrar. La guía debería conservar el giro y la posición, reconocer el bloque y mantenerse oculta en otro mundo. Ocultar la guía elimina ese guardado. Cambiar a creativo lo preserva. La carpeta es un identificador estable al renombrar el mundo desde el juego, pero no equivale a un UUID si el usuario reutiliza manualmente la carpeta.
 
 ### 2. Explicar cada error
 
@@ -60,7 +60,7 @@ cargo test --manifest-path ci/plan/Cargo.toml
 cargo run --quiet --manifest-path ci/plan/Cargo.toml -- litematic 5023 < arbol.litematic > prueba.schem
 ```
 
-En 0.8.2, `render::pane_groups` combina el poste y cuatro piezas laterales según las propiedades del estado orientado. Los detalles solo ocupan el presupuesto sobrante de la vista. La validación de creativo sigue contando una posición por panel. Dentro del juego, probar una L de vidrio normal y teñido, giro en Y, reflejo en X, un bloque equivocado y la desaparición al completar la ventana.
+En 0.8.2 el render empezó a combinar el poste y cuatro piezas laterales según las propiedades del estado orientado. En 0.9.0, render::connected_models generaliza la misma técnica a vallas y muros, incluyendo lados altos y bajos, y conserva un modelo primario por posición. Los detalles solo ocupan el presupuesto sobrante de la vista. La validación de creativo sigue contando una posición por panel. Dentro del juego, probar una L de vidrio normal y teñido, giro en Y, reflejo en X, un bloque equivocado y la desaparición al completar la ventana.
 
 En 0.8.1 el holograma conserva el color del material esperado y usa esquinas rojas para los conflictos. Incluye modelos adicionales de alfombras, losas dobles, escaleras y trampillas, y reduce el panel de materiales a páginas con iconos nativos del inventario. La API de la Nightly fijada no expone una conversión general de los estados portátiles a los índices numéricos requeridos por `block_state_model`; algunas geometrías de estados complejos aún se aproximan.
 

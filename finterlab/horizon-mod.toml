@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.8.2"
-description = "Guía de supervivencia · Vidrio conectado, materiales por capa y avisos de orientación."
+version = "0.9.0"
+description = "Guía de supervivencia · Reanudar planos, render de vallas y muros, intensidad configurable."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

@@ -1,8 +1,8 @@
-# FinterLab 0.8.2 · Guía de supervivencia
+# FinterLab 0.9.0 · Guía de supervivencia
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.8.2.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Abre un mundo de un jugador. FinterLab detecta el modo de juego.
+Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.9.0.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Abre un mundo de un jugador. FinterLab detecta el modo de juego.
 
 ## Construir en supervivencia
 
@@ -12,7 +12,7 @@ Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-
 4. Un bloque correcto desaparece del holograma. Si lo rompes, vuelve a aparecer. Un material o una orientación incorrectos tienen pequeñas esquinas rojas. El fantasma conserva el material esperado y aumenta su opacidad en los conflictos. El terreno sólido puede ocultar partes del fantasma bajo tierra. La barra superior prioriza los errores cercanos a la cámara en la vista activa. Si no hay errores señala un bloque pendiente. «Reorienta» indica cómo debe quedar la pieza y «Completa» indica una losa doble a medio colocar. El juego actualiza por tandas la capa visible y el resto del plano.
 5. **Re Pág** o **Enter** empieza en la capa inferior y luego sube por capas. **Av Pág** desde la vista completa empieza en la superior y luego baja. F8 permite subir, bajar y mostrar todas las capas. También puedes usar `/flab guide`, `/flab layer up`, `/flab layer down`, `/flab layer all` y `/flab status`.
 6. Abre **F8 → Plano actual → Materiales** para ver el icono del inventario de cada objeto, cuánto queda por colocar, cuánto llevas en el inventario principal y cuánto te falta conseguir. Si estás mirando una capa, la lista arranca en esa altura. Alterna entre **Y** y **Plano** para cambiar el recuento sin mover el holograma. La rueda cambia de página. Un signo de interrogación indica un objeto sin icono disponible. Cierra y vuelve a abrir F8 para actualizar la lista.
-7. **V** o **R** libera el plano para ajustarlo. Pulsa **Enter** para volver a verificar el lugar. **Ocultar** o `/flab clear` retira la guía. Si cambias de modo con la guía fijada, se oculta por seguridad. La posición se conserva solo durante la sesión mientras la vista esté activa.
+7. **V** o **R** libera el plano para ajustarlo. Pulsa **Enter** para volver a verificar el lugar. **Ocultar** o `/flab clear` retira la guía. Si cambias de modo con la guía fijada, se oculta por seguridad. La guía fijada se guarda automáticamente por carpeta del mundo y dimensión. Al volver a supervivencia recupera su posición, giro, reflejo y capa, y vuelve a leer el terreno. /flab resume permite recuperar manualmente la guía. Ocultar o liberar el plano en supervivencia elimina ese punto de reanudación. Cambiar a creativo conserva la última guía guardada sin habilitar colocación automática.
 
 El recuento de **Plano** incluye todas las capas. Ambos recuentos excluyen el aire y las posiciones fuera de altura. Las zonas sin cargar quedan por verificar y se incluyen en el cálculo de materiales hasta poder revisarlas. La lista es una estimación. Agrupa variantes, losas dobles, camas, puertas y algunos objetos como el polvo de redstone. Si ya hay una losa del mismo material en el lugar de una doble, solo pide una más. Una maceta con planta cuenta como maceta y planta por separado. Si la maceta ya está, solo falta la planta. La lista supone que puedes reutilizar una pieza mal orientada. Los bloques que se rompen sin devolver el objeto, los líquidos y algunos bloques especiales pueden requerir cantidades distintas. El guion indica que el inventario no está disponible.
 
@@ -59,9 +59,17 @@ Se leen las posiciones y tamaños (también negativos) de todas las regiones de 
 - Al exportar un plano se guarda el contenido portátil en Sponge v3 con la orientación actual. La captura desde el mundo mediante `/flab copy` sigue restringida para contenedores. Si el contenido cambia tras colocar, se detiene el deshacer para protegerlo.
 - Con entidades, gira alrededor de Y. Los cojines de archivo conservan color y posición. Las vagonetas simples se colocan sin velocidad ni pasajeros.
 
+## Reanudar una construcción
+
+- Fija la guía con Enter en un mundo local de supervivencia. El mod guarda una copia comprimida del plano (incluso si era una copia temporal sin nombre de archivo), la orientación, el origen y la capa visible. El guardado se hace en el siguiente ciclo del cliente. No modifica el mundo ni tus .schem originales.
+- Al volver al mismo mundo y dimensión en supervivencia, la guía aparece en el mismo lugar. Los aciertos se recalculan a partir de los bloques reales; una zona que no se ha cargado queda por verificar.
+- Si cambias de mundo o dimensión, se usa otra guía. Renombrar el título del mundo desde Minecraft conserva su carpeta y su guía. Renombrar o reutilizar la carpeta de guardado fuera de Minecraft puede afectar la asociación. Los servidores externos quedan excluidos.
+- Ocultar o liberar la guía con V/R retira el guardado. Fíjala de nuevo cuando termines de ajustarla. Si necesitas recuperar la última guía guardada al cambiar de modo, usa /flab resume en supervivencia.
+- Las guías están en la subcarpeta resume de horizon-mod-data/finterlab. Si falla el guardado, aparece un aviso y el plano permanece activo. El límite del archivo comprimido y del contenido de copia es 64 MiB. Una guía muy grande puede exceder la memoria disponible.
+
 ## Ventanas del holograma
 
-Los paneles de vidrio normal y teñido muestran las conexiones del plano. Prueba el giro de una esquina y revisa que la ventana gire con ella. Si faltan modelos del paquete de recursos o la vista se queda sin espacio para dibujar los detalles, algunos paneles pueden verse como postes. Para ver más detalle, fija una sola capa.
+Los paneles de vidrio normal y teñido, las vallas y los muros de materiales compatibles muestran las conexiones del plano. Un muro sin poste central muestra únicamente los lados bajos y altos indicados por su estado. En **Opciones → Mods → FinterLab** puedes ajustar la intensidad del holograma entre 25 y 150 % del valor predeterminado. La vista opaca y las alertas importantes no cambian con este ajuste. Prueba el giro de una esquina y revisa que la ventana gire con ella. Si faltan modelos del paquete de recursos o la vista se queda sin espacio para dibujar los detalles, algunos paneles pueden verse como postes. Para ver más detalle, fija una sola capa.
 
 ## Construcciones grandes
 

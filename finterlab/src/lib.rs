@@ -12,6 +12,8 @@ mod shortcuts;
 mod panel;
 mod survival;
 mod guide;
+mod resume_data;
+mod resume;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use mod_api::{
@@ -25,7 +27,7 @@ use mod_api::{
 use scene::{Tool, Action, Mode, Ray, Scene, AXES, MODES, CONTROLS, Operation, Pos};
 use render::{MODELS, Palette, Report};
 
-const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\nR · Anillos   V · Mover   Enter · Fijar guía o colocar en creativo\nSupervivencia · /flab guide · /flab layer up|down|all · F8 Materiales\nCreativo · Ctrl+Z · Deshacer   Ctrl+Y · Rehacer\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab overlay on|off · Superponer bloques (activo al abrir un plano)\n/flab check · place (coloca en creativo) · undo · redo";
+const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\nR · Anillos   V · Mover   Enter · Fijar guía o colocar en creativo\nSupervivencia · /flab guide · /flab layer up|down|all · /flab resume · F8 Materiales\nCreativo · Ctrl+Z · Deshacer   Ctrl+Y · Rehacer\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab overlay on|off · Superponer bloques (activo al abrir un plano)\n/flab check · place (coloca en creativo) · undo · redo";
 
 fn line(message:String)->Text {
     let mut text=Text::literal(format!("FinterLab · {message}"));
@@ -42,6 +44,7 @@ struct State {
     capture:Option<clipboard::Capture>,
     scratch:Vec<mod_api::ModelInstance>,
     palette: Palette,
+    opacity:render::Opacity,
     corners:[Option<Pos>;2],
     clip:Option<Arc<blueprint::Blueprint>>,
     demo:bool,
@@ -177,7 +180,7 @@ impl State {
 }
 
 #[derive(Default)]
-struct FinterLab { inner:Arc<Mutex<State>>, menu:Mutex<shelf::Desk> }
+struct FinterLab { inner:Arc<Mutex<State>>, menu:Mutex<shelf::Desk>, resume:Mutex<resume::Tracker> }
 
 impl FinterLab {
     fn library(&self,host:&dyn ClientHost,tool:Tool)->Result<String,String> {
@@ -280,6 +283,7 @@ impl FinterLab {
 impl Hooks for FinterLab {
     fn register(&self,r:&mut dyn Registrar,_:&RegistrationContext) {
         shortcuts::register(r);
+        let _=r.register_setting(mod_api::SettingSpec::range("ghost_strength","Intensidad del holograma (%)",25.,150.,5.,100.));
         bridge::register(r,self.inner.clone());
     }
 
@@ -310,7 +314,7 @@ impl Hooks for FinterLab {
     }
 
     fn register_client_commands(&self,_:&mut dyn ClientHost,event:&mut RegisterClientCommandsEvent<'_>) {
-        for word in ["flab","flab gui","flab library","flab menu","flab guide","flab layer up","flab layer down","flab layer all"] {event.commands.push(Command::new(word));}
+        for word in ["flab","flab gui","flab library","flab menu","flab guide","flab resume","flab layer up","flab layer down","flab layer all"] {event.commands.push(Command::new(word));}
         for name in scene::FILE_COMMANDS {for n in 1..=9 {
             event.commands.push(Command::new(&format!("flab {name} {n}")));
         }}
@@ -329,6 +333,7 @@ impl Hooks for FinterLab {
             return Flow::Cancel;
         }
         let guide_action=match event.command.trim() {
+            "flab resume"=>Some(self.resume_command(host)),
             "flab guide"=>Some(self.start_guide(host,Operation::Check).map(|_|"Guía activa · F8 para ver materiales.".into())),
             "flab layer up"=>Some(self.state().layer(1)),
             "flab layer down"=>Some(self.state().layer(-1)),
@@ -354,6 +359,7 @@ impl Hooks for FinterLab {
 
     fn client_level_unload(&self,_:&mut dyn ClientHost,_:&mut ClientLevelUnloadEvent<'_>) {
         bridge::reset_upload();
+        self.reset_resume();
         *self.desk()=shelf::Desk::default();
         let mut state=self.state();
         state.clear();
@@ -402,6 +408,8 @@ impl Hooks for FinterLab {
     }
 
     fn client_tick_pre(&self,host:&mut dyn ClientHost,_:&mut ClientTickPreEvent) {
+        self.state().opacity=render::Opacity::from_setting(host.setting_f64("ghost_strength"));
+        self.tick_resume(host);
         self.tick_guide(host);
         self.tick_library(host);
         bridge::pump(host);
@@ -510,7 +518,7 @@ impl Hooks for FinterLab {
         };
         let interactive=mode.axes() && playing;
         // No host calls while the state mutex is held.
-        let (scene,palette,frames,blocked,clip,cache,serial,mut scratch,guide)={
+        let (scene,palette,frames,blocked,clip,cache,serial,mut scratch,guide,opacity)={
             let mut state=self.state();
             let clip=state.active().cloned();
             let scene=state.scene.get_or_insert_with(||match &clip {
@@ -522,7 +530,7 @@ impl Hooks for FinterLab {
             else {scene.track(ray);}
             let snapshot=*scene;
             if before!=snapshot.pose() {state.invalidate();}
-            (snapshot,state.palette,state.report.frames,state.blocked,clip,state.preview.clone(),state.serial,std::mem::take(&mut state.scratch),state.guide.as_ref().map(|g|g.view.clone()))
+            (snapshot,state.palette,state.report.frames,state.blocked,clip,state.preview.clone(),state.serial,std::mem::take(&mut state.scratch),state.guide.as_ref().map(|g|g.view.clone()),state.opacity)
         };
         let source=guide.as_ref().map(|g|g.clip.as_ref()).or(clip.as_deref());
         let view=if let Some(source)=source.filter(|_|mode.models()) {
@@ -530,7 +538,7 @@ impl Hooks for FinterLab {
             Some(cache.filter(|v|v.matches(pose)).unwrap_or_else(||
                 Arc::new(render::prepare(host,source,pose,guide.as_ref()))))
         } else {None};
-        let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette,blocked,ray.eye,view.as_deref(),&mut scratch,guide.as_ref());
+        let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette,blocked,ray.eye,view.as_deref(),&mut scratch,guide.as_ref(),opacity);
         next.frames=frames.saturating_add(1);
         let mut state=self.state();
         state.scratch=scratch;

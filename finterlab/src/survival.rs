@@ -191,6 +191,13 @@ impl Guide {
         self.hint=None;
     }
 
+    pub fn restore_layer(&mut self,layer:Option<i32>){
+        // Changing build height between versions can clip a saved layer.
+        // Choose all layers if it is no longer present.
+        self.view.layer=layer.filter(|y|self.layers.contains_key(y));
+        self.focus=0; self.hint=None;
+    }
+
     // Bound both reads and empty-cell traversal. Prioritize the visible layer
     // without losing changes on the rest of the structure.
     pub fn scan(&mut self,mut read:impl FnMut(Pos,&str)->Mark) {

@@ -19,6 +19,17 @@ const GUIDE_MISSING_ALPHA:u32=0xb0;
 const GUIDE_WRONG_ALPHA:u32=0xe8;
 const GUIDE_UNKNOWN_ALPHA:u32=0x90;
 const CONFLICT_COLOR:u32=0xffff626b;
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct Opacity(u32);
+impl Default for Opacity {fn default()->Self{Self(100)}}
+impl Opacity {
+    pub fn from_setting(value:Option<f64>)->Self {
+        Self(value.filter(|v|v.is_finite()).map_or(100,|v|v.round().clamp(25.,150.) as u32))
+    }
+    fn alpha(self,alpha:u32)->u32 {(alpha*self.0/100).clamp(1,255)}
+    fn color(self,color:u32,alpha:u32)->u32 {(color&0x00ff_ffff)|(self.alpha(alpha)<<24)}
+}
 pub const MODELS: [&str;MATERIALS] = [
     "minecraft:block/stone_bricks", "minecraft:block/oak_planks", "minecraft:block/diamond_block",
     "minecraft:block/gold_block", "minecraft:block/oak_log",
@@ -112,8 +123,8 @@ fn horizontal(copy:&mut ModelInstance, along_x:bool) {
     }
 }
 
-fn arch(draw:&mut dyn WorldDrawContext, scene:&Scene, models:Palette, mode:Mode, eye:V, r:&mut Report) {
-    let color=if mode==Mode::Solid {0xffff_ffff} else {GHOST};
+fn arch(draw:&mut dyn WorldDrawContext, scene:&Scene, models:Palette, mode:Mode, eye:V, r:&mut Report,opacity:Opacity) {
+    let color=if mode==Mode::Solid {0xffff_ffff} else {opacity.color(GHOST,GHOST>>24)};
     let Some(pose)=scene.pose() else {r.no_camera=true;return;};
     let cells=pose.blocks();
     for (index,handle) in models.into_iter().enumerate() {
@@ -142,16 +153,29 @@ pub fn model_paths()->Vec<String> {
         paths.insert(format!("minecraft:block/{name}"));
     }
     for base in ["oak","spruce","birch","jungle","acacia","dark_oak","cherry","mangrove","pale_oak"] {
-        for suffix in ["planks","log","stairs","stairs_inner","stairs_outer","slab","slab_top","leaves","trapdoor_bottom","trapdoor_top","trapdoor_open"] {
+        for suffix in ["planks","log","wood","stairs","stairs_inner","stairs_outer","slab","slab_top","leaves","trapdoor_bottom","trapdoor_top","trapdoor_open","fence_post","fence_side"] {
             paths.insert(format!("minecraft:block/{base}_{suffix}"));
         }
         paths.insert(format!("minecraft:block/stripped_{base}_log"));
+        paths.insert(format!("minecraft:block/stripped_{base}_wood"));
     }
     for base in ["stone","cobblestone","stone_brick","brick","quartz","sandstone",
                  "nether_brick","deepslate_brick","deepslate_tile","cobbled_deepslate"] {
         for suffix in ["stairs","stairs_inner","stairs_outer","slab","slab_top"] {
             paths.insert(format!("minecraft:block/{base}_{suffix}"));
         }
+    }
+    for base in ["cobblestone","mossy_cobblestone","stone_brick","mossy_stone_brick","granite","diorite","andesite","sandstone","red_sandstone","brick","prismarine","nether_brick","red_nether_brick","blackstone","polished_blackstone","polished_blackstone_brick","cobbled_deepslate","polished_deepslate","deepslate_brick","deepslate_tile","tuff","polished_tuff","tuff_brick","mud_brick","end_stone_brick","resin_brick"] {
+        for suffix in ["wall_post","wall_side","wall_side_tall"] {
+            paths.insert(format!("minecraft:block/{base}_{suffix}"));
+        }
+    }
+    for base in ["nether_brick","crimson","warped","bamboo"] {
+        for part in ["post","side"] {paths.insert(format!("minecraft:block/{base}_fence_{part}"));}
+    }
+    // Small decorations and plants from the installed resource pack.
+    for id in "short_grass fern vine azalea_leaves flowering_azalea_leaves moss_block honeycomb_block pumpkin crafting_table bookshelf furnace ladder lantern soul_lantern flower_pot potted_red_tulip potted_poppy potted_fern potted_dandelion red_tulip poppy cornflower dandelion oxeye_daisy polished_calcite polished_calcite_bricks cinnabar_bricks pearlescent_froglight".split_whitespace(){
+        paths.insert(format!("minecraft:block/{id}"));
     }
     for dye in ["white","light_gray","gray","black","brown","red","orange","yellow","lime",
                 "green","cyan","light_blue","blue","purple","magenta","pink"] {
@@ -171,10 +195,11 @@ pub struct Prepared {
     pub approximate:usize,
     interior:usize,
     batches:Vec<(ModelRef,Vec<ModelInstance>)>,
-    // Each pane has one primary post in batches. Its sides are purely visual
-    // and must never inflate the block count checked by creative placement.
-    pane_details:Vec<(ModelRef,Vec<ModelInstance>)>,
-    detailed_panes:usize,
+    // Every multipart block has exactly one primary model. Additional parts
+    // cannot inflate the count checked by creative placement.
+    details:Vec<(ModelRef,Vec<ModelInstance>)>,
+    detailed_blocks:usize,
+    detail_instances:usize,
     actors:Vec<V>,
     sampled:usize,
 }
@@ -204,7 +229,7 @@ fn model_name(name:&str)->Option<String> {
         else if id.ends_with("_trapdoor") {
             if name.contains("open=true") {"_open"}
             else if name.contains("half=top") {"_top"} else {"_bottom"}
-        } else if id.ends_with("glass_pane") {"_post"} else {""};
+        } else if id.ends_with("glass_pane") || id.ends_with("_fence") || id.ends_with("_wall") {"_post"} else {""};
     Some(format!("minecraft:block/{id}{variant}"))
 }
 
@@ -237,28 +262,41 @@ fn rotate_y(copy:&mut ModelInstance,turns:usize) {
 
 // The canonical, already rotated/mirrored state controls all four sides.
 // Use the north-facing side and end cap from the active resource pack.
+#[cfg(test)]
 fn pane_connections(name:&str)->[bool;4] {
     ["north","east","south","west"].map(|k|crate::survival::prop(name,k)==Some("true"))
 }
 
-fn pane_groups(name:&str,path:&str,lookup:&impl Fn(&str)->Option<ModelRef>,
-               groups:&mut std::collections::HashMap<String,usize>,
-               batches:&mut Vec<(ModelRef,Vec<ModelInstance>)>)->Option<[usize;4]> {
-    let prefix=path.strip_suffix("glass_pane_post")?;
-    let mut resolve=|suffix:&str|->Option<usize>{
-        let key=format!("{prefix}glass_pane_{suffix}");
-        if let Some(&i)=groups.get(&key) {return Some(i);}
-        let model=lookup(&key)?;
-        let index=batches.len();
-        groups.insert(key,index);
-        batches.push((model,vec![]));
-        Some(index)
-    };
-    let side=resolve("side")?;
-    let cap=resolve("noside")?;
-    Some(pane_connections(name).map(|connected|if connected {side}else{cap}))
+fn connected_models(name:&str)->Option<Vec<(String,usize)>> {
+    let id=name.split('[').next()?.strip_prefix("minecraft:")?;
+    let mut parts=Vec::new();
+    let path=|suffix:&str|format!("minecraft:block/{id}_{suffix}");
+    let prop=crate::survival::prop;
+    let pane=id.ends_with("glass_pane");
+    let fence=id.ends_with("_fence");
+    let wall=id.ends_with("_wall");
+    if !pane && !fence && !wall{return None;}
+    if !wall || prop(name,"up")!=Some("false"){parts.push((path("post"),0));}
+    for (turn,key) in ["north","east","south","west"].into_iter().enumerate() {
+        let suffix=if pane {Some(if prop(name,key)==Some("true"){"side"}else{"noside"})}
+            else if fence {if prop(name,key)==Some("true"){Some("side")}else{None}}
+            else {match prop(name,key){Some("low")=>Some("side"),Some("tall")=>Some("side_tall"),_=>None}};
+        if let Some(suffix)=suffix {parts.push((path(suffix),turn));}
+    }
+    if parts.is_empty(){parts.push((path("post"),0));}
+    Some(parts)
 }
 
+fn detail_group(path:String,model:ModelRef,groups:&mut std::collections::HashMap<String,usize>,
+               batches:&mut Vec<(ModelRef,Vec<ModelInstance>)>)->usize {
+    *groups.entry(path).or_insert_with(||{
+        let index=batches.len();
+        batches.push((model,vec![]));
+        index
+    })
+}
+
+#[cfg(test)]
 fn pane_parts(copy:ModelInstance,groups:[usize;4])->[(usize,ModelInstance);4] {
     std::array::from_fn(|turns|{
         let mut part=copy;
@@ -283,7 +321,7 @@ fn occluded(clip:&crate::blueprint::Blueprint,full:&[bool],at:Pos)->u8 {
 pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint,
                pose:crate::scene::Pose,guide:Option<&View>)->Prepared {
     use mod_api::{HostBlockStates,Identifier};
-    let mut out=Prepared{pose,error:None,approximate:0,interior:0,batches:Vec::new(),pane_details:Vec::new(),detailed_panes:0,actors:vec![],sampled:0};
+    let mut out=Prepared{pose,error:None,approximate:0,interior:0,batches:Vec::new(),details:Vec::new(),detailed_blocks:0,detail_instances:0,actors:vec![],sampled:0};
     let oriented;
     let clip=if let Some(view)=guide {view.clip.as_ref()} else {
         oriented=match crate::clipboard::oriented(host,source,pose) {
@@ -301,8 +339,15 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
     let mut detail_groups=std::collections::HashMap::new();
     for name in &clip.palette {
         let state=host.block_state_id(name);
-        let path=model_name(name);
-        let model=path.as_deref().and_then(lookup);
+        // Resolve every required part together. If one is missing, keep
+        // the original fallback and report an approximate representation.
+        let requested=connected_models(name);
+        let multipart=requested.as_ref().and_then(|parts|parts.iter().map(|(path,turn)|
+            Some((path.clone(),lookup(path)?,*turn))).collect::<Option<Vec<_>>>());
+        let primary=multipart.as_ref().and_then(|parts|parts.first());
+        let path=primary.map(|p|p.0.clone()).or_else(||model_name(name));
+        let model=primary.map(|p|p.1).or_else(||path.as_deref().and_then(lookup));
+        let primary_turn=primary.map_or(0,|p|p.2);
         let proxy=model.is_none();
         let Some(handle)=model.or_else(||lookup("minecraft:block/white_concrete"))
             .or_else(||lookup(MODELS[0])) else {
@@ -313,9 +358,10 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
                 .and_then(|v|facts.map_color_rgba(v*4+2))
                 .map(|[r,g,b,_]|u32::from_be_bytes([255,r,g,b])).unwrap_or(0xffde82ff)
         } else {0xffff_ffff};
-        let pane=path.as_deref().filter(|_|!proxy).and_then(|id|
-            pane_groups(name,id,&lookup,&mut detail_groups,&mut out.pane_details));
-        let approx=proxy || (name.contains("glass_pane") && pane.is_none()) || name.contains("shape=inner")
+        let details=multipart.as_ref().map(|parts|parts.iter().skip(1).map(|(id,model,turn)|
+            (detail_group(id.clone(),*model,&mut detail_groups,&mut out.details),*turn)).collect::<Vec<_>>())
+            .unwrap_or_default();
+        let approx=proxy || (requested.is_some() && multipart.is_none()) || name.contains("shape=inner")
             || name.contains("shape=outer") || name.contains("_trapdoor[")
             || name.contains("waterlogged=true") || name.contains("snowy=true");
         // Multiple orientations of one material share a draw submission.
@@ -324,7 +370,7 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
             out.batches.push((handle,Vec::new()));
             index
         });
-        styles.push((proxy,approx,color,group,pane));
+        styles.push((proxy,approx,color,group,primary_turn,details));
         full.push(proxy || state.and_then(|s|facts.is_solid_render(s)).unwrap_or(false));
     }
     if guide.is_none() {out.actors=clip.actors.iter().map(|a|a.pos).collect();}
@@ -349,21 +395,26 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
     }
     out.sampled=visible-sample.len();
     // Reserve the primary sample first. Add complete windows only in spare slots.
-    let detail_limit=(16384-sample.len())/4;
+    let detail_limit=16384-sample.len();
     for (pos,m,mask) in sample {
-        let (proxy,approx,color,group,pane)=styles[m];
-        let mut copy=ModelInstance::at(pos.map(f64::from),if proxy {0xffff_ffff} else {color})
-            .with_color(if proxy {color} else {0xffff_ffff});
+        let (proxy,approx,color,group,primary_turn,details)=&styles[m];
+        let mut copy=ModelInstance::at(pos.map(f64::from),if *proxy {0xffff_ffff} else {*color})
+            .with_color(if *proxy {*color} else {0xffff_ffff});
         copy.hidden_faces=mask;
-        if !proxy {orient_model(&mut copy,&clip.palette[m]);}
-        out.batches[group].1.push(copy);
-        if let Some(parts)=pane {
-            if out.detailed_panes<detail_limit {
-                for (index,part) in pane_parts(copy,parts) {
-                    out.pane_details[index].1.push(part);
+        if !*proxy {orient_model(&mut copy,&clip.palette[m]);}
+        let mut primary=copy;
+        rotate_y(&mut primary,*primary_turn);
+        out.batches[*group].1.push(primary);
+        if !details.is_empty() {
+            if out.detail_instances+details.len()<=detail_limit {
+                for &(index,turn) in details {
+                    let mut part=copy;
+                    rotate_y(&mut part,turn);
+                    out.details[index].1.push(part);
                 }
-                out.detailed_panes+=1;
-            } else if !approx {out.approximate+=1;}
+                out.detail_instances+=details.len();
+                out.detailed_blocks+=1;
+            } else if !*approx {out.approximate+=1;}
         }
     }
     out
@@ -378,7 +429,7 @@ fn sample_slot(n:usize)->usize {
 }
 
 fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:bool,
-         guide:Option<&View>,mut warnings:Option<&mut Vec<WorldLine>>) {
+         guide:Option<&View>,mut warnings:Option<&mut Vec<WorldLine>>,opacity:Opacity) {
     // Reuse the same allocation across materials and frames. Rebuild from
     // immutable local positions so moving the camera cannot accumulate bias.
     batch.clear();
@@ -397,7 +448,7 @@ fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:
                 }
                 Mark::Unknown|Mark::Missing=>{
                     let alpha=if g.mark(pos)==Mark::Missing {GUIDE_MISSING_ALPHA}else{GUIDE_UNKNOWN_ALPHA};
-                    m.color=(m.color&0x00ff_ffff)|(alpha<<24);
+                    m.color=opacity.color(m.color,alpha);
                     true
                 },
             }
@@ -405,13 +456,13 @@ fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:
     }
     for instance in batch {
         for axis in 0..3 {instance.origin[axis]+=min[axis];}
-        if !solid && guide.is_none() {instance.color &= GHOST;}
+        if !solid && guide.is_none() {instance.color=opacity.color(instance.color,GHOST>>24);}
         offset_model(instance,eye);
     }
 }
 
 fn blueprint(draw:&mut dyn WorldDrawContext,scene:&Scene,view:&Prepared,mode:Mode,eye:V,r:&mut Report,
-             batch:&mut Vec<ModelInstance>,guide:Option<&View>,lines:&mut Vec<WorldLine>) {
+             batch:&mut Vec<ModelInstance>,guide:Option<&View>,lines:&mut Vec<WorldLine>,opacity:Opacity) {
     r.approximate=view.approximate;
     r.incompatible=view.error.is_some();
     r.interior=view.interior;
@@ -429,23 +480,23 @@ fn blueprint(draw:&mut dyn WorldDrawContext,scene:&Scene,view:&Prepared,mode:Mod
         let keep=if remaining>=total {block_set.len()} else {seen*remaining/total-start*remaining/total};
         r.sampled+=block_set.len()-keep;
         if keep==0 {continue;}
-        stage(batch,&block_set[..keep],scene.min,eye,mode==Mode::Solid,guide,Some(lines));
+        stage(batch,&block_set[..keep],scene.min,eye,mode==Mode::Solid,guide,Some(lines),opacity);
         if batch.is_empty(){continue;}
         if draw.draw_model_instances(*handle,batch).is_ok() {r.copies+=batch.len();}
         else {r.incompatible=true;}
     }
     // Other mods share the same view. Never displace a primary block or
     // duplicate its conflict markers to spend the budget on decoration.
-    if view.detailed_panes==0 {return;}
-    if remaining.saturating_sub(total)<view.detailed_panes*4 {
-        r.approximate+=view.detailed_panes;
+    if view.detailed_blocks==0 {return;}
+    if remaining.saturating_sub(total)<view.detail_instances {
+        r.approximate+=view.detailed_blocks;
         return;
     }
-    for (handle,parts) in &view.pane_details {
+    for (handle,parts) in &view.details {
         if parts.is_empty(){continue;}
-        stage(batch,parts,scene.min,eye,mode==Mode::Solid,guide,None);
+        stage(batch,parts,scene.min,eye,mode==Mode::Solid,guide,None,opacity);
         if !batch.is_empty() && draw.draw_model_instances(*handle,batch).is_err() {
-            r.approximate+=view.detailed_panes;
+            r.approximate+=view.detailed_blocks;
             break;
         }
     }
@@ -565,12 +616,12 @@ fn guide_conflict(pos:Pos,lines:&mut Vec<WorldLine>) {
     }
 }
 
-pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>, eye:V, view:Option<&Prepared>, scratch:&mut Vec<ModelInstance>,guide:Option<&View>)->Report {
+pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>, eye:V, view:Option<&Prepared>, scratch:&mut Vec<ModelInstance>,guide:Option<&View>,opacity:Opacity)->Report {
     let mut report=Report::default();
     let mut lines=Vec::new();
     if mode.models() {
-        if let Some(v)=view {blueprint(draw,scene,v,mode,eye,&mut report,scratch,guide,&mut lines);}
-        else {arch(draw,scene,palette,mode,eye,&mut report);}
+        if let Some(v)=view {blueprint(draw,scene,v,mode,eye,&mut report,scratch,guide,&mut lines,opacity);}
+        else {arch(draw,scene,palette,mode,eye,&mut report,opacity);}
     }
     let mut quads=Vec::new();
     if let Some(view)=view {
@@ -772,7 +823,7 @@ mod tests {
         assert_eq!(model_name("minecraft:oak_slab[type=top,waterlogged=false]").unwrap(),"minecraft:block/oak_slab_top");
         assert!(model_name("custom:oak_planks").is_none());
         let models=model_paths();
-        assert!(models.len()<400);
+        assert!(models.len()<600);
         for name in ["minecraft:block/gray_carpet","minecraft:block/oak_stairs_inner","minecraft:block/spruce_trapdoor_open","minecraft:block/glass_pane_post"] {assert!(models.iter().any(|s|s==name));}
         assert_eq!(model_name("minecraft:oak_slab[type=double]").unwrap(),"minecraft:block/oak_planks");
         assert_eq!(model_name("minecraft:oak_stairs[shape=outer_left]").unwrap(),"minecraft:block/oak_stairs_outer");
@@ -822,7 +873,7 @@ mod tests {
             marks:std::sync::Arc::new(vec![Mark::Done,Mark::Missing,Mark::Wrong])};
         let local=[0.,1.,2.].map(|x|ModelInstance::at([x,0.,0.],0xffffffff));
         let (mut batch,mut lines)=(vec![],vec![]);
-        stage(&mut batch,&local,[17.,-53.,-12.],[0.;3],false,Some(&view),Some(&mut lines));
+        stage(&mut batch,&local,[17.,-53.,-12.],[0.;3],false,Some(&view),Some(&mut lines),Opacity::default());
         assert_eq!(batch.len(),2);
         assert_eq!(lines.len(),24);
         assert_eq!(batch[0].color,(GUIDE_MISSING_ALPHA<<24)|0x00ff_ffff);
@@ -831,7 +882,7 @@ mod tests {
         // Proxy RGB, tint and the exact target position must survive warnings.
         let mut proxy=local[2].with_color(0xff55aa33);
         proxy.tint=0xffaa8866;
-        stage(&mut batch,&[proxy],[17.,-53.,-12.],[0.;3],false,Some(&view),None);
+        stage(&mut batch,&[proxy],[17.,-53.,-12.],[0.;3],false,Some(&view),None,Opacity::default());
         assert_eq!(batch[0].color,0xe855aa33);
         assert_eq!(batch[0].tint,proxy.tint);
         assert_eq!(batch[0].origin,towards_camera([19.,-53.,-12.],[0.;3],GHOST_LAYER));
@@ -859,6 +910,23 @@ mod tests {
     }
 
     #[test]
+    fn fences_and_walls_use_the_requested_connections_without_phantom_posts() {
+        let fence=connected_models("minecraft:oak_fence[north=true,south=false,east=true,west=false]").unwrap();
+        assert_eq!(fence,vec![("minecraft:block/oak_fence_post".into(),0),
+            ("minecraft:block/oak_fence_side".into(),0),("minecraft:block/oak_fence_side".into(),1)]);
+        let wall=connected_models("minecraft:stone_brick_wall[up=false,north=low,east=none,south=tall,west=none]").unwrap();
+        assert_eq!(wall,vec![("minecraft:block/stone_brick_wall_side".into(),0),
+            ("minecraft:block/stone_brick_wall_side_tall".into(),2)]);
+        let bend=connected_models("minecraft:cobblestone_wall[up=true,north=none,east=tall,south=low,west=none]").unwrap();
+        assert_eq!(bend.len(),3);
+        assert_eq!(bend[0].0,"minecraft:block/cobblestone_wall_post");
+        let registered=model_paths();
+        for (path,_) in fence.iter().chain(&wall).chain(&bend){assert!(registered.contains(path));}
+        assert!(connected_models("minecraft:stone").is_none());
+        assert_eq!(model_name("minecraft:oak_fence").unwrap(),"minecraft:block/oak_fence_post");
+    }
+
+    #[test]
     fn sides_follow_their_parent_without_extra_warnings() {
         let clip=crate::blueprint::Blueprint::new([4,1,1],vec!["minecraft:glass_pane".into()],vec![1;4]).unwrap();
         let view=View{clip:std::sync::Arc::new(clip),layer:None,
@@ -866,9 +934,9 @@ mod tests {
         let posts=[0.,1.,2.,3.].map(|x|ModelInstance::at([x,0.,0.],0xffffffff));
         let sides=posts.map(|p|pane_parts(p,[0;4])[1].1);
         let (mut batch,mut lines)=(vec![],vec![]);
-        stage(&mut batch,&posts,[1.;3],[0.;3],false,Some(&view),Some(&mut lines));
+        stage(&mut batch,&posts,[1.;3],[0.;3],false,Some(&view),Some(&mut lines),Opacity::default());
         let primary=batch.clone();
-        stage(&mut batch,&sides,[1.;3],[0.;3],false,Some(&view),None);
+        stage(&mut batch,&sides,[1.;3],[0.;3],false,Some(&view),None,Opacity::default());
         assert_eq!(batch.len(),3);
         assert_eq!(lines.len(),3*24);
         for (part,post) in batch.iter().zip(primary) {
@@ -879,16 +947,32 @@ mod tests {
     }
 
     #[test]
+    fn opacity_settings_change_alpha_only_and_solid_and_conflict_are_unchanged() {
+        let low=Opacity::from_setting(Some(25.));
+        let high=Opacity::from_setting(Some(150.));
+        assert_eq!(Opacity::from_setting(None),Opacity::default());
+        assert_eq!(Opacity::from_setting(Some(f64::NAN)),Opacity::default());
+        assert_eq!(low.color(0xff114422,128),0x20114422);
+        assert_eq!(high.color(0xff114422,176),0xff114422);
+        let local=[ModelInstance::at([0.;3],0xffffffff).with_color(0xff334455)];
+        let mut batch=vec![];
+        stage(&mut batch,&local,[0.;3],[0.;3],false,None,None,low);
+        assert_eq!(batch[0].color,0x20334455);
+        stage(&mut batch,&local,[0.;3],[0.;3],true,None,None,low);
+        assert_eq!(batch[0].color,0xff334455);
+    }
+
+    #[test]
     fn repeated_frames_reuse_capacity_and_keep_local_model_pristine() {
         let copy=ModelInstance::at([3.,4.,5.],0xffffffff);
         let local=vec![copy;1024];
         let mut batch=Vec::new();
         let min=[17.,-53.,-12.];
-        stage(&mut batch,&local,min,[0.;3],false,None,None);
+        stage(&mut batch,&local,min,[0.;3],false,None,None,Opacity::default());
         let ptr=batch.as_ptr();
         for i in 0..80 {
             let eye=[i as f64,60.,10.];
-            stage(&mut batch,&local,min,eye,i%2==0,None,None);
+            stage(&mut batch,&local,min,eye,i%2==0,None,None,Opacity::default());
             assert_eq!(batch.as_ptr(),ptr);
             assert_eq!(batch[0].origin,towards_camera([20.,-49.,-7.],eye,GHOST_LAYER));
             assert_eq!(batch[0].color,if i%2==0 {0xffffffff}else{GHOST});

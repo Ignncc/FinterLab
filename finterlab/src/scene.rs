@@ -93,7 +93,7 @@ pub const MATERIALS: usize = 5;
 // Each row selects one signed local coordinate for a world coordinate.
 // A tilt chooses where local +Y points, then there are four rolls about
 // that local axis. Codes 0..3 retain the original upright yaw convention.
-const EXTENTS: Pos = [5,4,3];
+pub(crate) const EXTENTS: Pos = [5,4,3];
 const TILT: [(usize,u8);6] = [(0,0),(0,2),(0,1),(0,3),(2,1),(2,3)];
 const TILT_LABEL: [&str;6] = ["","X180°","X90°","X270°","Z90°","Z270°"];
 
@@ -272,6 +272,11 @@ impl Scene {
     fn from_box(min:Pos,span:Pos)->Self {
         Self{min:min.map(f64::from),turn:0,mirrored:false,span,
              hover:None,drag:None,ring_hover:None,spin:None}
+    }
+    pub fn from_pose(pose:Pose)->Self {
+        let mut scene=Self::from_box(pose.min,pose.span);
+        scene.set_pose(pose);
+        scene
     }
     pub fn selection(a:Pos,b:Pos)->Self {
         Self::from_box(std::array::from_fn(|i|a[i].min(b[i])),
