@@ -69,8 +69,8 @@ jobs:
       - name: Upload the ready-to-use mod
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: finterlab-0.8.1-hmod
-          path: dist/finterlab-0.8.1.hmod
+          name: finterlab-0.8.2-hmod
+          path: dist/finterlab-0.8.2.hmod
           if-no-files-found: error
           retention-days: 30
 

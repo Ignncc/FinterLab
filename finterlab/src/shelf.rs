@@ -93,16 +93,25 @@ impl Sample {
 
 #[derive(Debug,Copy,Clone,PartialEq,Eq)]
 pub enum Click {
-    Guide, Layer(i32), Materials, MatPrev, MatNext,
+    Guide, Layer(i32), Materials, MatScope(bool), MatPrev, MatNext,
     Close, Files, Active, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
     Filter(Option<Kind>), Prev, Next, View(i32), Model, Show, Save,
     Move, Rings, Rotate, Flip, Overlay, Check, Place, Cancel, Confirm, Hide, Paste, Undo, Redo,
+}
+
+#[derive(Clone)]
+pub struct LayerSupplies {
+    pub y:i32,
+    pub rows:Arc<Vec<crate::survival::Material>>,
+    pub unverified:usize,
 }
 
 #[derive(Default,Clone)]
 pub struct Panel {
     pub survival:bool,
     pub materials:bool,
+    pub mat_layer:bool,
+    pub layer_supplies:Option<LayerSupplies>,
     pub supplies:Arc<Vec<crate::survival::Material>>,
     pub icons:Arc<std::collections::HashMap<String,Option<mod_api::ItemKey>>>,
     pub progress:Option<String>,
@@ -138,6 +147,12 @@ pub struct Desk {
 
 pub fn inside([x,y,w,h]:Rect,[a,b]:[f32;2])->bool {a>=x && a<x+w && b>=y && b<y+h}
 impl Panel {
+    pub fn material_rows(&self)->(&[crate::survival::Material],usize) {
+        if let Some(layer)=self.layer_supplies.as_ref().filter(|_|self.mat_layer) {
+            (&layer.rows,layer.unverified)
+        } else {(&self.supplies,self.unverified)}
+    }
+
     pub fn matches(&self)->Vec<usize> {
         let needle=self.query.trim().to_lowercase();
         self.entries.iter().enumerate().filter_map(|(i,e)|{
@@ -193,10 +208,16 @@ impl Panel {
             Model=>self.angle=(self.angle+1)%8,
             Active|Files=>{self.materials=false;self.active=what==Active;self.angle=0;}
             Materials=>{self.materials=self.survival && self.progress.is_some();self.mat_offset=0;}
+            MatScope(layer)=>{
+                if self.materials && (!layer || self.layer_supplies.is_some()) {
+                    self.mat_layer=layer;
+                    self.mat_offset=0;
+                }
+            }
             MatPrev=>self.mat_offset=self.mat_offset.saturating_sub(self.rows.max(1)),
             MatNext=>{
                 let next=self.mat_offset+self.rows.max(1);
-                if next<self.supplies.len(){self.mat_offset=next;}
+                if next<self.material_rows().0.len(){self.mat_offset=next;}
             }
             Place if self.survival=>{},
             Place=>self.confirm=self.active && self.live.is_some(),
@@ -252,6 +273,11 @@ impl FinterLab {
                 ui.progress=Some(format!("{} · {}/{}",g.layer_name(),g.total.done,g.total.total));
                 ui.supplies=Arc::new(g.materials(inventory.as_ref()));
                 ui.unverified=g.total.unknown;
+                ui.layer_supplies=g.view.layer.and_then(|y|{
+                    Some(LayerSupplies{y:g.min[1]+y,rows:Arc::new(g.layer_materials(inventory.as_ref())?),
+                        unverified:g.current().unknown})
+                });
+                ui.mat_layer=ui.layer_supplies.is_some();
                 g.view.clip.clone()
             });
             let active=state.mode.is_some() && state.mode!=Some(Mode::Selection);

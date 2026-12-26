@@ -155,11 +155,13 @@ pub fn model_paths()->Vec<String> {
     }
     for dye in ["white","light_gray","gray","black","brown","red","orange","yellow","lime",
                 "green","cyan","light_blue","blue","purple","magenta","pink"] {
-        for suffix in ["wool","carpet","concrete","terracotta","stained_glass","stained_glass_pane_post"] {
+        for suffix in ["wool","carpet","concrete","terracotta","stained_glass","stained_glass_pane_post","stained_glass_pane_side","stained_glass_pane_noside"] {
             paths.insert(format!("minecraft:block/{dye}_{suffix}"));
         }
     }
-    paths.insert("minecraft:block/glass_pane_post".into());
+    for suffix in ["post","side","noside"] {
+        paths.insert(format!("minecraft:block/glass_pane_{suffix}"));
+    }
     paths.into_iter().collect()
 }
 
@@ -169,6 +171,10 @@ pub struct Prepared {
     pub approximate:usize,
     interior:usize,
     batches:Vec<(ModelRef,Vec<ModelInstance>)>,
+    // Each pane has one primary post in batches. Its sides are purely visual
+    // and must never inflate the block count checked by creative placement.
+    pane_details:Vec<(ModelRef,Vec<ModelInstance>)>,
+    detailed_panes:usize,
     actors:Vec<V>,
     sampled:usize,
 }
@@ -219,10 +225,46 @@ fn orient_model(copy:&mut ModelInstance,name:&str) {
         if name.contains("_left") {turns=(turns+3)%4;}
         if top {turns=(turns+1)%4;}
     }
+    rotate_y(copy,turns);
+}
+
+fn rotate_y(copy:&mut ModelInstance,turns:usize) {
     for _ in 0..turns {
         let a=copy.transform;
         copy.transform=[-a[8],-a[9],-a[10],1.-a[11], a[4],a[5],a[6],a[7], a[0],a[1],a[2],a[3]];
     }
+}
+
+// The canonical, already rotated/mirrored state controls all four sides.
+// Use the north-facing side and end cap from the active resource pack.
+fn pane_connections(name:&str)->[bool;4] {
+    ["north","east","south","west"].map(|k|crate::survival::prop(name,k)==Some("true"))
+}
+
+fn pane_groups(name:&str,path:&str,lookup:&impl Fn(&str)->Option<ModelRef>,
+               groups:&mut std::collections::HashMap<String,usize>,
+               batches:&mut Vec<(ModelRef,Vec<ModelInstance>)>)->Option<[usize;4]> {
+    let prefix=path.strip_suffix("glass_pane_post")?;
+    let mut resolve=|suffix:&str|->Option<usize>{
+        let key=format!("{prefix}glass_pane_{suffix}");
+        if let Some(&i)=groups.get(&key) {return Some(i);}
+        let model=lookup(&key)?;
+        let index=batches.len();
+        groups.insert(key,index);
+        batches.push((model,vec![]));
+        Some(index)
+    };
+    let side=resolve("side")?;
+    let cap=resolve("noside")?;
+    Some(pane_connections(name).map(|connected|if connected {side}else{cap}))
+}
+
+fn pane_parts(copy:ModelInstance,groups:[usize;4])->[(usize,ModelInstance);4] {
+    std::array::from_fn(|turns|{
+        let mut part=copy;
+        rotate_y(&mut part,turns);
+        (groups[turns],part)
+    })
 }
 
 fn occluded(clip:&crate::blueprint::Blueprint,full:&[bool],at:Pos)->u8 {
@@ -241,7 +283,7 @@ fn occluded(clip:&crate::blueprint::Blueprint,full:&[bool],at:Pos)->u8 {
 pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint,
                pose:crate::scene::Pose,guide:Option<&View>)->Prepared {
     use mod_api::{HostBlockStates,Identifier};
-    let mut out=Prepared{pose,error:None,approximate:0,interior:0,batches:Vec::new(),actors:vec![],sampled:0};
+    let mut out=Prepared{pose,error:None,approximate:0,interior:0,batches:Vec::new(),pane_details:Vec::new(),detailed_panes:0,actors:vec![],sampled:0};
     let oriented;
     let clip=if let Some(view)=guide {view.clip.as_ref()} else {
         oriented=match crate::clipboard::oriented(host,source,pose) {
@@ -256,6 +298,7 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
     let mut full=Vec::new();
     let mut styles=Vec::new();
     let mut groups=std::collections::HashMap::new();
+    let mut detail_groups=std::collections::HashMap::new();
     for name in &clip.palette {
         let state=host.block_state_id(name);
         let path=model_name(name);
@@ -270,7 +313,9 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
                 .and_then(|v|facts.map_color_rgba(v*4+2))
                 .map(|[r,g,b,_]|u32::from_be_bytes([255,r,g,b])).unwrap_or(0xffde82ff)
         } else {0xffff_ffff};
-        let approx=proxy || name.contains("glass_pane") || name.contains("shape=inner")
+        let pane=path.as_deref().filter(|_|!proxy).and_then(|id|
+            pane_groups(name,id,&lookup,&mut detail_groups,&mut out.pane_details));
+        let approx=proxy || (name.contains("glass_pane") && pane.is_none()) || name.contains("shape=inner")
             || name.contains("shape=outer") || name.contains("_trapdoor[")
             || name.contains("waterlogged=true") || name.contains("snowy=true");
         // Multiple orientations of one material share a draw submission.
@@ -279,7 +324,7 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
             out.batches.push((handle,Vec::new()));
             index
         });
-        styles.push((proxy,approx,color,group));
+        styles.push((proxy,approx,color,group,pane));
         full.push(proxy || state.and_then(|s|facts.is_solid_render(s)).unwrap_or(false));
     }
     if guide.is_none() {out.actors=clip.actors.iter().map(|a|a.pos).collect();}
@@ -303,13 +348,23 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
         else if sample.len()<16384 {sample.push((pos,m,mask));}
     }
     out.sampled=visible-sample.len();
+    // Reserve the primary sample first. Add complete windows only in spare slots.
+    let detail_limit=(16384-sample.len())/4;
     for (pos,m,mask) in sample {
-        let (proxy,_,color,group)=styles[m];
+        let (proxy,approx,color,group,pane)=styles[m];
         let mut copy=ModelInstance::at(pos.map(f64::from),if proxy {0xffff_ffff} else {color})
             .with_color(if proxy {color} else {0xffff_ffff});
         copy.hidden_faces=mask;
         if !proxy {orient_model(&mut copy,&clip.palette[m]);}
         out.batches[group].1.push(copy);
+        if let Some(parts)=pane {
+            if out.detailed_panes<detail_limit {
+                for (index,part) in pane_parts(copy,parts) {
+                    out.pane_details[index].1.push(part);
+                }
+                out.detailed_panes+=1;
+            } else if !approx {out.approximate+=1;}
+        }
     }
     out
 }
@@ -323,7 +378,7 @@ fn sample_slot(n:usize)->usize {
 }
 
 fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:bool,
-         guide:Option<&View>,lines:&mut Vec<WorldLine>) {
+         guide:Option<&View>,mut warnings:Option<&mut Vec<WorldLine>>) {
     // Reuse the same allocation across materials and frames. Rebuild from
     // immutable local positions so moving the camera cannot accumulate bias.
     batch.clear();
@@ -333,8 +388,8 @@ fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:
             let pos=m.origin.map(|n|n as i32);
             match g.mark(pos) {
                 Mark::Done|Mark::Outside=>false,
-                Mark::Wrong=>{
-                    if lines.len()<96*24 {
+                Mark::Wrong|Mark::Reorient|Mark::HalfSlab|Mark::PotOnly=>{
+                    if let Some(lines)=warnings.as_deref_mut().filter(|l|l.len()<96*24) {
                         guide_conflict(std::array::from_fn(|a|min[a] as i32+pos[a]),lines);
                     }
                     m.color=(m.color&0x00ff_ffff)|(GUIDE_WRONG_ALPHA<<24);
@@ -374,10 +429,25 @@ fn blueprint(draw:&mut dyn WorldDrawContext,scene:&Scene,view:&Prepared,mode:Mod
         let keep=if remaining>=total {block_set.len()} else {seen*remaining/total-start*remaining/total};
         r.sampled+=block_set.len()-keep;
         if keep==0 {continue;}
-        stage(batch,&block_set[..keep],scene.min,eye,mode==Mode::Solid,guide,lines);
+        stage(batch,&block_set[..keep],scene.min,eye,mode==Mode::Solid,guide,Some(lines));
         if batch.is_empty(){continue;}
         if draw.draw_model_instances(*handle,batch).is_ok() {r.copies+=batch.len();}
         else {r.incompatible=true;}
+    }
+    // Other mods share the same view. Never displace a primary block or
+    // duplicate its conflict markers to spend the budget on decoration.
+    if view.detailed_panes==0 {return;}
+    if remaining.saturating_sub(total)<view.detailed_panes*4 {
+        r.approximate+=view.detailed_panes;
+        return;
+    }
+    for (handle,parts) in &view.pane_details {
+        if parts.is_empty(){continue;}
+        stage(batch,parts,scene.min,eye,mode==Mode::Solid,guide,None);
+        if !batch.is_empty() && draw.draw_model_instances(*handle,batch).is_err() {
+            r.approximate+=view.detailed_panes;
+            break;
+        }
     }
 }
 
@@ -752,7 +822,7 @@ mod tests {
             marks:std::sync::Arc::new(vec![Mark::Done,Mark::Missing,Mark::Wrong])};
         let local=[0.,1.,2.].map(|x|ModelInstance::at([x,0.,0.],0xffffffff));
         let (mut batch,mut lines)=(vec![],vec![]);
-        stage(&mut batch,&local,[17.,-53.,-12.],[0.;3],false,Some(&view),&mut lines);
+        stage(&mut batch,&local,[17.,-53.,-12.],[0.;3],false,Some(&view),Some(&mut lines));
         assert_eq!(batch.len(),2);
         assert_eq!(lines.len(),24);
         assert_eq!(batch[0].color,(GUIDE_MISSING_ALPHA<<24)|0x00ff_ffff);
@@ -761,10 +831,51 @@ mod tests {
         // Proxy RGB, tint and the exact target position must survive warnings.
         let mut proxy=local[2].with_color(0xff55aa33);
         proxy.tint=0xffaa8866;
-        stage(&mut batch,&[proxy],[17.,-53.,-12.],[0.;3],false,Some(&view),&mut vec![]);
+        stage(&mut batch,&[proxy],[17.,-53.,-12.],[0.;3],false,Some(&view),None);
         assert_eq!(batch[0].color,0xe855aa33);
         assert_eq!(batch[0].tint,proxy.tint);
         assert_eq!(batch[0].origin,towards_camera([19.,-53.,-12.],[0.;3],GHOST_LAYER));
+    }
+
+    #[test]
+    fn glass_connections_follow_the_oriented_palette_and_rotate_about_the_post() {
+        let models=model_paths();
+        for variant in ["glass_pane","yellow_stained_glass_pane","light_blue_stained_glass_pane"] {
+            for part in ["post","side","noside"] {
+                assert!(models.contains(&format!("minecraft:block/{variant}_{part}")));
+            }
+        }
+        let name="minecraft:glass_pane[east=true,north=false,south=true,waterlogged=true,west=false]";
+        let connections=pane_connections(name);
+        assert_eq!(connections,[false,true,true,false]);
+        let copy=ModelInstance::at([0.;3],0xffffffff);
+        let parts=pane_parts(copy,connections.map(usize::from));
+        assert_eq!(parts.map(|(index,_)|index),[0,1,1,0]);
+        let endpoints=[[0.5,0.5,0.],[1.,0.5,0.5],[0.5,0.5,1.],[0.,0.5,0.5]];
+        for ((_,part),end) in parts.into_iter().zip(endpoints) {
+            assert_eq!(vertex_of(&part,[0.5;3]),[0.5;3]);
+            assert_eq!(vertex_of(&part,[0.5,0.5,0.]),end);
+        }
+    }
+
+    #[test]
+    fn sides_follow_their_parent_without_extra_warnings() {
+        let clip=crate::blueprint::Blueprint::new([4,1,1],vec!["minecraft:glass_pane".into()],vec![1;4]).unwrap();
+        let view=View{clip:std::sync::Arc::new(clip),layer:None,
+            marks:std::sync::Arc::new(vec![Mark::Done,Mark::Reorient,Mark::HalfSlab,Mark::PotOnly])};
+        let posts=[0.,1.,2.,3.].map(|x|ModelInstance::at([x,0.,0.],0xffffffff));
+        let sides=posts.map(|p|pane_parts(p,[0;4])[1].1);
+        let (mut batch,mut lines)=(vec![],vec![]);
+        stage(&mut batch,&posts,[1.;3],[0.;3],false,Some(&view),Some(&mut lines));
+        let primary=batch.clone();
+        stage(&mut batch,&sides,[1.;3],[0.;3],false,Some(&view),None);
+        assert_eq!(batch.len(),3);
+        assert_eq!(lines.len(),3*24);
+        for (part,post) in batch.iter().zip(primary) {
+            assert_eq!(post.origin,part.origin);
+            assert_eq!(post.color,part.color);
+            assert_ne!(post.transform,part.transform);
+        }
     }
 
     #[test]
@@ -773,11 +884,11 @@ mod tests {
         let local=vec![copy;1024];
         let mut batch=Vec::new();
         let min=[17.,-53.,-12.];
-        stage(&mut batch,&local,min,[0.;3],false,None,&mut vec![]);
+        stage(&mut batch,&local,min,[0.;3],false,None,None);
         let ptr=batch.as_ptr();
         for i in 0..80 {
             let eye=[i as f64,60.,10.];
-            stage(&mut batch,&local,min,eye,i%2==0,None,&mut vec![]);
+            stage(&mut batch,&local,min,eye,i%2==0,None,None);
             assert_eq!(batch.as_ptr(),ptr);
             assert_eq!(batch[0].origin,towards_camera([20.,-49.,-7.],eye,GHOST_LAYER));
             assert_eq!(batch[0].color,if i%2==0 {0xffffffff}else{GHOST});

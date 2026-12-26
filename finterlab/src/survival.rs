@@ -3,7 +3,27 @@ use crate::{blueprint::{self,Blueprint},scene::{Pos,Pose}};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Mark { Unknown, Missing, Wrong, Done, Outside }
+pub enum Mark { Unknown, Missing, Wrong, Reorient, HalfSlab, PotOnly, Done, Outside }
+
+impl Mark {
+    pub fn conflict(self)->bool {
+        matches!(self,Self::Wrong|Self::Reorient|Self::HalfSlab|Self::PotOnly)
+    }
+    fn actionable(self)->bool {self==Self::Missing || self.conflict()}
+}
+
+// One counter pair per palette entry. Partial double slabs and planted pots
+// each need one more item, even though their positions are still incorrect.
+#[derive(Default,Clone,Copy)]
+struct Pending { full:usize, partial:usize }
+impl Pending {
+    fn update(&mut self,old:Mark,new:Mark) {
+        let full=|m|usize::from(matches!(m,Mark::Missing|Mark::Wrong|Mark::Unknown));
+        let partial=|m|usize::from(matches!(m,Mark::HalfSlab|Mark::PotOnly));
+        self.full=self.full-full(old)+full(new);
+        self.partial=self.partial-partial(old)+partial(new);
+    }
+}
 
 #[derive(Default,Clone,Copy,Debug,PartialEq,Eq)]
 pub struct Progress {
@@ -11,7 +31,8 @@ pub struct Progress {
 }
 impl Progress {
     fn update(&mut self,old:Mark,new:Mark) {
-        for (kind,count) in [(Mark::Done,&mut self.done),(Mark::Wrong,&mut self.wrong),
+        self.wrong=self.wrong-usize::from(old.conflict())+usize::from(new.conflict());
+        for (kind,count) in [(Mark::Done,&mut self.done),
                               (Mark::Unknown,&mut self.unknown)] {
             *count=*count-usize::from(old==kind)+usize::from(new==kind);
         }
@@ -28,7 +49,7 @@ impl Material {
 pub type Inventory=BTreeMap<String,usize>;
 
 fn base(s:&str)->&str {s.split('[').next().unwrap_or(s)}
-fn prop<'a>(s:&'a str,key:&str)->Option<&'a str> {
+pub(crate) fn prop<'a>(s:&'a str,key:&str)->Option<&'a str> {
     s.split_once('[')?.1.trim_end_matches(']').split(',')
         .filter_map(|v|v.split_once('=')).find(|(k,_)|*k==key).map(|(_,v)|v)
 }
@@ -39,8 +60,29 @@ const STRUCTURAL:[&str;15]=["axis","facing","half","type","part","hinge","rotati
 pub fn compare(expected:&str,actual:&str)->Mark {
     if expected==actual {return Mark::Done;}
     if blueprint::air(actual){return Mark::Missing;}
-    if base(expected)!=base(actual){return Mark::Wrong;}
-    if STRUCTURAL.iter().all(|k|prop(expected,k)==prop(actual,k)){Mark::Done}else{Mark::Wrong}
+    let (want,found)=(base(expected),base(actual));
+    if want!=found {
+        return if want.starts_with("minecraft:potted_") &&
+            (found=="minecraft:flower_pot" || found.starts_with("minecraft:potted_")) {
+            Mark::PotOnly
+        } else {Mark::Wrong};
+    }
+    if want.ends_with("_slab") && prop(expected,"type")==Some("double")
+        && matches!(prop(actual,"type"),Some("top"|"bottom")) {return Mark::HalfSlab;}
+    // Reusable pieces are still highlighted, but don't ask for another one.
+    let mut result=Mark::Done;
+    for key in STRUCTURAL {
+        let (a,b)=(prop(expected,key),prop(actual,key));
+        if a==b {continue;}
+        let orientation=match key {
+            "axis"|"facing"|"rotation"|"hinge"|"face"=>true,
+            "half"|"type"=>matches!((a,b),(Some("top"),Some("bottom"))|(Some("bottom"),Some("top"))),
+            _=>false,
+        };
+        if !orientation || a.is_none() || b.is_none() {return Mark::Wrong;}
+        result=Mark::Reorient;
+    }
+    result
 }
 
 fn requirement(state:&str)->(String,usize) {
@@ -90,10 +132,11 @@ pub struct Guide {
     pub min:Pos,
     pub total:Progress,
     layers:BTreeMap<i32,Progress>,
-    pending:Vec<usize>,
+    pending:Vec<Pending>,
     global:usize,
     focus:usize,
     hint:Option<usize>,
+    pub eye:Option<crate::scene::V>,
 }
 
 pub fn arch(mut pose:Pose)->Result<Blueprint,String> {
@@ -107,7 +150,7 @@ pub fn arch(mut pose:Pose)->Result<Blueprint,String> {
 impl Guide {
     pub fn new(clip:Arc<Blueprint>,min:Pos,(floor,height):(i32,i32))->Result<Self,String>{
         let mut layers=BTreeMap::<i32,Progress>::new();
-        let mut pending=vec![0;clip.palette.len()];
+        let mut pending=vec![Pending::default();clip.palette.len()];
         let mut total=Progress::default();
         let mut marks=Vec::new();
         marks.try_reserve_exact(clip.data.len()).map_err(|_|blueprint::LIMIT)?;
@@ -121,13 +164,13 @@ impl Guide {
             layer.total+=1;
             layer.unknown+=1;
             total.total+=1;
-            pending[id as usize-1]+=1;
+            pending[id as usize-1].full+=1;
             marks[i]=Mark::Unknown;
         }
         total.unknown=total.total;
         layers.keys().next().ok_or("Sin bloques dentro de la altura del mundo. Mueve el plano.")?;
         let view=View{clip,layer:None,marks:Arc::new(marks)};
-        Ok(Self{view,min,total,layers,pending,global:0,focus:0,hint:None})
+        Ok(Self{view,min,total,layers,pending,global:0,focus:0,hint:None,eye:None})
     }
 
     pub fn current(&self)->Progress {
@@ -166,6 +209,19 @@ impl Guide {
         let cursor=if focus {&mut self.focus}else{&mut self.global};
         let mut reads=0;
         let marks=Arc::make_mut(&mut self.view.marks);
+        // Rank only observations we were going to read anyway. Keep the previous
+        // winner while large layers are still being scanned, even across ticks.
+        let distance=|i:usize|{
+            let Some(eye)=self.eye else {return 0.};
+            let rel=blueprint::local(clip.span,i);
+            let delta=std::array::from_fn(|a|f64::from(self.min[a]+rel[a])+0.5-eye[a]);
+            crate::scene::dot(delta,delta)
+        };
+        let prefer=|a:usize,b:usize,marks:&[Mark]|{
+            let (left,right)=(marks[a].conflict(),marks[b].conflict());
+            if left!=right {left} else {distance(a)<distance(b)}
+        };
+        let mut best=None;
         for _ in 0..range.len().min(8192) {
             let i=range.start+*cursor;
             *cursor=(*cursor+1)%range.len();
@@ -179,24 +235,52 @@ impl Guide {
             if prev!=new {
                 self.total.update(prev,new);
                 self.layers.get_mut(&rel[1]).unwrap().update(prev,new);
-                self.pending[index]=self.pending[index]+usize::from(prev==Mark::Done)-usize::from(new==Mark::Done);
+                self.pending[index].update(prev,new);
                 marks[i]=new;
             }
-            if self.hint==Some(i) && !matches!(new,Mark::Missing|Mark::Wrong){self.hint=None;}
-            if self.view.layer.is_none_or(|y|y==rel[1]) && matches!(new,Mark::Missing|Mark::Wrong)
-                && self.hint.is_none_or(|n|new==Mark::Wrong && marks[n]!=Mark::Wrong){self.hint=Some(i);}
+            if self.hint==Some(i) && !new.actionable(){self.hint=None;}
+            if self.view.layer.is_none_or(|y|y==rel[1]) && new.actionable()
+                && best.is_none_or(|n|prefer(i,n,marks)){best=Some(i);}
             reads+=1;
             if reads==budget {break;}
+        }
+        if let Some(i)=best {
+            if self.hint.is_none_or(|n|prefer(i,n,marks)){self.hint=Some(i);}
         }
         reads
     }
 
     pub fn materials(&self,inventory:Option<&Inventory>)->Vec<Material>{
+        self.rows(&self.pending,inventory)
+    }
+
+    // Snapshot just the visible slice when F8 opens. No extra level reads,
+    // no persistent allocation proportional to layers × palette.
+    pub fn layer_materials(&self,inventory:Option<&Inventory>)->Option<Vec<Material>> {
+        self.view.layer?;
+        let mut pending=vec![Pending::default();self.pending.len()];
+        for i in self.view.range() {
+            let mark=self.view.marks[i];
+            if mark==Mark::Outside {continue;}
+            pending[self.view.clip.data[i] as usize-1].update(Mark::Outside,mark);
+        }
+        Some(self.rows(&pending,inventory))
+    }
+
+    fn rows(&self,pending:&[Pending],inventory:Option<&Inventory>)->Vec<Material>{
         let mut amounts=BTreeMap::<String,usize>::new();
-        for (name,&n) in self.view.clip.palette.iter().zip(&self.pending) {
-            if n==0 {continue;}
-            let (id,units)=requirement(name);
-            if units!=0 {*amounts.entry(id).or_default()+=units*n;}
+        for (name,n) in self.view.clip.palette.iter().zip(pending) {
+            if n.full==0 && n.partial==0 {continue;}
+            if let Some(plant)=base(name).strip_prefix("minecraft:potted_") {
+                let item=match plant {
+                    "azalea_bush"=>"azalea","flowering_azalea_bush"=>"flowering_azalea",_=>plant,
+                };
+                if n.full>0 {*amounts.entry("minecraft:flower_pot".into()).or_default()+=n.full;}
+                *amounts.entry(format!("minecraft:{item}")).or_default()+=n.full+n.partial;
+            } else {
+                let (id,units)=requirement(name);
+                if units!=0 {*amounts.entry(id).or_default()+=units*n.full+n.partial;}
+            }
         }
         let mut rows:Vec<_>=amounts.into_iter().map(|(id,need)|{
             let have=inventory.map(|bag|bag.get(&id).copied().unwrap_or(0));
@@ -216,10 +300,20 @@ impl Guide {
             let [x,y,z]:Pos=std::array::from_fn(|a|self.min[a]+local[a]);
             let name=&clip.palette[clip.data[i] as usize-1];
             let id=base(name).trim_start_matches("minecraft:");
-            let detail=["facing","axis","half","type"].iter().filter_map(|k|prop(name,k))
-                .collect::<Vec<_>>().join(" ");
-            let verb=if self.view.marks[i]==Mark::Wrong {"Corrige"}else{"Coloca"};
-            return format!("{verb} {id} {detail} · {x} {y} {z}");
+            let mark=self.view.marks[i];
+            let detail=["facing","axis","half","type","rotation","hinge","face"].iter()
+                .filter_map(|k|prop(name,k)).map(|v|match v {
+                    "north"=>"norte","south"=>"sur","east"=>"este","west"=>"oeste",
+                    "x"=>"eje X","y"=>"eje Y","z"=>"eje Z","top"=>"arriba","bottom"=>"abajo",
+                    "left"=>"izquierda","right"=>"derecha","double"=>"doble",_=>v,
+                }).collect::<Vec<_>>().join(" ");
+            let verb=match mark {
+                Mark::Wrong=>"Corrige",Mark::Reorient=>"Reorienta",Mark::HalfSlab=>"Completa",
+                Mark::PotOnly=>"Planta",_=>"Coloca",
+            };
+            let item=if mark==Mark::PotOnly {id.trim_start_matches("potted_")}else{id};
+            let target=format!("{item} {detail}").replace('_'," ");
+            return format!("{verb} {} · {x} {y} {z}",target.trim_end());
         }
         if cur.unknown>0 {format!("{} sin verificar · Acércate al plano",cur.unknown)}
         else {"Buscando el siguiente bloque…".into()}
@@ -283,9 +377,9 @@ mod tests {
     #[test]
     fn handles_orientation_and_transient_properties() {
         assert_eq!(compare("minecraft:stone","minecraft:cave_air"),Mark::Missing);
-        assert_eq!(compare("minecraft:oak_log[axis=x]","minecraft:oak_log[axis=z]"),Mark::Wrong);
+        assert_eq!(compare("minecraft:oak_log[axis=x]","minecraft:oak_log[axis=z]"),Mark::Reorient);
         assert_eq!(compare("a[facing=east,lit=true]","a[lit=false,facing=east]"),Mark::Done);
-        assert_eq!(compare("a[type=top]","a[type=bottom]"),Mark::Wrong);
+        assert_eq!(compare("a[type=top]","a[type=bottom]"),Mark::Reorient);
         assert_eq!(compare("a[distance=5]","a[distance=2]"),Mark::Done);
         assert_eq!(compare("minecraft:bee_nest[honey_level=1]","minecraft:beehive"),Mark::Wrong);
     }
@@ -303,6 +397,74 @@ mod tests {
         assert_eq!(requirement("minecraft:redstone_wire[power=4]"),("minecraft:redstone".into(),1));
         assert_eq!(requirement("minecraft:oak_wall_sign").0,"minecraft:oak_sign");
         assert_eq!(requirement("minecraft:leaf_litter[segment_amount=3]").1,3);
+    }
+
+    #[test]
+    fn near_hints_follow_the_camera_and_prefer_visible_conflicts() {
+        let mut g=guide();
+        g.eye=Some([-3.5,-59.5,33.5]);
+        g.scan(|_,_|Mark::Missing);
+        assert!(g.hint().contains("-4 -60 33"));
+        g.scan(|p,_|if p[1]==-58 {Mark::HalfSlab}else{Mark::Missing});
+        assert!(g.hint().contains("Completa oak slab doble · -5 -58 33"));
+        g.change(1);
+        g.scan(|p,_|if p[1]==-58 {Mark::HalfSlab}else{Mark::Missing});
+        assert!(g.hint().contains("-4 -60 33"));
+        g.eye=Some([-5.,-60.,33.]);
+        g.scan(|_,_|Mark::Missing);
+        assert!(g.hint().contains("-5 -60 33"));
+        g.scan(|p,_|if p[0]==-5 {Mark::Done}else{Mark::Missing});
+        assert!(g.hint().contains("-4 -60 33"));
+    }
+
+    #[test]
+    fn active_layer_uses_remaining_ingredients_and_the_same_inventory() {
+        let bp=Blueprint::new([3,2,1],vec![
+            "minecraft:oak_slab[type=double]".into(),"minecraft:potted_poppy".into(),
+            "minecraft:oak_log[axis=x]".into(),"minecraft:potted_azalea_bush".into()
+        ],vec![1,2,3,1,4,0]).unwrap();
+        let mut g=Guide::new(Arc::new(bp),[0,64,0],(-64,384)).unwrap();
+        let bag=Inventory::from([("minecraft:oak_slab".into(),1)]);
+        let needs=|rows:Vec<Material>|rows.into_iter().map(|m|(m.id,m.need)).collect::<Inventory>();
+        assert!(g.layer_materials(None).is_none());
+        assert_eq!(needs(g.materials(None))["minecraft:flower_pot"],2);
+        g.change(1);
+        g.scan(|[x,y,_],s|if y==65 {Mark::Missing} else {compare(s,[
+            "minecraft:oak_slab[type=top]","minecraft:flower_pot","minecraft:oak_log[axis=z]"
+        ][x as usize])});
+        assert_eq!(g.current().wrong,3);
+        let layer=g.layer_materials(Some(&bag)).unwrap();
+        assert_eq!(layer.len(),2);
+        assert_eq!(layer[0].id,"minecraft:poppy");
+        assert_eq!(layer[1].missing(),Some(0));
+        let all=needs(g.materials(None));
+        assert_eq!(all["minecraft:oak_slab"],3);
+        assert_eq!(all["minecraft:flower_pot"],1);
+        assert_eq!(all["minecraft:azalea"],1);
+        assert!(!all.contains_key("minecraft:oak_log"));
+        g.change(1);
+        assert_eq!(needs(g.layer_materials(None).unwrap())["minecraft:oak_slab"],2);
+        g.scan(|_,_|Mark::Done);
+        assert!(g.materials(None).is_empty());
+        g.scan(|_,_|Mark::Unknown);
+        assert_eq!(needs(g.materials(None))["minecraft:oak_slab"],4);
+        assert_eq!(g.total.unknown,5);
+    }
+
+    #[test]
+    fn incomplete_and_reoriented_blocks_stay_visible_until_corrected() {
+        let slab="minecraft:oak_slab[type=double]";
+        assert_eq!(compare(slab,"minecraft:oak_slab[type=bottom]"),Mark::HalfSlab);
+        assert_eq!(compare(slab,"minecraft:spruce_slab[type=bottom]"),Mark::Wrong);
+        assert_eq!(compare("minecraft:potted_poppy","minecraft:potted_fern"),Mark::PotOnly);
+        assert_eq!(compare("a[facing=east,layers=2]","a[facing=south,layers=1]"),Mark::Wrong);
+        let mut g=guide();
+        for (actual,need,wrong) in [("minecraft:oak_slab[type=top]",1,1),("minecraft:stone",2,1),
+            ("minecraft:oak_slab[type=bottom]",1,1),(slab,0,0),("minecraft:air",2,0)] {
+            g.scan(|_,expected|if expected==slab {compare(expected,actual)}else{Mark::Done});
+            assert_eq!(g.total.wrong,wrong);
+            assert_eq!(g.materials(None).first().map_or(0,|m|m.need),need);
+        }
     }
 
     #[test]

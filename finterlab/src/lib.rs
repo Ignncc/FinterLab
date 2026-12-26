@@ -535,6 +535,7 @@ impl Hooks for FinterLab {
         let mut state=self.state();
         state.scratch=scratch;
         if state.serial==serial {
+            if let Some(g)=state.guide.as_mut() {g.eye=Some(ray.eye);}
             state.report=next;
             state.preview=view;
         }

@@ -1,6 +1,6 @@
 # FinterLab · Guía de desarrollo para survival
 
-**26 de diciembre de 2026** · FinterLab 0.8.1 · Horizon `c666da0` · Rust → WASM → `.hmod`
+**26 de diciembre de 2026** · FinterLab 0.8.2 · Horizon `c666da0` · Rust → WASM → `.hmod`
 
 En un mundo local de supervivencia, el jugador construye a mano. Abre la biblioteca con **F8** y elige **Ver en mundo**. Usa **V** para mover el plano, **R** para girarlo y **Enter** para fijar la guía. Después, usa **Enter** o **Re Pág** para subir una capa y **Av Pág** para bajar. **F8 → Plano actual → Materiales** compara el trabajo pendiente con el inventario al abrir el menú.
 
@@ -14,7 +14,7 @@ Para retomar una tarea, lee hasta la tabla y abre los archivos de la fila corres
 | --- | --- | --- |
 | Progreso y errores | [survival.rs](finterlab/src/survival.rs) · `compare`, `Guide::scan`, `hint` | Solo se cuentan bloques del plano dentro de altura. Una zona sin cargar queda por verificar. |
 | Mundo e inventario | [guide.rs](finterlab/src/guide.rs) · `start_guide`, `tick_guide`, `inventory` | Todas las capas al fijar la guía. Si se elige una capa, esa capa tiene prioridad. El límite es de 192 lecturas por ciclo, hasta 96 en la primera pasada de la capa. |
-| Materiales y menú | [survival.rs](finterlab/src/survival.rs) · `requirement`, `materials` → [shelf.rs](finterlab/src/shelf.rs) · `snapshot` → [panel.rs](finterlab/src/panel.rs) | El total incluye todas las capas y los bloques sin verificar. Un inventario desconocido se muestra con un guion. |
+| Materiales y menú | [survival.rs](finterlab/src/survival.rs) · `requirement`, `materials` → [shelf.rs](finterlab/src/shelf.rs) · `snapshot` → [panel.rs](finterlab/src/panel.rs) | La vista Y filtra la capa elegida y Plano suma todas. Ambas incluyen las posiciones sin verificar. Un inventario desconocido se muestra con un guion. |
 | Holograma y giro | [scene.rs](finterlab/src/scene.rs) · `Pose`, [clipboard.rs](finterlab/src/clipboard.rs) · `oriented`, [render.rs](finterlab/src/render.rs) · `prepare`, `stage` | Dibujar y comparar la misma orientación. Los aciertos desaparecen y los errores aparecen en rojo. |
 | Importación | [format.rs](finterlab/src/format.rs) · `decode`, `lite_region`, `litematic`, `check_tiles` → [blueprint.rs](finterlab/src/blueprint.rs) | Distinguir errores de lectura de un bloque ausente del registro de Horizon en `clipboard::resolve`. |
 | Teclas y permisos | [shortcuts.rs](finterlab/src/shortcuts.rs), [lib.rs](finterlab/src/lib.rs) · `request`, [bridge.rs](finterlab/src/bridge.rs) · `validate` | Cerrar el chat con Enter debe dejar el mundo intacto. Colocación, deshacer y rehacer quedan en creativo. |
@@ -33,17 +33,17 @@ Guardar la ruta relativa del archivo, su versión o huella, el origen, el giro, 
 
 Para comprobarlo, gira el plano, coloca un bloque, sal y vuelve a entrar. La guía debería conservar el giro y la posición, reconocer el bloque y mantenerse oculta en otro mundo.
 
-### 2. Explicar cada error y señalar el más cercano
+### 2. Explicar cada error
 
 El [verificador][estados] separa faltantes, sobrantes, bloque equivocado y estado equivocado. También [revisa por chunks][chunks] y [ordena posiciones por distancia][cercanos].
 
-En FinterLab, `Wrong` agrupa material y orientación. Separarlos permitiría indicar «Tronco de roble · eje X esperado · eje Z encontrado». Priorizar el error cercano en la capa visible y seguir ignorando cambios naturales, como el crecimiento de plantas. Si se añade detección de sobrantes, conservar la cobertura de las regiones para evitar marcar terreno entre zonas separadas.
+En 0.8.2, `Guide::walk` prioriza los conflictos por distancia a la cámara entre las posiciones revisadas de la vista activa. `Reorient` muestra la orientación esperada. Queda mostrar también la encontrada, por ejemplo «eje X esperado · eje Z encontrado». Si se añade detección de sobrantes, conservar la cobertura de las regiones para evitar marcar terreno entre zonas separadas.
 
 ### 3. Afinar la lista de materiales
 
-Litematica [separa totales, faltantes, errores y existencias][cantidades] y [convierte una maceta con planta en dos objetos][maceta]. FinterLab ya agrupa variantes y cuenta dos losas para una losa doble. `requirement` devuelve un único tipo de objeto por estado.
+Litematica [separa totales, faltantes, errores y existencias][cantidades] y [convierte una maceta con planta en dos objetos][maceta]. En 0.8.2, `Pending` separa posiciones completas y parciales. `Guide::rows` agrupa los ingredientes y descuenta la losa o maceta ya colocada. Una pieza que solo hay que reorientar cuenta como error y se considera reutilizable.
 
-Ampliar esa función para admitir varios ingredientes y añadir un filtro de capa. Probar una maceta con flor, una puerta completa y una losa doble a medio construir. Distinguir lo que falta recoger de lo que basta con reorientar.
+Al abrir F8, `layer_materials` recorre las marcas de la capa elegida en memoria. El botón de alcance alterna entre ese recuento y el global sin volver a leer el mundo. Queda mejorar las cantidades parciales de nieve y velas.
 
 ## Si falla un plano
 
@@ -60,11 +60,13 @@ cargo test --manifest-path ci/plan/Cargo.toml
 cargo run --quiet --manifest-path ci/plan/Cargo.toml -- litematic 5023 < arbol.litematic > prueba.schem
 ```
 
+En 0.8.2, `render::pane_groups` combina el poste y cuatro piezas laterales según las propiedades del estado orientado. Los detalles solo ocupan el presupuesto sobrante de la vista. La validación de creativo sigue contando una posición por panel. Dentro del juego, probar una L de vidrio normal y teñido, giro en Y, reflejo en X, un bloque equivocado y la desaparición al completar la ventana.
+
 En 0.8.1 el holograma conserva el color del material esperado y usa esquinas rojas para los conflictos. Incluye modelos adicionales de alfombras, losas dobles, escaleras y trampillas, y reduce el panel de materiales a páginas con iconos nativos del inventario. La API de la Nightly fijada no expone una conversión general de los estados portátiles a los índices numéricos requeridos por `block_state_model`; algunas geometrías de estados complejos aún se aproximan.
 
 En 0.8.0 se probó el árbol de 47 × 36 × 34 con `Version=7`, `SubVersion=1` y `MinecraftDataVersion=5023`. Se recuperaron 7.745 bloques, 10 nidos y 24 abejas libres. La simulación llegó a 7.745/7.745. Las dos casas dieron 985 y 444 bloques y la granja de hierro, 29.276. El comprobador ensaya ocho orientaciones con reflejos y simula el progreso. La interfaz, el inventario real y el rendimiento requieren pruebas en Horizon.
 
-[Compilación verificada de 0.8.0](https://github.com/Ignncc/FinterLab/actions/runs/51967785902) · [Flujo de compilación](.github/workflows/wasm.yml). Cambiar solo este documento no activa la compilación. Al actualizarlo, indicar la versión comprobada y pasar únicamente las mejoras verificadas al resumen inicial.
+[Compilación verificada de 0.8.1](https://github.com/Ignncc/FinterLab/actions/runs/51974893835) · [Flujo de compilación](.github/workflows/wasm.yml). Cambiar solo este documento no activa la compilación. Al actualizarlo, indicar la versión comprobada y pasar únicamente las mejoras verificadas al resumen inicial.
 
 [v4]: https://github.com/maruohon/litematica/blob/27efd02b5f691a8999f1ac3854269f9fa202b5ca/src/main/java/litematica/schematic/LitematicaSchematic.java#L32-L71
 [v7]: https://github.com/maruohon/litematica/blob/dc426db5b2ff93cc56790287d203d03944facf5d/src/main/java/fi/dy/masa/litematica/schematic/LitematicaSchematic.java#L63-L71

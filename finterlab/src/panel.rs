@@ -122,8 +122,9 @@ impl Ui<'_> {
     fn materials(&mut self,p:&Panel,[x,y,w,h]:Rect,
                  icon:&mut impl FnMut(&str,&mut dyn DrawContext,[f32;2],f32)->bool)->usize {
         const ROW:f32=21.;
+        let (supplies,_)=p.material_rows();
         let rows=(((h-40.)/ROW).floor() as usize).max(1);
-        let offset=p.mat_offset.min(p.supplies.len().saturating_sub(1));
+        let offset=p.mat_offset.min(supplies.len().saturating_sub(1));
         let step=(w*0.18).clamp(46.,77.);
         let name_width=w-3.*step;
         self.fill([x,y,w,16.],ACTIVE);
@@ -131,7 +132,7 @@ impl Ui<'_> {
         for (i,title) in ["Por usar","Llevas","Faltan"].into_iter().enumerate(){
             self.label(title,[x+name_width+i as f32*step,y,step,16.],PAPER,true);
         }
-        for (i,m) in p.supplies.iter().skip(offset).take(rows).enumerate() {
+        for (i,m) in supplies.iter().skip(offset).take(rows).enumerate() {
             let top=y+18.+i as f32*ROW;
             let tint=match m.missing() {Some(0)=>GREEN,Some(_)=>GOLD,None=>MUTED};
             self.fill([x,top,w,ROW-1.],if i%2==0 {TILE}else{0xff1e2236});
@@ -149,13 +150,13 @@ impl Ui<'_> {
                 self.label(&text,[x+name_width+col as f32*step,top,step,ROW-1.],if col==2 {tint}else{LILAC},true);
             }
         }
-        if p.supplies.is_empty(){self.label("Sin materiales pendientes",[x,y+18.,w,h-40.],GREEN,true);}
+        if supplies.is_empty(){self.label("Sin materiales adicionales",[x,y+18.,w,h-40.],GREEN,true);}
         let by=y+h-17.;
         if offset>0 {self.button([x,by,24.,17.],"<",MatPrev,TILE);}
-        if offset+rows<p.supplies.len(){self.button([x+w-24.,by,24.,17.],">",MatNext,TILE);}
-        let end=(offset+rows).min(p.supplies.len());
+        if offset+rows<supplies.len(){self.button([x+w-24.,by,24.,17.],">",MatNext,TILE);}
+        let end=(offset+rows).min(supplies.len());
         let start=(offset+1).min(end);
-        self.label(&format!("{start}–{end} de {}",p.supplies.len()),[x+24.,by,w-48.,17.],MUTED,true);
+        self.label(&format!("{start}–{end} de {}",supplies.len()),[x+24.,by,w-48.,17.],MUTED,true);
         rows
     }
     fn listing(&mut self,p:&Panel,[x,y,w,h]:Rect)->(usize,usize) {
@@ -241,10 +242,18 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     let bottom=top+body;
     let hint;
     if p.materials {
-        u.label("Materiales del plano",[left,y+33.,w-102.,17.],LILAC,false);
-        u.button([right-91.,y+33.,82.,17.],"Volver",Active,TILE);
+        if let Some(layer)=&p.layer_supplies {
+            u.label("Materiales",[left,y+33.,w-210.,17.],LILAC,false);
+            u.button([right-197.,y+33.,54.,17.],"Plano",MatScope(false),if p.mat_layer{TILE}else{ACTIVE});
+            u.button([right-139.,y+33.,70.,17.],&format!("Y {}",layer.y),MatScope(true),if p.mat_layer{ACTIVE}else{TILE});
+            u.button([right-65.,y+33.,56.,17.],"Volver",Active,TILE);
+        } else {
+            u.label("Materiales del plano",[left,y+33.,w-102.,17.],LILAC,false);
+            u.button([right-91.,y+33.,82.,17.],"Volver",Active,TILE);
+        }
         rows=u.materials(p,[left,top,w-18.,body],&mut icon);
-        hint=if p.unverified>0 {format!("Estimación · {} bloques sin verificar. Acércate al plano.",p.unverified)}
+        let (_,unknown)=p.material_rows();
+        hint=if unknown>0 {format!("Estimación · {unknown} bloques sin verificar. Acércate al plano.")}
             else {"Estimación · Inventario principal al abrir F8.".into()};
     } else if p.confirm {
         u.targets.retain(|&(_,a)|a==Close);
@@ -409,6 +418,36 @@ mod tests {
             paint(&mut d,[0.;2],&p,|id,_,_,_|{ids.push(id.to_owned());false});
             assert_eq!(ids.first().unwrap(),&format!("minecraft:material_{rows}"));
             assert_eq!(ids.len(),rows.min(38-rows));
+        }
+    }
+
+    #[test]
+    fn material_scope_has_independent_icons_counts_and_pagination() {
+        let mut p=Panel::default();
+        p.survival=true;p.active=true;p.materials=true;
+        let stone=crate::survival::Material{id:"minecraft:stone".into(),need:8,have:None};
+        p.supplies=Arc::new(vec![stone;38]);
+        p.unverified=19;
+        p.layer_supplies=Some(crate::shelf::LayerSupplies{y:-55,unverified:1,
+            rows:Arc::new(vec![crate::survival::Material{id:"minecraft:glass".into(),need:1,have:Some(2)}])});
+        for size in [[292.,204.],[320.,240.],[640.,360.]] {
+            let mut d=TestDraw(size,0);
+            let (buttons,rows,_)=paint(&mut d,[0.;2],&p,|id,_,_,_|id=="minecraft:stone");
+            p.targets=buttons;p.rows=rows;
+            assert_eq!(p.material_rows().1,19);
+            let [x,y,_,_]=p.targets.iter().find(|(_,c)|*c==MatScope(true)).unwrap().0;
+            p.mat_offset=rows;
+            p.click([x+1.,y+1.]);
+            assert_eq!(p.mat_offset,0);
+            assert_eq!(p.material_rows().1,1);
+            let mut seen=vec![];
+            let (buttons,_,_)=paint(&mut d,[0.;2],&p,|id,_,_,_|{seen.push(id.to_string());true});
+            assert_eq!(seen,["minecraft:glass"]);
+            assert!(!buttons.iter().any(|(_,c)|matches!(c,MatNext|MatPrev)));
+            p.queue(MatNext);
+            assert_eq!(p.mat_offset,0);
+            p.queue(MatScope(false));
+            assert_eq!(p.material_rows().0.len(),38);
         }
     }
 
