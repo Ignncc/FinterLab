@@ -64,6 +64,12 @@ En 0.8.2, `render::pane_groups` combina el poste y cuatro piezas laterales segú
 
 En 0.8.1 el holograma conserva el color del material esperado y usa esquinas rojas para los conflictos. Incluye modelos adicionales de alfombras, losas dobles, escaleras y trampillas, y reduce el panel de materiales a páginas con iconos nativos del inventario. La API de la Nightly fijada no expone una conversión general de los estados portátiles a los índices numéricos requeridos por `block_state_model`; algunas geometrías de estados complejos aún se aproximan.
 
+En la [compilación de 0.8.2](https://github.com/Ignncc/FinterLab/actions/runs/52007941944) pasaron las 117 pruebas de la biblioteca Rust y las 69 del comprobador de planos. Hay pruebas compartidas entre ambas baterías. El SDK aceptó el paquete para `c666da0`. El SHA-256 del archivo `finterlab-0.8.2.hmod` es `75a9dbb11b6ce9858ad68eba666ccb54566aacaeb4f4b8896f23fae71d530b93`.
+
+Con el comprobador WASM de esa compilación se ensayaron seis archivos locales sin subirlos al repositorio. La casa de 985 bloques dio el mismo resultado en Sponge y Litematica. Se probaron también otra casa de 444 bloques, la galería de 2.971, el árbol de 7.745 y la granja de 29.276. En los seis casos se completó el progreso simulado y se comprobó colocar, deshacer y rehacer en ocho orientaciones. El árbol omitió un objeto suelto y datos especiales de diez nidos. La prueba no reproduce el renderizado de Horizon.
+
+Prueba manual pendiente con la ventana de 5 × 4 × 4 (48 bloques). En un lugar vacío, la segunda capa tiene seis paneles transparentes y una losa doble de roble. Colocar una losa simple debe bajar de dos a una las losas por usar. La tercera tiene seis paneles morados y un tulipán rojo en maceta. Alternar entre Y y Plano debe cambiar las cantidades sin mover la ventana.
+
 En 0.8.0 se probó el árbol de 47 × 36 × 34 con `Version=7`, `SubVersion=1` y `MinecraftDataVersion=5023`. Se recuperaron 7.745 bloques, 10 nidos y 24 abejas libres. La simulación llegó a 7.745/7.745. Las dos casas dieron 985 y 444 bloques y la granja de hierro, 29.276. El comprobador ensaya ocho orientaciones con reflejos y simula el progreso. La interfaz, el inventario real y el rendimiento requieren pruebas en Horizon.
 
 [Compilación verificada de 0.8.1](https://github.com/Ignncc/FinterLab/actions/runs/51974893835) · [Flujo de compilación](.github/workflows/wasm.yml). Cambiar solo este documento no activa la compilación. Al actualizarlo, indicar la versión comprobada y pasar únicamente las mejoras verificadas al resumen inicial.
