@@ -186,13 +186,19 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                     while self.cursor<self.actors.len() {
                         if left==0{return Ok(None);}
                         left-=1;
-                        let pos=self.actors[self.cursor].spec.pos.map(|n|n.floor() as i32);
-                        if !replay && !bounds.inside_height(pos) {
+                        let spec=&self.actors[self.cursor].spec;
+                        let pos=spec.pos.map(|n|n.floor() as i32);
+                        let anchor=spec.anchor();
+                        if !replay && (!bounds.inside_height(pos) || anchor.is_some_and(|p|!bounds.inside_height(p))) {
                             self.actors[self.cursor].clipped=true;
                             self.actor_skipped+=1;self.cursor+=1;continue;
                         }
                         bounds.check(pos,false)?;
                         w.read(pos).ok_or(Failure::Unavailable(pos))?;
+                        if let Some(a)=anchor {
+                            bounds.check(a,false)?;
+                            w.read(a).ok_or(Failure::Unavailable(a))?;
+                        }
                         self.cursor+=1;
                     }
                     if self.op==Operation::Check {
@@ -430,7 +436,7 @@ mod tests {
             }
         }
         let actors=vec![-64.1,-64.,319.9,320.].into_iter().map(|y|Actor{
-            kind:"minecraft:pig".into(),pos:[0.,y,0.],rot:[0.;2],flags:0,dye:None,pose:None,
+            kind:"minecraft:pig".into(),pos:[0.,y,0.],rot:[0.;2],flags:0,dye:None,pose:None,detail:None,
         }).collect::<Vec<_>>();
         let mut w=MapWithActors(vec![],0);
         let mut h=Journal::default();
@@ -610,7 +616,7 @@ mod tests {
             fn spawn(&mut self,a:&Actor)->Option<u128>{self.0+=1;self.1.insert(self.0,a.clone());Some(self.0)}
             fn remove(&mut self,id:u128)->bool{self.1.remove(&id).is_some()}
         }
-        let a=Actor{kind:"minecraft:pig".into(),pos:[0.;3],rot:[10.,0.],flags:0,dye:None,pose:None};
+        let a=Actor{kind:"minecraft:pig".into(),pos:[0.;3],rot:[10.,0.],flags:0,dye:None,pose:None,detail:None};
         let mut w=Entities(8,BTreeMap::from([(8,a.clone())]));
         let mut h=Journal::default();
         let mut task=Task::new(&h,Operation::Place,1,vec![],vec![a]).unwrap();

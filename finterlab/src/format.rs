@@ -1,7 +1,7 @@
 //! Bounded Java edition NBT. Import only the portable subset of entity data.
 use std::{collections::{BTreeMap,HashMap,HashSet},io::{Read,Write}};
 use flate2::{bufread::GzDecoder,write::GzEncoder,Compression};
-use crate::blueprint::{Actor,Blueprint,Cargo,Stack,SignSide,DYES,slots,volume,NAME,PARTS,FLAGS};
+use crate::blueprint::{Actor,Decoration,Blueprint,Cargo,Stack,SignSide,DYES,slots,volume,NAME,PARTS,FLAGS};
 
 pub const FILE_MAX:usize=16*1024*1024;
 const DECODED:usize=64*1024*1024;
@@ -45,6 +45,7 @@ pub fn default_kind(state:&str)->Option<&'static str> {
         "campfire"|"soul_campfire"=>"minecraft:campfire",
         "decorated_pot"=>"minecraft:decorated_pot",
         "bell"=>"minecraft:bell",
+        "jukebox" if !state.contains("has_record=true")=>"minecraft:jukebox",
         "beacon"=>"minecraft:beacon",
         "conduit"=>"minecraft:conduit",
         "enchanting_table"=>"minecraft:enchanting_table",
@@ -318,8 +319,8 @@ fn vector<const N:usize>(field:&Tag)->Result<[f64;N]> {
     }
     Ok(v)
 }
-fn actors(m:&Fields,offset:[f64;3])->Result<(Vec<Actor>,usize)> {
-    let (actors,omitted,_)=actors_with_ids(m,offset)?;
+fn actors(m:&Fields,offset:[f64;3],span:[i32;3])->Result<(Vec<Actor>,usize)> {
+    let (actors,omitted,_)=actors_with_ids(m,offset,span)?;
     Ok((actors,omitted))
 }
 // UUIDs are used only to deduplicate overlapping regions, never exported
@@ -332,7 +333,48 @@ fn entity_id(data:&Fields)->Option<EntityId>{
     }
     None
 }
-fn actors_with_ids(m:&Fields,offset:[f64;3])->Result<(Vec<Actor>,usize,Vec<Option<EntityId>>)> {
+// Only a bounded typed subset; do not transfer arbitrary EntityData,
+    // passengers, commands, component compounds or world UUIDs.
+fn decoration(id:&str,data:&Fields,offset:[f64;3])->Option<Decoration> {
+    let anchor=||->Option<[i32;3]>{
+        let a:[i32;3]=match data.get("block_pos"){
+            Some(Tag::Ints(a))=>a.as_slice().try_into().ok()?,
+            None=>[data.get("TileX")?.num().ok()?,data.get("TileY")?.num().ok()?,data.get("TileZ")?.num().ok()?],
+            _=>return None
+        };
+        Some([a[0].checked_add(offset[0] as i32)?,a[1].checked_add(offset[1] as i32)?,a[2].checked_add(offset[2] as i32)?])
+    };
+    let byte=|key:&str|u8::try_from(data.get(key)?.num().ok()?).ok();
+    match id {
+        "minecraft:painting"=>Some(Decoration::Painting{anchor:anchor()?,facing:byte("facing")?,
+            variant:data.get("variant")?.text().ok()?.to_owned()}),
+        "minecraft:item_frame"|"minecraft:glow_item_frame"=>{
+            let item=match data.get("Item"){
+                None=>None,
+                Some(t)=>{
+                    let m=t.map().ok()?;
+                    if !m.iter().all(|(k,v)|match (k.as_str(),v){
+                        ("id",Tag::Text(_))=>true,
+                        ("Count"|"count",Tag::Num(1))=>true,
+                        ("components"|"tag",Tag::Map(m))=>m.is_empty(),_=>false
+                    }){return None;}
+                    Some(m.get("id")?.text().ok()?.to_owned())
+                }
+            };
+            Some(Decoration::Frame{anchor:anchor()?,facing:byte("Facing")?,rotation:byte("ItemRotation").unwrap_or(0),item})
+        }
+        "minecraft:hopper_minecart"|"minecraft:chest_minecart"=>{
+            // Do not create an empty substitute for a cart with inventory or loot.
+            if ["Items","items"].iter().any(|k|data.get(*k).is_some_and(|t|!matches!(t,Tag::List(v) if v.is_empty()))) ||
+                ["LootTable","loot_table","LootTableSeed","loot_table_seed"].iter().any(|k|data.contains_key(*k)) ||
+                data.get("Enabled").is_some_and(|t|t.num()!=Ok(1)){return None;}
+            let name=data.get("CustomName").map(Tag::text).transpose().ok()?.filter(|s|!s.is_empty()).map(str::to_owned);
+            Some(Decoration::Minecart{name})
+        }
+        _=>None
+    }
+}
+fn actors_with_ids(m:&Fields,offset:[f64;3],span:[i32;3])->Result<(Vec<Actor>,usize,Vec<Option<EntityId>>)> {
     let Some(entries)=m.get("Entities") else {return Ok((vec![],0,vec![]))};
     let Tag::List(entries)=entries else {return Err(BAD)};
     let mut actors=Vec::new();
@@ -363,7 +405,12 @@ fn actors_with_ids(m:&Fields,offset:[f64;3])->Result<(Vec<Actor>,usize,Vec<Optio
             let Some(index)=DYES.iter().position(|&s|s==color) else{continue};
             Some(index as u8)
         } else {None};
-        actors.push(Actor{kind:id.to_owned(),pos,rot,flags,pose,dye});
+        let detail=decoration(id,data,offset);
+        let a=Actor{kind:id.to_owned(),pos,rot,flags,pose,dye,detail};
+        // An invalid or unsupported optional decoration does not make the
+        // whole structure unusable. Report it as an omitted entity instead.
+        if Actor::needs_detail(id) && !a.valid(span){continue;}
+        actors.push(a);
         ids.push(entity_id(data).or_else(||entity_id(outer)));
     }
     let omitted=entries.len()-actors.len();
@@ -386,7 +433,7 @@ fn sponge(m:&Fields)->Result<Blueprint> {
     let Tag::Bytes(data)=get(blocks,key)? else {return Err(BAD)};
     let mut bytes=data.iter().copied();
     if count>data.len(){return Err(BAD);}
-    let (actors,omitted)=actors(m,[0.;3])?;
+    let (actors,omitted)=actors(m,[0.;3],span)?;
     let states=(0..count).map(|_| {
         let mut id=0_i32;
         for shift in (0..=28).step_by(7) {
@@ -446,7 +493,7 @@ fn lite_region(r:&Fields,allow_empty:bool)->Result<(Blueprint,Vec<Option<EntityI
     for i in 0..3 {
         if signed[i]<0 {offset[i]=(span[i]-1) as f64;}
     }
-    let (actors,omitted,ids)=actors_with_ids(r,offset)?;
+    let (actors,omitted,ids)=actors_with_ids(r,offset,span)?;
     let mut clip=Blueprint::indexed_region(span,names,actors,omitted,allow_empty)?;
     normalize_lecterns(&mut clip);
     check_tiles(r,&mut clip,&mut HashSet::new())?;
@@ -520,7 +567,7 @@ fn litematic(m:&Fields)->Result<Blueprint> {
         }
         let mut local_counts=HashMap::<String,usize>::new();
         for (mut a,id) in clip.actors.into_iter().zip(ids){
-            for i in 0..3{a.pos[i]+=f64::from(base[i]);}
+            a.shift(base);
             if let Some(id)=id{
                 if !uuids.insert(id){continue;}
             }else{
@@ -655,6 +702,22 @@ pub fn encode(clip:&Blueprint,version:i32)->Result<Vec<u8>> {
             tag(&mut out,8,"color");string(&mut out,DYES[usize::from(dye)]);
             tag(&mut out,11,"block_pos");out.extend(3i32.to_be_bytes());
             for x in a.pos {out.extend((x.floor() as i32).to_be_bytes());}
+        }
+        let write_anchor=|out:&mut Vec<u8>,anchor:&[i32;3]|{
+            tag(out,11,"block_pos");out.extend(3i32.to_be_bytes());for x in anchor {out.extend(x.to_be_bytes());}
+        };
+        match &a.detail {
+            Some(Decoration::Painting{anchor,facing,variant})=>{
+                write_anchor(&mut out,anchor);tag(&mut out,1,"facing");out.push(*facing);
+                tag(&mut out,8,"variant");string(&mut out,variant);
+            }
+            Some(Decoration::Frame{anchor,facing,rotation,item})=>{
+                write_anchor(&mut out,anchor);tag(&mut out,1,"Facing");out.push(*facing);
+                tag(&mut out,1,"ItemRotation");out.push(*rotation);
+                if let Some(id)=item {tag(&mut out,10,"Item");tag(&mut out,8,"id");string(&mut out,id);int(&mut out,"count",1);out.push(0);}
+            }
+            Some(Decoration::Minecart{name})=>if let Some(name)=name {tag(&mut out,8,"CustomName");string(&mut out,name);},
+            None=>{}
         }
         for (i,key) in FLAGS.iter().enumerate() {
             if a.flags & (1<<i)!=0 {tag(&mut out,1,key);out.push(1);}
@@ -821,7 +884,7 @@ mod tests {
     }
     #[test]
     fn armor_stand_keeps_pose_position_and_rotation_without_uuid() {
-        let a=Actor{kind:"minecraft:armor_stand".into(),pos:[0.5,0.,1.25],rot:[20.,0.],flags:3,dye:None,pose:Some([[1.,2.,3.];6])};
+        let a=Actor{kind:"minecraft:armor_stand".into(),pos:[0.5,0.,1.25],rot:[20.,0.],flags:3,dye:None,pose:Some([[1.,2.,3.];6]),detail:None};
         let c=Blueprint::build([3,1,2],vec![],vec![0;6],vec![a],0).unwrap();
         let p=crate::scene::Pose::new([0;3],1,true).unwrap();
         let d=c.oriented(p,vec![]).unwrap();
@@ -900,6 +963,39 @@ mod tests {
         assert_eq!(inventory(&patterned,"minecraft:decorated_pot").unwrap(),(None,1));
     }
 
+    #[test]
+    fn decorative_entities_and_empty_jukebox_roundtrip(){
+        use crate::scene::Pose;
+        let mut painting=Fields::from([
+            ("block_pos".into(),Tag::Ints(vec![2,-3,1])),
+            ("facing".into(),Tag::Num(3)),("variant".into(),Tag::Text("minecraft:stage".into()))]);
+        let d=decoration("minecraft:painting",&painting,[0.,4.,0.]).unwrap();
+        assert_eq!(d,Decoration::Painting{anchor:[2,1,1],facing:3,variant:"minecraft:stage".into()});
+        painting.insert("variant".into(),Tag::Text("other:bad".into()));
+        let a=Actor{kind:"minecraft:painting".into(),pos:[2.03125,1.5,1.5],rot:[270.,0.],flags:0,dye:None,pose:None,detail:Some(d)};
+        let bad=Actor{detail:decoration("minecraft:painting",&painting,[0.,4.,0.]),..a.clone()};
+        assert!(!bad.valid([5,5,4]));
+        let f=Actor{kind:"minecraft:item_frame".into(),pos:[1.5,1.03125,2.5],rot:[0.,-90.],flags:0,dye:None,pose:None,
+            detail:Some(Decoration::Frame{anchor:[1,1,2],facing:1,rotation:4,item:Some("minecraft:feather".into())})};
+        let m=Actor{kind:"minecraft:hopper_minecart".into(),pos:[3.5,2.,1.5],rot:[0.;2],flags:0,dye:None,pose:None,
+            detail:Some(Decoration::Minecart{name:Some("Fuel".into())})};
+        let occupied=Fields::from([("Items".into(),Tag::List(vec![Tag::Map(Fields::new())]))]);
+        assert!(decoration("minecraft:hopper_minecart",&occupied,[0.;3]).is_none());
+        let mut grid=vec![0;5*5*4];grid[0]=1;
+        let c=Blueprint::build([5,5,4],vec!["minecraft:jukebox[has_record=false]".into()],grid,vec![a,f,m],0).unwrap();
+        assert_eq!(default_kind(&c.palette[0]),Some("minecraft:jukebox"));
+        for turn in 0..4 {for mirror in [false,true]{
+            let p=Pose::new([0;3],turn,mirror).unwrap().with_span(c.span);
+            let v=c.oriented(p,c.palette.clone()).unwrap();
+            assert_eq!(v.actors[0].anchor(),Some(p.remap([2,1,1])));
+            assert_eq!(v.actors[1].anchor(),Some(p.remap([1,1,2])));
+            let Some(Decoration::Painting{facing,..})=v.actors[0].detail.as_ref() else{panic!()};
+            assert_eq!(*facing,((if mirror{1}else{3})+turn as u8)%4);
+            assert!(v.same_blocks(&Blueprint::unpack(&v.pack()).unwrap()));
+            assert!(v.same_blocks(&decode(&encode(&v,5023).unwrap(),false).unwrap()));
+        }}
+    }
+
     fn furnished_lite(item:bool,tick:bool)->Vec<u8>{
         let mut v=Vec::new();
         for k in ["","Regions","Room","Size"] {tag(&mut v,10,k);}
@@ -949,7 +1045,7 @@ mod tests {
             assert!(rotated.same_blocks(&decode(&bytes,false).unwrap()));
         }}
         assert!(Actor::supported("minecraft:minecart"));
-        assert!(!Actor::supported("minecraft:chest_minecart"));
+        assert!(Actor::supported("minecraft:chest_minecart"));
         assert!(default_kind("other:chest").is_none());
         assert!(default_kind("minecraft:lectern[has_book=true]").is_none());
     }
@@ -1020,7 +1116,7 @@ mod tests {
     #[test]
     fn shelf_pair_and_black_cushion_survive_all_horizontal_poses(){
         let a=Actor{kind:"minecraft:cushion".into(),pos:[1.5,0.3125,0.5],
-            rot:[0.,0.],flags:0,dye:Some(15),pose:None};
+            rot:[0.,0.],flags:0,dye:Some(15),pose:None,detail:None};
         let mut c=Blueprint::build([2,1,1],vec!["minecraft:mangrove_shelf".into()],vec![1,0],vec![a],0).unwrap();
         c.cargo.insert(0,Cargo::Items(vec![
             Stack{slot:0,count:1,id:"minecraft:iron_chain".into()},

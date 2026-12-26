@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.9.1"
-description = "Compatibilidad de planos · Fogatas, vasijas y datos especiales; conserva el holograma."
+version = "0.9.2"
+description = "Compatibilidad de entidades · Cuadros, marcos, vagonetas vacías y tocadiscos."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

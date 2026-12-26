@@ -1,6 +1,6 @@
 # FinterLab · Guía de desarrollo para survival
 
-**26 de diciembre de 2026** · FinterLab 0.9.1 · Horizon `c666da0` · Rust → WASM → `.hmod`
+**26 de diciembre de 2026** · FinterLab 0.9.2 · Horizon `c666da0` · Rust → WASM → `.hmod`
 
 En un mundo local de supervivencia, el jugador construye a mano. Abre la biblioteca con **F8** y elige **Ver en mundo**. Usa **V** para mover el plano, **R** para girarlo y **Enter** para fijar la guía. Después, usa **Enter** o **Re Pág** para subir una capa y **Av Pág** para bajar. **F8 → Plano actual → Materiales** compara el trabajo pendiente con el inventario al abrir el menú.
 
@@ -44,6 +44,10 @@ En 0.8.2, `Guide::walk` prioriza los conflictos por distancia a la cámara entre
 Litematica [separa totales, faltantes, errores y existencias][cantidades] y [convierte una maceta con planta en dos objetos][maceta]. En 0.8.2, `Pending` separa posiciones completas y parciales. `Guide::rows` agrupa los ingredientes y descuenta la losa o maceta ya colocada. Una pieza que solo hay que reorientar cuenta como error y se considera reutilizable.
 
 Al abrir F8, `layer_materials` recorre las marcas de la capa elegida en memoria. El botón de alcance alterna entre ese recuento y el global sin volver a leer el mundo. Queda mejorar las cantidades parciales de nieve y velas.
+
+## Compatibilidad 0.9.2
+
+Un plano medieval de 28 × 36 × 16 (3.814 bloques, DataVersion 4786) se leía en 0.9.1, pero su tocadiscos vacío quedaba fuera de la lista de colocación; cinco entidades se omitían y dos cofres tenían nombres personalizados no portátiles. Se añadió el tocadiscos vacío. Los cuadros, marcos con objetos simples y vagonetas con contenedor vacío disponen ahora de metadatos tipados (anclaje, orientación, giro, variante, objeto simple o nombre literal). Los anclajes se validan y transforman junto con la posición, y el servidor recibe únicamente esos campos. El formato binario conserva compatibilidad con los checkpoints sin los nuevos tipos. No se copian inventarios de vagonetas, nombres de bloques ni datos complejos. La captura de estos nuevos tipos desde el mundo sigue omitiéndose. Se requiere comprobar la colocación real y la apariencia en Horizon.
 
 ## Compatibilidad 0.9.1
 

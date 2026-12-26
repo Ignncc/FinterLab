@@ -1,8 +1,13 @@
-# FinterLab 0.9.1 · Guía de supervivencia
+# FinterLab 0.9.2 · Guía de supervivencia
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.9.1.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Abre un mundo de un jugador. FinterLab detecta el modo de juego.
+Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.9.2.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Abre un mundo de un jugador. FinterLab detecta el modo de juego.
+
+## Corrección 0.9.2 · Entidades y compatibilidad
+
+- Admite tocadiscos vacíos y conserva datos portátiles de cuadros vanilla, marcos con objetos simples, y vagonetas vacías con cofre o tolva, incluidos nombres literales. Sus posiciones y anclajes giran y se reflejan con el plano.
+- Se mantienen las omisiones de inventarios complejos, componentes arbitrarios y nombres personalizados de bloques. No se capturan estos nuevos tipos directamente del mundo hasta disponer de sus datos en la API.
 
 ## Corrección 0.9.1 · Compatibilidad
 
@@ -89,7 +94,7 @@ Si el holograma excede el presupuesto de dibujo de Horizon, el HUD muestra **Vis
 
 - `/flab copy`, los archivos Sponge y Litematica aceptan soportes para armadura, animales como vacas, cerdos y ovejas, aldeanos y varios otros mobs. La posición de los pies debe quedar dentro de la selección. Los marcadores dorados indican las posiciones de hasta 128 entidades en la vista previa.
 - Gira en **Y** o refleja en X o Z. Se conserva la posición relativa, la orientación y, en los soportes, la pose y las opciones básicas de brazos, tamaño, base y marcador. El historial retira por UUID solo las entidades que creó la operación y que siguen cargadas. Rehacer crea copias nuevas en sus posiciones iniciales.
-- Se copian solo los datos básicos. No se transfieren equipo, inventarios, variantes, nombres, pasajeros, enlaces ni NBT arbitrario. Jugadores, cuadros, marcos, cojines capturados directamente del mundo, vehículos salvo vagonetas simples y tipos no admitidos quedan fuera. Revisa el contador de omitidas. Al volver a colocar la misma copia, sus entidades se crean otra vez.
+- Se copian solo los datos básicos. No se transfieren equipo, inventarios complejos, pasajeros, enlaces ni NBT arbitrario. Las variantes de cuadros y los nombres literales de las nuevas vagonetas importadas se conservan. Jugadores, cojines, cuadros, marcos y vagonetas con contenedor capturados directamente del mundo, y tipos no admitidos quedan fuera. Desde archivo se admiten cuadros y marcos con datos simples y vagonetas de cofre o tolva vacías; no se transfieren componentes complejos. Revisa el contador de omitidas. Al volver a colocar la misma copia, sus entidades se crean otra vez.
 - Antes de usar un plano en una construcción importante, verifica en una copia del mundo una rotación, la colocación, Ctrl+Z y Ctrl+Y. Comprueba que las entidades originales permanezcan en su sitio.
 
 ## Rendimiento

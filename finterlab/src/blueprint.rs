@@ -36,6 +36,17 @@ pub fn air(name:&str)->bool {
     matches!(name,"minecraft:air"|"minecraft:void_air"|"minecraft:cave_air"|"air"|"void_air"|"cave_air")
 }
 
+// Typed portable metadata for newer imported decorations. The wire only
+// carries this extra section for the new kinds, retaining old checkpoints.
+#[derive(Debug,Clone,PartialEq)]
+pub enum Decoration {
+    Painting {anchor:Pos,facing:u8,variant:String},
+    Frame {anchor:Pos,facing:u8,rotation:u8,item:Option<String>},
+    Minecart {name:Option<String>},
+}
+fn literal(v:&str)->bool {
+    v.len()<=256 && !v.chars().any(char::is_control) && !v.trim_start().starts_with(['{','[','"'])
+}
 #[derive(Debug,Clone,PartialEq)]
 pub struct Actor {
     pub kind:String,
@@ -44,13 +55,14 @@ pub struct Actor {
     pub flags:u8,
     pub dye:Option<u8>,
     pub pose:Option<[[f32;3];6]>,
+    pub detail:Option<Decoration>,
 }
 impl Actor {
     // Only spawn portable types with known behavior. Ignore game UUIDs,
     // passengers, equipment, inventories and command-bearing fields.
     pub fn supported(kind:&str)->bool {
         matches!(kind.strip_prefix("minecraft:").unwrap_or(""),
-            "armor_stand"|"minecart"|"cushion"|"villager"|"wandering_trader"|"iron_golem"|"snow_golem"|
+            "armor_stand"|"minecart"|"hopper_minecart"|"chest_minecart"|"painting"|"item_frame"|"glow_item_frame"|"cushion"|"villager"|"wandering_trader"|"iron_golem"|"snow_golem"|
             "cow"|"pig"|"chicken"|"sheep"|"cat"|"wolf"|"rabbit"|"horse"|"donkey"|"mule"|
             "llama"|"camel"|"parrot"|"bee"|"fox"|"goat"|"mooshroom"|"panda"|"polar_bear"|
             "allay"|"bat"|"ocelot"|"sniffer"|"armadillo"|"frog"|"turtle"|"axolotl"|
@@ -58,7 +70,28 @@ impl Actor {
             "zombie"|"skeleton"|"spider"|"zombie_villager"|"husk"|"stray"|"drowned"|
             "witch"|"pillager"|"piglin"|"zombified_piglin"|"wither_skeleton"|"slime")
     }
+    pub fn needs_detail(kind:&str)->bool {
+        matches!(kind,"minecraft:painting"|"minecraft:item_frame"|"minecraft:glow_item_frame"|"minecraft:hopper_minecart"|"minecraft:chest_minecart")
+    }
+    pub fn anchor(&self)->Option<Pos> {
+        match &self.detail {Some(Decoration::Painting{anchor,..}|Decoration::Frame{anchor,..})=>Some(*anchor),_=>None}
+    }
+    pub fn shift(&mut self,delta:Pos) {
+        for i in 0..3 {self.pos[i]+=f64::from(delta[i]);}
+        if let Some(Decoration::Painting{anchor,..}|Decoration::Frame{anchor,..})=&mut self.detail {
+            for i in 0..3 {anchor[i]+=delta[i];}
+        }
+    }
     pub fn valid(&self,span:Pos)->bool {
+        let detail=match (&self.detail,self.kind.as_str()) {
+            (Some(Decoration::Painting{facing,variant,..}),"minecraft:painting")=>*facing<4 && resource(variant),
+            (Some(Decoration::Frame{facing,rotation,item,..}),"minecraft:item_frame"|"minecraft:glow_item_frame")=>
+                *facing<6 && *rotation<8 && item.as_ref().is_none_or(|i|resource(i) && i!="minecraft:air"),
+            (Some(Decoration::Minecart{name}),"minecraft:hopper_minecart"|"minecraft:chest_minecart")=>name.as_ref().is_none_or(|n|literal(n)),
+            (None,k)=>!Self::needs_detail(k),
+            _=>false,
+        };
+        detail && self.anchor().is_none_or(|p|(0..3).all(|i|(0..span[i]).contains(&p[i]) && (f64::from(p[i])-self.pos[i]).abs()<=8.)) &&
         Self::supported(&self.kind) &&
         (self.kind=="minecraft:cushion")==self.dye.is_some() &&
         self.dye.is_none_or(|d|usize::from(d)<DYES.len()) && self.rot.iter().all(|r|r.is_finite()) &&
@@ -80,6 +113,27 @@ impl Actor {
         }
         let rel=match p.turn {0=>[x,y,z],1=>[d-z,y,x],2=>[w-x,y,d-z],_=>[z,y,w-x]};
         a.pos=std::array::from_fn(|i|rel[i]+p.min[i] as f64);
+        // Painting uses 2D south/west/north/east indices. Frames use the
+        // six-direction down/up/north/south/west/east order.
+        let horizontal=|f:u8| ((if p.mirrored {(4-f)%4}else{f})+p.turn)%4;
+        match &mut a.detail {
+            Some(Decoration::Painting{anchor,facing,..})=>{
+                *anchor=p.remap(*anchor);
+                *facing=horizontal(*facing);
+            }
+            Some(Decoration::Frame{anchor,facing,rotation,..})=>{
+                *anchor=p.remap(*anchor);
+                if *facing<2 {
+                    let spin=if *facing==1 {2*p.turn}else{(8-2*p.turn)%8};
+                    *rotation=((if p.mirrored {(8-*rotation)%8}else{*rotation})+spin)%8;
+                }else{
+                    let direction=[0,0,2,0,1,3][*facing as usize];
+                    *facing=[3,4,2,5][horizontal(direction) as usize];
+                    if p.mirrored {*rotation=(8-*rotation)%8;}
+                }
+            }
+            _=>{}
+        }
         a.rot[0]=(a.rot[0]+90.*p.turn as f32).rem_euclid(360.);
         Ok(a)
     }
@@ -296,6 +350,18 @@ impl Blueprint {
             if let Some(d)=a.dye {buf.push(d);}
             buf.push(a.flags);buf.push(a.pose.is_some() as u8);
             if let Some(parts)=a.pose {for f in parts.into_iter().flatten(){buf.extend(f.to_le_bytes());}}
+            let put_text=|buf:&mut Vec<u8>,v:&str| {buf.extend((v.len() as u16).to_le_bytes());buf.extend(v.as_bytes());};
+            match &a.detail {
+                Some(Decoration::Painting{anchor,facing,variant})=>{
+                    for x in anchor {buf.extend(x.to_le_bytes());}buf.push(*facing);put_text(&mut buf,variant);
+                }
+                Some(Decoration::Frame{anchor,facing,rotation,item})=>{
+                    for x in anchor {buf.extend(x.to_le_bytes());}buf.extend([*facing,*rotation]);
+                    put_text(&mut buf,item.as_deref().unwrap_or(""));
+                }
+                Some(Decoration::Minecart{name})=>put_text(&mut buf,name.as_deref().unwrap_or("")),
+                None=>{}
+            }
         }
         buf.extend((self.cargo.len() as u32).to_le_bytes());
         for (&index,contents) in &self.cargo {
@@ -354,7 +420,23 @@ impl Blueprint {
                 }
                 _=>return Err(BAD),
             };
-            actors.push(Actor{kind,pos,rot,flags,pose,dye});
+            let get_text=|bytes:&mut &[u8]|->Result<String,Error>{
+                let size=u16::from_le_bytes(take(bytes,2)?.try_into().unwrap()) as usize;
+                if size>256{return Err(BAD);}
+                Ok(std::str::from_utf8(take(bytes,size)?).map_err(|_|BAD)?.to_owned())
+            };
+            let detail=match kind.as_str(){
+                "minecraft:painting"=>Some(Decoration::Painting{anchor:[num!(i32),num!(i32),num!(i32)],facing:num!(u8),variant:get_text(&mut bytes)?}),
+                "minecraft:item_frame"|"minecraft:glow_item_frame"=>{
+                    let anchor=[num!(i32),num!(i32),num!(i32)];let facing=num!(u8);let rotation=num!(u8);let item=get_text(&mut bytes)?;
+                    Some(Decoration::Frame{anchor,facing,rotation,item:(!item.is_empty()).then_some(item)})
+                }
+                "minecraft:hopper_minecart"|"minecraft:chest_minecart"=>{
+                    let name=get_text(&mut bytes)?;Some(Decoration::Minecart{name:(!name.is_empty()).then_some(name)})
+                }
+                _=>None,
+            };
+            actors.push(Actor{kind,pos,rot,flags,pose,dye,detail});
         }
         let mut cargo=CargoMap::new();
         let n=num!(u32) as usize;

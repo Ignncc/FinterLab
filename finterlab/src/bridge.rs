@@ -336,6 +336,27 @@ fn spawn_data(a:&Actor)->mod_api::Compound {
         nbt.insert("color".into(),Tag::String(crate::blueprint::DYES[usize::from(dye)].into()));
         nbt.insert("block_pos".into(),Tag::IntArray(a.pos.map(|x|x.floor() as i32).to_vec()));
     }
+    use crate::blueprint::Decoration;
+    let anchor_tag=|v:&[i32;3]|Tag::IntArray(v.to_vec());
+    match &a.detail {
+        Some(Decoration::Painting{anchor,facing,variant})=>{
+            nbt.insert("block_pos".into(),anchor_tag(anchor));
+            nbt.insert("facing".into(),Tag::Byte(*facing as i8));
+            nbt.insert("variant".into(),Tag::String(variant.as_str().into()));
+        }
+        Some(Decoration::Frame{anchor,facing,rotation,item})=>{
+            nbt.insert("block_pos".into(),anchor_tag(anchor));
+            nbt.insert("Facing".into(),Tag::Byte(*facing as i8));
+            nbt.insert("ItemRotation".into(),Tag::Byte(*rotation as i8));
+            if let Some(id)=item {
+                let mut it=Compound::new();
+                it.insert("id".into(),Tag::String(id.as_str().into()));it.insert("count".into(),Tag::Int(1));
+                nbt.insert("Item".into(),Tag::Compound(it));
+            }
+        }
+        Some(Decoration::Minecart{name})=>if let Some(name)=name{nbt.insert("CustomName".into(),Tag::String(name.as_str().into()));},
+        None=>{}
+    }
     nbt.insert("Rotation".into(),floats(&a.rot));
     for (i,&key) in FLAGS.iter().enumerate() {
         if a.flags&(1<<i)!=0 {nbt.insert(key.into(),Tag::Byte(1));}
@@ -553,7 +574,7 @@ mod tests {
 
     #[test]
     fn actor_rotation_uses_raw_nbt_float_bits() {
-        let a=Actor{kind:"minecraft:armor_stand".into(),pos:[0.;3],rot:[-12.5,1.25],flags:2,dye:None,pose:None};
+        let a=Actor{kind:"minecraft:armor_stand".into(),pos:[0.;3],rot:[-12.5,1.25],flags:2,dye:None,pose:None,detail:None};
         let nbt=spawn_data(&a);
         let Some(mod_api::Tag::List(angles))=nbt.values().find(|v|matches!(v,mod_api::Tag::List(_))) else {panic!()};
         assert_eq!(angles.len(),2);
