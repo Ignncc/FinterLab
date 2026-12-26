@@ -81,15 +81,19 @@ pub struct Sample {
 }
 impl Sample {
     fn new(host:&dyn Host,name:String,clip:Blueprint)->Result<Arc<Self>,String> {
+        Self::from_clip(host,name,Arc::new(clip))
+    }
+    fn from_clip(host:&dyn Host,name:String,clip:Arc<Blueprint>)->Result<Arc<Self>,String> {
         let p=Pose::new([0;3],0,false).unwrap();
         let palette=clipboard::resolve(host,&clip,p)?;
         let blocks=clip.cells(p).step_by(clip.count.div_ceil(1024).max(1)).map(|(pos,m)|SceneBlock::new(pos,palette[m],None)).collect();
-        Ok(Arc::new(Self{name,clip:Arc::new(clip),model:mod_api::Scene::new(blocks)}))
+        Ok(Arc::new(Self{name,clip,model:mod_api::Scene::new(blocks)}))
     }
 }
 
 #[derive(Debug,Copy,Clone,PartialEq,Eq)]
 pub enum Click {
+    Guide, Layer(i32), Materials, MatPrev, MatNext,
     Close, Files, Active, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
     Filter(Option<Kind>), Prev, Next, View(i32), Model, Show, Save,
     Move, Rings, Rotate, Flip, Overlay, Check, Place, Cancel, Confirm, Hide, Paste, Undo, Redo,
@@ -97,6 +101,12 @@ pub enum Click {
 
 #[derive(Default,Clone)]
 pub struct Panel {
+    pub survival:bool,
+    pub materials:bool,
+    pub supplies:Arc<Vec<crate::survival::Material>>,
+    pub progress:Option<String>,
+    pub unverified:usize,
+    pub mat_offset:usize,
     pub entries:Arc<Vec<Entry>>,
     pub folder:String,
     pub active:bool,
@@ -180,7 +190,14 @@ impl Panel {
             Prev|Next=>self.page(what==Next),
             View(step)=>self.angle=(self.angle+step).rem_euclid(8),
             Model=>self.angle=(self.angle+1)%8,
-            Active|Files=>{self.active=what==Active;self.angle=0;}
+            Active|Files=>{self.materials=false;self.active=what==Active;self.angle=0;}
+            Materials=>{self.materials=self.survival && self.progress.is_some();self.mat_offset=0;}
+            MatPrev=>self.mat_offset=self.mat_offset.saturating_sub(self.rows.max(1)),
+            MatNext=>{
+                let next=self.mat_offset+self.rows.max(1);
+                if next<self.supplies.len(){self.mat_offset=next;}
+            }
+            Place if self.survival=>{},
             Place=>self.confirm=self.active && self.live.is_some(),
             Cancel=>self.confirm=false,
             Confirm if !self.confirm=>{},
@@ -197,6 +214,10 @@ impl Panel {
     pub fn key(&mut self,key:&str)->bool {
         use Click::*;
         match key {
+            "key.keyboard.escape" if self.materials=>self.queue(Active),
+            "key.keyboard.page.down"|"key.keyboard.right" if self.materials=>self.queue(MatNext),
+            "key.keyboard.page.up"|"key.keyboard.left" if self.materials=>self.queue(MatPrev),
+            _ if self.materials=>{},
             "key.keyboard.escape" if self.confirm=>self.queue(Cancel),
             "key.keyboard.escape"=>return false,
             "key.keyboard.backspace"=>self.push(None),
@@ -220,17 +241,29 @@ impl Panel {
 
 impl FinterLab {
     fn snapshot(&self,host:&dyn ClientHost,ui:&mut Panel)->Result<(),String> {
-        let (copy,name,p,serial)={
+        let in_survival=crate::guide::mode(host)==Some(mod_api::GameMode::Survival);
+        let inventory=if in_survival {crate::guide::inventory(host)}else{None};
+        let (copy,name,p,serial,oriented)={
             let state=self.state();
+            ui.survival=in_survival;
             ui.overlay=state.overlay();
+            let oriented=state.guide.as_ref().map(|g|{
+                ui.progress=Some(format!("{} · {}/{}",g.layer_name(),g.total.done,g.total.total));
+                ui.supplies=Arc::new(g.materials(inventory.as_ref()));
+                ui.unverified=g.total.unknown;
+                g.view.clip.clone()
+            });
             let active=state.mode.is_some() && state.mode!=Some(Mode::Selection);
             let pose=if active {state.scene.and_then(|s|s.pose())} else {None};
-            (state.active().cloned(),state.clip_name.clone(),pose,state.serial)
+            (state.active().cloned(),state.clip_name.clone(),pose,state.serial,oriented)
         };
         ui.live=p;
         ui.serial=serial;
         ui.current=None;
-        if let Some(clip)=copy {
+        if let Some(clip)=oriented {
+            let name=if copy.is_none() {"Arco de prueba".to_owned()}else{name};
+            ui.current=Some(Sample::from_clip(host,name,clip)?);
+        } else if let Some(clip)=copy {
             let p=p.unwrap_or_else(||Pose::new([0;3],0,false).unwrap());
             let clip=clipboard::oriented(host,&clip,p)?;
             ui.current=Some(Sample::new(host,name,clip)?);
@@ -304,6 +337,14 @@ impl FinterLab {
                 return Ok(true);
             }
             Paste=>{self.library(host,Tool::Paste)?;return Ok(true);}
+            Guide|Layer(_)=>{
+                if !ui.survival || ui.live.is_none() || self.state().serial!=ui.serial {
+                    return Err("Revisa de nuevo el plano en supervivencia.".into());
+                }
+                if let Layer(dir)=button {self.state().layer(dir)?;}
+                else {self.start_guide(host,Operation::Check)?;}
+                return Ok(true);
+            }
             Confirm|Check|Undo|Redo=>{
                 if button==Confirm && (!confirmed || !ui.active || ui.live.is_none()) {return Ok(false);}
                 if matches!(button,Check|Confirm) && self.state().serial!=ui.serial {
@@ -347,7 +388,7 @@ impl FinterLab {
                 ui.notice=Some((e,true));
             }
             if let Err(e)=self.snapshot(host,&mut ui){ui.notice=Some((e,true));}
-            ui.active=ui.live.is_some() && ui.current.is_some();
+            ui.active=ui.live.is_some() && (ui.current.is_some() || ui.survival);
             let mut d=self.desk();d.open=0;d.panel=Some(ui);
             return;
         }

@@ -1,0 +1,322 @@
+//! Read-only planner. The client supplies observations; no world handles or edits here.
+use crate::{blueprint::{self,Blueprint},scene::{Pos,Pose}};
+use std::{collections::BTreeMap, sync::Arc};
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Mark { Unknown, Missing, Wrong, Done, Outside }
+
+#[derive(Default,Clone,Copy,Debug,PartialEq,Eq)]
+pub struct Progress {
+    pub total:usize, pub done:usize, pub wrong:usize, pub unknown:usize,
+}
+impl Progress {
+    fn update(&mut self,old:Mark,new:Mark) {
+        for (kind,count) in [(Mark::Done,&mut self.done),(Mark::Wrong,&mut self.wrong),
+                              (Mark::Unknown,&mut self.unknown)] {
+            *count=*count-usize::from(old==kind)+usize::from(new==kind);
+        }
+    }
+}
+
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct Material {
+    pub id:String, pub need:usize, pub have:Option<usize>,
+}
+impl Material {
+    pub fn missing(&self)->Option<usize>{self.have.map(|n|self.need.saturating_sub(n))}
+}
+pub type Inventory=BTreeMap<String,usize>;
+
+fn base(s:&str)->&str {s.split('[').next().unwrap_or(s)}
+fn prop<'a>(s:&'a str,key:&str)->Option<&'a str> {
+    s.split_once('[')?.1.trim_end_matches(']').split(',')
+        .filter_map(|v|v.split_once('=')).find(|(k,_)|*k==key).map(|(_,v)|v)
+}
+
+// Compare placement, ignoring transient simulation (leaf distance, power, crop age, etc.).
+const STRUCTURAL:[&str;15]=["axis","facing","half","type","part","hinge","rotation","face",
+    "attachment","hanging","layers","candles","pickles","flower_amount","segment_amount"];
+pub fn compare(expected:&str,actual:&str)->Mark {
+    if expected==actual {return Mark::Done;}
+    if blueprint::air(actual){return Mark::Missing;}
+    if base(expected)!=base(actual){return Mark::Wrong;}
+    if STRUCTURAL.iter().all(|k|prop(expected,k)==prop(actual,k)){Mark::Done}else{Mark::Wrong}
+}
+
+fn requirement(state:&str)->(String,usize) {
+    let name=base(state);
+    let Some(id)=name.strip_prefix("minecraft:") else {return (name.into(),1)};
+    if prop(state,"part")==Some("head") || prop(state,"half")==Some("upper") {
+        return (name.into(),0);
+    }
+    let quantity=if id.ends_with("_slab") && prop(state,"type")==Some("double") {2} else {
+        ["layers","candles","pickles","flower_amount","segment_amount"].iter()
+            .find_map(|k|prop(state,k)?.parse::<usize>().ok()).unwrap_or(1).clamp(1,8)
+    };
+    let item=match id {
+        "redstone_wire"=>"redstone","tripwire"=>"string","wall_torch"=>"torch",
+        "redstone_wall_torch"=>"redstone_torch","soul_wall_torch"=>"soul_torch",
+        "cave_vines"|"cave_vines_plant"=>"glow_berries","kelp_plant"=>"kelp",
+        "water"=>"water_bucket","lava"=>"lava_bucket","wheat"=>"wheat_seeds",
+        "carrots"=>"carrot","potatoes"=>"potato","beetroots"=>"beetroot_seeds",
+        "sweet_berry_bush"=>"sweet_berries","cocoa"=>"cocoa_beans",
+        _ if id.contains("_wall_sign") || id.ends_with("_wall_banner") ||
+            id.ends_with("_wall_hanging_sign")=>return (name.replace("_wall_","_"),quantity),
+        _=>id,
+    };
+    (format!("minecraft:{item}"),quantity)
+}
+
+#[derive(Clone)]
+pub struct View {
+    pub clip:Arc<Blueprint>,
+    pub layer:Option<i32>,
+    pub marks:Arc<Vec<Mark>>,
+}
+impl View {
+    pub fn mark(&self,pos:Pos)->Mark {self.marks[blueprint::index(self.clip.span,pos)]}
+    pub fn range(&self)->std::ops::Range<usize>{
+        let [w,_,d]=self.clip.span;
+        let area=w as usize*d as usize;
+        match self.layer {
+            Some(y)=>y as usize*area..(y as usize+1)*area,
+            None=>0..self.clip.data.len(),
+        }
+    }
+}
+
+pub struct Guide {
+    pub view:View,
+    pub min:Pos,
+    pub total:Progress,
+    layers:BTreeMap<i32,Progress>,
+    pending:Vec<usize>,
+    global:usize,
+    focus:usize,
+    hint:Option<usize>,
+}
+
+pub fn arch(mut pose:Pose)->Result<Blueprint,String> {
+    pose.min=[0;3];
+    let span=pose.output_size();
+    let mut data=vec![0;blueprint::volume(span)?];
+    for (p,m) in pose.cells(){data[blueprint::index(span,p)]=(m+1) as u16;}
+    Ok(Blueprint::new(span,pose.names().map(str::to_owned).to_vec(),data)?)
+}
+
+impl Guide {
+    pub fn new(clip:Arc<Blueprint>,min:Pos,(floor,height):(i32,i32))->Result<Self,String>{
+        let mut layers=BTreeMap::<i32,Progress>::new();
+        let mut pending=vec![0;clip.palette.len()];
+        let mut total=Progress::default();
+        let mut marks=Vec::new();
+        marks.try_reserve_exact(clip.data.len()).map_err(|_|blueprint::LIMIT)?;
+        marks.resize(clip.data.len(),Mark::Outside);
+        let area=clip.span[0] as usize*clip.span[2] as usize;
+        for (i,&id) in clip.data.iter().enumerate() {
+            if id==0 {continue;}
+            let y=(i/area) as i32;
+            if !(floor..floor.saturating_add(height)).contains(&(min[1]+y)){continue;}
+            let layer=layers.entry(y).or_default();
+            layer.total+=1;
+            layer.unknown+=1;
+            total.total+=1;
+            pending[id as usize-1]+=1;
+            marks[i]=Mark::Unknown;
+        }
+        total.unknown=total.total;
+        let y=*layers.keys().next().ok_or("Sin bloques dentro de la altura del mundo. Mueve el plano.")?;
+        let view=View{clip,layer:Some(y),marks:Arc::new(marks)};
+        Ok(Self{view,min,total,layers,pending,global:0,focus:0,hint:None})
+    }
+
+    pub fn current(&self)->Progress {
+        self.view.layer.map_or(self.total,|y|self.layers[&y])
+    }
+    pub fn layer_name(&self)->String {
+        self.view.layer.map_or_else(||"Todas".into(),|y|format!("Y {}",self.min[1]+y))
+    }
+    pub fn change(&mut self,dir:i32){
+        self.view.layer=match (dir.signum(),self.view.layer) {
+            (0,_)=>None,
+            (1,Some(y))=>self.layers.range(y+1..).next().map(|(&y,_)|y).or(Some(y)),
+            (_,Some(y))=>self.layers.range(..y).next_back().map(|(&y,_)|y).or(Some(y)),
+            (1,None)=>self.layers.keys().next().copied(),
+            (_,None)=>self.layers.keys().next_back().copied(),
+        };
+        self.focus=0;
+        self.hint=None;
+    }
+
+    // Bound both reads and empty-cell traversal. Prioritize the visible layer
+    // without losing changes on the rest of the structure.
+    pub fn scan(&mut self,mut read:impl FnMut(Pos,&str)->Mark) {
+        let range=self.view.range();
+        let mut budget=192;
+        if self.view.layer.is_some() && range.len()!=self.view.clip.data.len() {
+            let used=self.walk(range,true,96,&mut read);
+            budget-=used;
+        }
+        self.walk(0..self.view.clip.data.len(),false,budget,&mut read);
+    }
+
+    fn walk(&mut self,range:std::ops::Range<usize>,focus:bool,budget:usize,
+            read:&mut impl FnMut(Pos,&str)->Mark)->usize {
+        let clip=&self.view.clip;
+        let cursor=if focus {&mut self.focus}else{&mut self.global};
+        let mut reads=0;
+        let marks=Arc::make_mut(&mut self.view.marks);
+        for _ in 0..range.len().min(8192) {
+            let i=range.start+*cursor;
+            *cursor=(*cursor+1)%range.len();
+            let prev=marks[i];
+            if prev==Mark::Outside {continue;}
+            let rel=blueprint::local(clip.span,i);
+            if !focus && self.view.layer==Some(rel[1]) && range.len()>clip.span[0] as usize*clip.span[2] as usize {continue;}
+            let index=usize::from(clip.data[i])-1;
+            let p=std::array::from_fn(|a|self.min[a]+rel[a]);
+            let new=read(p,&clip.palette[index]);
+            if prev!=new {
+                self.total.update(prev,new);
+                self.layers.get_mut(&rel[1]).unwrap().update(prev,new);
+                self.pending[index]=self.pending[index]+usize::from(prev==Mark::Done)-usize::from(new==Mark::Done);
+                marks[i]=new;
+            }
+            if self.hint==Some(i) && !matches!(new,Mark::Missing|Mark::Wrong){self.hint=None;}
+            if self.view.layer.is_none_or(|y|y==rel[1]) && matches!(new,Mark::Missing|Mark::Wrong)
+                && self.hint.is_none_or(|n|new==Mark::Wrong && marks[n]!=Mark::Wrong){self.hint=Some(i);}
+            reads+=1;
+            if reads==budget {break;}
+        }
+        reads
+    }
+
+    pub fn materials(&self,inventory:Option<&Inventory>)->Vec<Material>{
+        let mut amounts=BTreeMap::<String,usize>::new();
+        for (name,&n) in self.view.clip.palette.iter().zip(&self.pending) {
+            if n==0 {continue;}
+            let (id,units)=requirement(name);
+            if units!=0 {*amounts.entry(id).or_default()+=units*n;}
+        }
+        let mut rows:Vec<_>=amounts.into_iter().map(|(id,need)|{
+            let have=inventory.map(|bag|bag.get(&id).copied().unwrap_or(0));
+            Material{id,need,have}
+        }).collect();
+        rows.sort_by_key(|r|std::cmp::Reverse((r.missing().unwrap_or(r.need),r.need)));
+        rows
+    }
+
+    pub fn hint(&self)->String {
+        let cur=self.current();
+        if self.total.done==self.total.total {return "¡Plano completo! · F8 para ocultar".into();}
+        if cur.done==cur.total {return "Capa lista · Re Pág para subir".into();}
+        if let Some(i)=self.hint {
+            let clip=&self.view.clip;
+            let local=blueprint::local(clip.span,i);
+            let [x,y,z]:Pos=std::array::from_fn(|a|self.min[a]+local[a]);
+            let name=&clip.palette[clip.data[i] as usize-1];
+            let id=base(name).trim_start_matches("minecraft:");
+            let detail=["facing","axis","half","type"].iter().filter_map(|k|prop(name,k))
+                .collect::<Vec<_>>().join(" ");
+            let verb=if self.view.marks[i]==Mark::Wrong {"Corrige"}else{"Coloca"};
+            return format!("{verb} {id} {detail} · {x} {y} {z}");
+        }
+        if cur.unknown>0 {format!("{} sin verificar · Acércate al plano",cur.unknown)}
+        else {"Buscando el siguiente bloque…".into()}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn guide()->Guide {
+        let bp=Blueprint::new([2,3,1],vec!["minecraft:stone".into(),"minecraft:oak_slab[type=double]".into()],
+            vec![1,1,0,0,2,0]).unwrap();
+        Guide::new(Arc::new(bp),[-5,-60,33],(-64,384)).unwrap()
+    }
+
+    #[test]
+    fn placement_break_repair_unload_and_recheck() {
+        let mut g=guide();
+        assert_eq!(g.total.unknown,3);
+        g.scan(|p,_|match p {
+            [-5,-60,33]=>Mark::Wrong,[-4,-60,33]=>Mark::Done,[-5,-58,33]=>Mark::Missing,_=>panic!(),
+        });
+        assert_eq!(g.total,Progress{total:3,done:1,wrong:1,unknown:0});
+        assert!(g.hint().contains("Corrige stone"));
+        assert_eq!(g.current().wrong,1);
+        g.scan(|_,_|Mark::Done);
+        assert_eq!(g.total.done,3);
+        assert!(g.materials(None).is_empty());
+        g.scan(|_,_|Mark::Unknown);
+        assert_eq!(g.total.unknown,3);
+        assert_eq!(g.total.done,0);
+        g.scan(|_,_|Mark::Missing);
+        assert_eq!(g.total.unknown,0);
+        assert_eq!(g.materials(None)[0].need,2);
+    }
+
+    #[test]
+    fn skips_empty_layers_and_clipped_blocks() {
+        let mut g=guide();
+        assert_eq!(g.view.range(),0..2);
+        g.change(1);
+        assert_eq!(g.view.range(),4..6);
+        g.change(1);
+        assert_eq!(g.layer_name(),"Y -58");
+        g.change(-1);
+        assert_eq!(g.current().total,2);
+        g.change(0);
+        assert_eq!(g.current().total,3);
+        assert_eq!(g.view.range(),0..6);
+        let mut clipped=Guide::new(g.view.clip.clone(),[0,-66,0],(-64,384)).unwrap();
+        assert_eq!(clipped.total.total,1);
+        clipped.scan(|p,_|{assert_eq!(p,[0,-64,0]);Mark::Done});
+        assert_eq!(clipped.total.done,1);
+        assert!(Guide::new(g.view.clip,[0,320,0],(-64,384)).is_err());
+    }
+
+    #[test]
+    fn handles_orientation_and_transient_properties() {
+        assert_eq!(compare("minecraft:stone","minecraft:cave_air"),Mark::Missing);
+        assert_eq!(compare("minecraft:oak_log[axis=x]","minecraft:oak_log[axis=z]"),Mark::Wrong);
+        assert_eq!(compare("a[facing=east,lit=true]","a[lit=false,facing=east]"),Mark::Done);
+        assert_eq!(compare("a[type=top]","a[type=bottom]"),Mark::Wrong);
+        assert_eq!(compare("a[distance=5]","a[distance=2]"),Mark::Done);
+        assert_eq!(compare("minecraft:bee_nest[honey_level=1]","minecraft:beehive"),Mark::Wrong);
+    }
+
+    #[test]
+    fn counts_items_once_and_sorts_shortages() {
+        let g=guide();
+        let bag=Inventory::from([("minecraft:stone".into(),12),("minecraft:oak_slab".into(),1)]);
+        let rows=g.materials(Some(&bag));
+        assert_eq!(rows[0].id,"minecraft:oak_slab");
+        assert_eq!(rows[0].missing(),Some(1));
+        assert_eq!(rows[1].missing(),Some(0));
+        assert_eq!(requirement("minecraft:oak_door[half=upper]").1,0);
+        assert_eq!(requirement("minecraft:red_bed[part=head]").1,0);
+        assert_eq!(requirement("minecraft:redstone_wire[power=4]"),("minecraft:redstone".into(),1));
+        assert_eq!(requirement("minecraft:oak_wall_sign").0,"minecraft:oak_sign");
+        assert_eq!(requirement("minecraft:leaf_litter[segment_amount=3]").1,3);
+    }
+
+    #[test]
+    fn bounded_scans_and_demo_follow_the_displayed_transform() {
+        let p=Pose::new([13,-61,30],1,true).unwrap();
+        let mut g=Guide::new(Arc::new(arch(p).unwrap()),p.min,(-64,384)).unwrap();
+        g.scan(|pos,name|{
+            assert!(p.cells().iter().any(|&(cell,i)|cell==pos && p.names()[i]==name));
+            Mark::Done
+        });
+        assert_eq!(g.total.done,crate::scene::COUNT);
+        let bp=Blueprint::new([64,4,32],vec!["minecraft:stone".into()],vec![1;8192]).unwrap();
+        let mut large=Guide::new(Arc::new(bp),[0;3],(-64,384)).unwrap();
+        for _ in 0..70 {
+            let mut calls=0;
+            large.scan(|_,_|{calls+=1;Mark::Done});
+            assert!(calls<=192);
+        }
+        assert_eq!(large.total.done,8192);
+    }
+}

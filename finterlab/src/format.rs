@@ -42,6 +42,7 @@ pub fn default_kind(state:&str)->Option<&'static str> {
         "water_cauldron"=>"minecraft:water_cauldron",
         "crafter"=>"minecraft:crafter",
         "comparator"=>"minecraft:comparator",
+        "bee_nest"|"beehive"=>"minecraft:beehive",
         "shulker_box"=>"minecraft:shulker_box",
         name if name.ends_with("_shulker_box")=>"minecraft:shulker_box",
         name if name.ends_with("_hanging_sign")=>"minecraft:hanging_sign",
@@ -124,6 +125,8 @@ fn inventory(tile:&Fields,state:&str)->Result<(Option<Cargo>,usize)> {
     let fields=tile.iter().filter(|(k,_)|!matches!(k.as_str(),"id"|"Id"|"x"|"y"|"z"|"Pos"|"Data"));
     for (k,v) in fields.chain(nested.into_iter().flatten()) {
         match (k.as_str(),v) {
+            ("Bees"|"bees",Tag::List(v)) if v.is_empty() &&
+                matches!(block,"minecraft:bee_nest"|"minecraft:beehive")=>{},
             ("Items"|"items",Tag::List(entries))=>{
                 for t in entries {
                     let Some(s)=stack(t,slots(state)) else {ignored+=1;continue};
@@ -823,6 +826,19 @@ mod tests {
         let c=decode(&v,true).unwrap();
         assert_eq!(c.actors[0].pos,[0.5,0.,0.5]);
         assert_eq!((c.count,c.actors.len(),c.omitted),(3,1,1));
+    }
+    #[test]
+    fn beehive_tile_matches_both_blocks_but_keeps_no_world_links() {
+        for block in ["minecraft:bee_nest[facing=north,honey_level=3]","minecraft:beehive"] {
+            assert_eq!(default_kind(block),Some("minecraft:beehive"));
+            let mut tile=Fields::new();
+            tile.insert("bees".into(),Tag::List(vec![]));
+            assert_eq!(inventory(&tile,block).unwrap(),(None,0));
+            tile.insert("flower_pos".into(),Tag::Ints(vec![12,67,45]));
+            assert_eq!(inventory(&tile,block).unwrap(),(None,1));
+            let clip=Blueprint::new([1,1,1],vec![block.into()],vec![1]).unwrap();
+            assert!(clip.same_blocks(&decode(&encode(&clip,4671).unwrap(),false).unwrap()));
+        }
     }
     fn furnished_lite(item:bool,tick:bool)->Vec<u8>{
         let mut v=Vec::new();

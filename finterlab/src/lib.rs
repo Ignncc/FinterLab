@@ -10,6 +10,8 @@ mod render;
 mod shelf;
 mod shortcuts;
 mod panel;
+mod survival;
+mod guide;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use mod_api::{
@@ -23,7 +25,7 @@ use mod_api::{
 use scene::{Tool, Action, Mode, Ray, Scene, AXES, MODES, CONTROLS, Operation, Pos};
 use render::{MODELS, Palette, Report};
 
-const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\nR · Anillos   V · Mover   Enter · Colocar en el mundo\nCtrl+Z · Deshacer   Ctrl+Y · Rehacer\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab overlay on|off · Superponer bloques (activo al abrir un plano)\n/flab check · place (coloca bloques reales) · undo · redo";
+const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\nR · Anillos   V · Mover   Enter · Fijar guía o colocar en creativo\nSupervivencia · /flab guide · /flab layer up|down|all · F8 Materiales\nCreativo · Ctrl+Z · Deshacer   Ctrl+Y · Rehacer\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab overlay on|off · Superponer bloques (activo al abrir un plano)\n/flab check · place (coloca en creativo) · undo · redo";
 
 fn line(message:String)->Text {
     let mut text=Text::literal(format!("FinterLab · {message}"));
@@ -34,6 +36,8 @@ const MIDDLE:i32=2;
 
 #[derive(Default)]
 struct State {
+    survival:bool,
+    guide:Option<survival::Guide>,
     keys:shortcuts::Keyboard,
     capture:Option<clipboard::Capture>,
     scratch:Vec<mod_api::ModelInstance>,
@@ -51,12 +55,13 @@ struct State {
     serial: i64,
 }
 impl State {
-    fn overlay(&self)->bool {self.mode.is_some_and(|m|m!=Mode::Selection) && !self.overlay_disabled}
+    fn overlay(&self)->bool {!self.survival && self.mode.is_some_and(|m|m!=Mode::Selection) && !self.overlay_disabled}
     fn active(&self)->Option<&Arc<blueprint::Blueprint>> {
         if self.demo {None} else {self.clip.as_ref()}
     }
     fn expected(&self)->usize {self.active().map_or(scene::COUNT,|c|c.count)}
     fn invalidate(&mut self) {
+        if self.guide.take().is_some(){self.preview=None;self.report=Report::default();}
         self.blocked=None;
         self.serial=self.serial.wrapping_add(1);
     }
@@ -73,6 +78,7 @@ impl State {
     }
 
     fn prepare(&mut self,op:Operation)->Result<(Option<scene::Pose>,i64),String> {
+        if self.survival || self.guide.is_some(){return Err("La guía es solo visual.".into());}
         let pose=if matches!(op,Operation::Place|Operation::Check) {
             if let Some(e)=self.preview.as_ref().and_then(|v|v.error.clone()) {return Err(e);}
             let valid=self.mode.is_some_and(Mode::models) && self.report.copies+self.report.sampled==self.expected() && !self.report.incompatible
@@ -98,6 +104,7 @@ impl State {
         match action {
             Action::Help=>return HELP.into(),
             Action::Overlay(enabled)=>{
+                if self.survival{return "Superponer solo está disponible en creativo.".into();}
                 if self.mode.is_none() || self.mode==Some(Mode::Selection){return "Muestra un plano primero.".into();}
                 self.overlay_disabled=!enabled;
                 self.invalidate();
@@ -106,6 +113,11 @@ impl State {
             }
             Action::Clear=>{self.clear();return "Vista previa eliminada.".into();}
             Action::Status=>{
+                if let Some(g)=&self.guide {
+                    let p=g.total;
+                    return format!("{} · {}/{} bloques · {} por corregir · {} sin verificar · {} fuera de altura · {}",
+                        g.layer_name(),p.done,p.total,p.wrong,p.unknown,g.view.clip.count-p.total,g.hint());
+                }
                 let Some(mode)=self.mode else {return "Sin vista previa. Usa /flab all.".into()};
                 let mut s=format!("{} · {}",mode.label(),self.report.details());
                 if let Some(e)=self.preview.as_ref().and_then(|v|v.error.as_ref()) {s.push_str(&format!(" · {e}"));}
@@ -142,7 +154,8 @@ impl State {
         let mode=self.mode.unwrap_or(Mode::All);
         let hint=if matches!(mode,Mode::Rings(_)) {
             "Botón central sobre el aro para girar 90° o arrastrar. /flab all vuelve a las flechas."
-        } else if mode.models() {"Gira con /flab rings · /flab check · /flab place coloca bloques reales."}
+        } else if self.survival && mode.models() {"Enter fija la guía. F8 muestra los materiales."}
+          else if mode.models() {"Gira con /flab rings · /flab check · /flab place coloca bloques reales."}
                  else if mode.axes() {"Apunta a una flecha y arrastra con el botón central."}
                  else {"Usa /flab here para centrar o /flab clear para quitar."};
         format!("{} · {hint}",mode.label())
@@ -246,6 +259,11 @@ impl FinterLab {
     }
 
     fn request(&self,host:&mut dyn ClientHost,op:Operation)->Result<(),String>{
+        match guide::mode(host) {
+            Some(mod_api::GameMode::Survival)=>return self.start_guide(host,op),
+            Some(mod_api::GameMode::Creative)=>{},
+            _=>return Err("Entra en supervivencia o creativo para usar el plano.".into()),
+        }
         let (prepared,clip,overlay)={
             let mut state=self.state();
             (state.prepare(op),state.active().cloned(),state.overlay())
@@ -290,7 +308,7 @@ impl Hooks for FinterLab {
     }
 
     fn register_client_commands(&self,_:&mut dyn ClientHost,event:&mut RegisterClientCommandsEvent<'_>) {
-        for word in ["flab","flab gui","flab library","flab menu"] {event.commands.push(Command::new(word));}
+        for word in ["flab","flab gui","flab library","flab menu","flab guide","flab layer up","flab layer down","flab layer all"] {event.commands.push(Command::new(word));}
         for name in scene::FILE_COMMANDS {for n in 1..=9 {
             event.commands.push(Command::new(&format!("flab {name} {n}")));
         }}
@@ -306,6 +324,17 @@ impl Hooks for FinterLab {
         if matches!(event.command.trim(),"flab"|"flab gui"|"flab library"|"flab menu") {
             // Closing chat can finish after this callback.
             self.desk().open=5;
+            return Flow::Cancel;
+        }
+        let guide_action=match event.command.trim() {
+            "flab guide"=>Some(self.start_guide(host,Operation::Check).map(|_|"Guía activa · F8 para ver materiales.".into())),
+            "flab layer up"=>Some(self.state().layer(1)),
+            "flab layer down"=>Some(self.state().layer(-1)),
+            "flab layer all"=>Some(self.state().layer(0)),
+            _=>None,
+        };
+        if let Some(message)=guide_action {
+            let _=host.chat_line(line(message.unwrap_or_else(|e|e)));
             return Flow::Cancel;
         }
         let Some(action)=scene::parse(event.command) else {return Flow::Continue;};
@@ -344,7 +373,17 @@ impl Hooks for FinterLab {
         }
         let operation={
             let mut state=self.state();
-            let Some(action)=state.keys.press(event.key,event.action,event.modifiers,true) else {return};
+            let Some(action)=state.keys.press(event.key,event.action,event.modifiers,true) else {
+                if state.keys.armed && state.guide.is_some() && event.modifiers==0 {
+                    match event.key {
+                        "key.keyboard.page.up"=>{let _=state.layer(1);}
+                        "key.keyboard.page.down"=>{let _=state.layer(-1);}
+                        _=>{}
+                    }
+                }
+                return;
+            };
+            if state.survival && matches!(action,shortcuts::Shortcut::Undo|shortcuts::Shortcut::Redo){return;}
             if state.scene.is_some_and(|s|s.dragging()) {return;}
             match action {
                 shortcuts::Shortcut::Undo=>Operation::Undo,
@@ -361,6 +400,7 @@ impl Hooks for FinterLab {
     }
 
     fn client_tick_pre(&self,host:&mut dyn ClientHost,_:&mut ClientTickPreEvent) {
+        self.tick_guide(host);
         self.tick_library(host);
         bridge::pump(host);
         let pending=self.state().capture.take();
@@ -403,7 +443,8 @@ impl Hooks for FinterLab {
             let dy=event.scroll[1];
             let over_model=p.targets.iter().any(|(r,c)|*c==Model && shelf::inside(*r,event.screen.mouse));
             if dy!=0. {
-                if over_model {p.queue(View(if dy>0. {1}else{-1}));}
+                if p.materials {p.queue(if dy<0. {MatNext}else{MatPrev});}
+                else if over_model {p.queue(View(if dy>0. {1}else{-1}));}
                 else if !p.active {p.queue(if dy<0. {Next}else{Prev});}
             }
         }
@@ -456,7 +497,7 @@ impl Hooks for FinterLab {
         };
         let interactive=mode.axes() && playing;
         // No host calls while the state mutex is held.
-        let (scene,palette,frames,blocked,clip,cache,serial,mut scratch)={
+        let (scene,palette,frames,blocked,clip,cache,serial,mut scratch,guide)={
             let mut state=self.state();
             let clip=state.active().cloned();
             let scene=state.scene.get_or_insert_with(||match &clip {
@@ -468,14 +509,15 @@ impl Hooks for FinterLab {
             else {scene.track(ray);}
             let snapshot=*scene;
             if before!=snapshot.pose() {state.invalidate();}
-            (snapshot,state.palette,state.report.frames,state.blocked,clip,state.preview.clone(),state.serial,std::mem::take(&mut state.scratch))
+            (snapshot,state.palette,state.report.frames,state.blocked,clip,state.preview.clone(),state.serial,std::mem::take(&mut state.scratch),state.guide.as_ref().map(|g|g.view.clone()))
         };
-        let view=if mode.models() && clip.is_some() {
+        let source=guide.as_ref().map(|g|g.clip.as_ref()).or(clip.as_deref());
+        let view=if let Some(source)=source.filter(|_|mode.models()) {
             let Some(pose)=scene.pose() else {self.state().report=Report::default();return;};
             Some(cache.filter(|v|v.matches(pose)).unwrap_or_else(||
-                Arc::new(render::prepare(host,clip.as_deref().unwrap(),pose))))
+                Arc::new(render::prepare(host,source,pose,guide.as_ref()))))
         } else {None};
-        let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette,blocked,ray.eye,view.as_deref(),&mut scratch);
+        let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette,blocked,ray.eye,view.as_deref(),&mut scratch,guide.as_ref());
         next.frames=frames.saturating_add(1);
         let mut state=self.state();
         state.scratch=scratch;
@@ -486,14 +528,15 @@ impl Hooks for FinterLab {
     }
 
     fn render_gui_post(&self,host:&dyn ClientHost,event:&mut RenderGuiPostEvent<'_>) {
-        let (mode,scene,report,expected,second,hints,actors,omitted,overlay)={
+        let (mode,scene,report,expected,second,hints,actors,omitted,overlay,survival,hud)={
             let state=self.state();
             let Some(mode)=state.mode else {return};
-            (mode,state.scene,state.report,state.expected(),state.corners[1].is_some(),state.keys.hints.clone(),state.active().map_or(0,|c|c.actors.len()),state.active().map_or(0,|c|c.omitted),state.overlay())
+            (mode,state.scene,state.report,state.expected(),state.corners[1].is_some(),state.keys.hints.clone(),state.active().map_or(0,|c|c.actors.len()),state.active().map_or(0,|c|c.omitted),state.overlay(),state.survival,state.guide.as_ref().map(|g|guide::Hud::new(g,state.report)))
         };
         if !host.playing() || host.mod_screen()==Some(shelf::ID) {return;}
         let draw=&mut *event.draw;
         let [width,_]=draw.size();
+        if let Some(hud)=hud {hud.draw(draw,width);return;}
         let mut color=0xffc9a5ff;
         let line=if report.failed() {
             color=0xffffa679;
@@ -547,6 +590,7 @@ impl Hooks for FinterLab {
         draw.text(&line,[x+7.0,11.0],color,true);
         if mode.models() && !report.failed() && scene.is_some_and(|s|!s.dragging()) {
             if let Some(hints)=hints {
+                let hints=if survival {hints.replace("Colocar","Fijar guía")}else{hints.to_string()};
                 let size=draw.text_width(&hints)+12.;
                 if size+6.<=width {
                     let left=((width-size)*0.5).floor();
@@ -561,6 +605,29 @@ impl Hooks for FinterLab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn survival_never_prepares_edits_and_releases_the_guide_safely() {
+        let mut st=State::default();
+        st.set_survival(true);
+        st.command(Action::Show(Mode::Ghost));
+        let pose=scene::Pose::new([0;3],0,false).unwrap();
+        st.scene=Some(Scene::in_front(Ray::new([0.,2.,0.],[0.,0.,1.]).unwrap()));
+        st.report.frames=1;
+        st.report.copies=scene::COUNT;
+        for op in [Operation::Place,Operation::Check,Operation::Undo,Operation::Redo] {
+            assert!(st.prepare(op).is_err());
+        }
+        assert!(!st.overlay());
+        let demo=Arc::new(survival::arch(pose).unwrap());
+        st.guide=Some(survival::Guide::new(demo.clone(),pose.min,(-64,384)).unwrap());
+        st.shortcut(shortcuts::Shortcut::Move);
+        assert!(st.guide.is_none() && st.scene.is_some());
+        st.guide=Some(survival::Guide::new(demo,pose.min,(-64,384)).unwrap());
+        st.set_survival(false);
+        assert!(st.guide.is_none() && st.scene.is_none());
+        assert!(st.prepare(Operation::Place).is_err());
+    }
+
     #[test]
     fn simple_mode_changes_keep_anchor_and_here_reanchors() {
         let mut state=State::default();

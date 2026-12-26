@@ -2,6 +2,7 @@
 use mod_api::{
     ModelInstance, ModelRef, WorldDepth, WorldDrawContext, WorldLine, WorldQuad, WorldText,
 };
+use crate::survival::{View,Mark};
 use crate::gizmo::{self,RADIUS,SEGMENTS};
 use crate::scene::{shift, LOG, MATERIALS, Pos, Mode, Scene, V, AXES, TIP};
 
@@ -207,12 +208,16 @@ fn occluded(clip:&crate::blueprint::Blueprint,full:&[bool],at:Pos)->u8 {
 }
 
 pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint,
-               pose:crate::scene::Pose)->Prepared {
+               pose:crate::scene::Pose,guide:Option<&View>)->Prepared {
     use mod_api::{HostBlockStates,Identifier};
     let mut out=Prepared{pose,error:None,approximate:0,interior:0,batches:Vec::new(),actors:vec![],sampled:0};
-    let clip=match crate::clipboard::oriented(host,source,pose) {
-        Ok(clip)=>clip,
-        Err(e)=>{out.error=Some(e);return out;}
+    let oriented;
+    let clip=if let Some(view)=guide {view.clip.as_ref()} else {
+        oriented=match crate::clipboard::oriented(host,source,pose) {
+            Ok(clip)=>clip,
+            Err(e)=>{out.error=Some(e);return out;}
+        };
+        &oriented
     };
     let facts=host.block_states();
     let assets=host.render_assets();
@@ -245,17 +250,20 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
         styles.push((proxy,approx,color,group));
         full.push(proxy || state.and_then(|s|facts.is_solid_render(s)).unwrap_or(false));
     }
-    out.actors=clip.actors.iter().map(|a|a.pos).collect();
+    if guide.is_none() {out.actors=clip.actors.iter().map(|a|a.pos).collect();}
     // A view has a shared 16384 instance budget. Deterministic reservoir
     // sampling covers all faces and materials, even the last rows of a plan.
     let mut visible=0usize;
     let mut sample=Vec::new();
-    for (i,&id) in clip.data.iter().enumerate() {
-        if id==0 {continue;}
+    for i in guide.map_or(0..clip.data.len(),View::range) {
+        let id=clip.data[i];
+        if id==0 || guide.is_some_and(|g|g.marks[i]==Mark::Outside) {continue;}
         let m=usize::from(id)-1;
         let pos=crate::blueprint::local(clip.span,i);
         if styles[m].1 {out.approximate+=1;}
-        let mask=if full[m]{occluded(&clip,&full,pos)}else{0};
+        // A neighbour may disappear as the player builds. Keep all faces
+        // available in the guide, including the top of an isolated slice.
+        let mask=if full[m] && guide.is_none(){occluded(clip,&full,pos)}else{0};
         if mask==0x3f {out.interior+=1;continue;}
         visible+=1;
         let slot=sample_slot(visible);
@@ -282,11 +290,28 @@ fn sample_slot(n:usize)->usize {
     ((x^(x>>16)) as usize)%n
 }
 
-fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:bool) {
+fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:bool,
+         guide:Option<&View>,lines:&mut Vec<WorldLine>) {
     // Reuse the same allocation across materials and frames. Rebuild from
     // immutable local positions so moving the camera cannot accumulate bias.
     batch.clear();
     batch.extend_from_slice(local);
+    if let Some(g)=guide {
+        batch.retain_mut(|m|{
+            let pos=m.origin.map(|n|n as i32);
+            match g.mark(pos) {
+                Mark::Done|Mark::Outside=>false,
+                Mark::Wrong=>{
+                    if lines.len()<96*12 {
+                        obstruction(std::array::from_fn(|a|min[a] as i32+pos[a]),lines);
+                    }
+                    m.color=0x80ff4958;
+                    true
+                }
+                Mark::Unknown|Mark::Missing=>true,
+            }
+        });
+    }
     for instance in batch {
         for axis in 0..3 {instance.origin[axis]+=min[axis];}
         if !solid {instance.color &= GHOST;}
@@ -295,7 +320,7 @@ fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:
 }
 
 fn blueprint(draw:&mut dyn WorldDrawContext,scene:&Scene,view:&Prepared,mode:Mode,eye:V,r:&mut Report,
-             batch:&mut Vec<ModelInstance>) {
+             batch:&mut Vec<ModelInstance>,guide:Option<&View>,lines:&mut Vec<WorldLine>) {
     r.approximate=view.approximate;
     r.incompatible=view.error.is_some();
     r.interior=view.interior;
@@ -313,7 +338,8 @@ fn blueprint(draw:&mut dyn WorldDrawContext,scene:&Scene,view:&Prepared,mode:Mod
         let keep=if remaining>=total {block_set.len()} else {seen*remaining/total-start*remaining/total};
         r.sampled+=block_set.len()-keep;
         if keep==0 {continue;}
-        stage(batch,&block_set[..keep],scene.min,eye,mode==Mode::Solid);
+        stage(batch,&block_set[..keep],scene.min,eye,mode==Mode::Solid,guide,lines);
+        if batch.is_empty(){continue;}
         if draw.draw_model_instances(*handle,batch).is_ok() {r.copies+=batch.len();}
         else {r.incompatible=true;}
     }
@@ -419,13 +445,13 @@ fn obstruction(pos:Pos, lines:&mut Vec<WorldLine>) {
     }
 }
 
-pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>, eye:V, view:Option<&Prepared>, scratch:&mut Vec<ModelInstance>)->Report {
+pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>, eye:V, view:Option<&Prepared>, scratch:&mut Vec<ModelInstance>,guide:Option<&View>)->Report {
     let mut report=Report::default();
+    let mut lines=Vec::new();
     if mode.models() {
-        if let Some(v)=view {blueprint(draw,scene,v,mode,eye,&mut report,scratch);}
+        if let Some(v)=view {blueprint(draw,scene,v,mode,eye,&mut report,scratch,guide,&mut lines);}
         else {arch(draw,scene,palette,mode,eye,&mut report);}
     }
-    let mut lines=Vec::new();
     let mut quads=Vec::new();
     if let Some(view)=view {
         for point in view.actors.iter().take(128) {
@@ -667,16 +693,30 @@ mod tests {
     }
 
     #[test]
+    fn guide_hides_correct_blocks_and_marks_wrong_positions() {
+        let clip=crate::blueprint::Blueprint::new([3,1,1],vec!["minecraft:stone".into()],vec![1;3]).unwrap();
+        let view=View{clip:std::sync::Arc::new(clip),layer:Some(0),
+            marks:std::sync::Arc::new(vec![Mark::Done,Mark::Missing,Mark::Wrong])};
+        let local=[0.,1.,2.].map(|x|ModelInstance::at([x,0.,0.],0xffffffff));
+        let (mut batch,mut lines)=(vec![],vec![]);
+        stage(&mut batch,&local,[17.,-53.,-12.],[0.;3],false,Some(&view),&mut lines);
+        assert_eq!(batch.len(),2);
+        assert_eq!(lines.len(),12);
+        assert_eq!(batch[0].color,GHOST);
+        assert_eq!(batch[1].color,0x80ff4958);
+    }
+
+    #[test]
     fn repeated_frames_reuse_capacity_and_keep_local_model_pristine() {
         let copy=ModelInstance::at([3.,4.,5.],0xffffffff);
         let local=vec![copy;1024];
         let mut batch=Vec::new();
         let min=[17.,-53.,-12.];
-        stage(&mut batch,&local,min,[0.;3],false);
+        stage(&mut batch,&local,min,[0.;3],false,None,&mut vec![]);
         let ptr=batch.as_ptr();
         for i in 0..80 {
             let eye=[i as f64,60.,10.];
-            stage(&mut batch,&local,min,eye,i%2==0);
+            stage(&mut batch,&local,min,eye,i%2==0,None,&mut vec![]);
             assert_eq!(batch.as_ptr(),ptr);
             assert_eq!(batch[0].origin,towards_camera([20.,-49.,-7.],eye,GHOST_LAYER));
             assert_eq!(batch[0].color,if i%2==0 {0xffffffff}else{GHOST});

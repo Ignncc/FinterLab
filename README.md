@@ -1,10 +1,26 @@
-# FinterLab 0.7.2 · Superposición
+# FinterLab 0.8.0 · Guía de supervivencia
 
-Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y colocar el plano con los controles en primer plano. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
+Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.7.2.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador en creativo.
+Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.8.0.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Abre un mundo de un jugador. FinterLab detecta el modo de juego.
 
-## Construir con el teclado
+## Construir en supervivencia
+
+1. En **F8 → Biblioteca** elige un .schem o .litematic y pulsa **Ver en mundo**. Para practicar sin archivo usa `/flab demo`.
+2. Ajusta el plano con **V** para mover y **R** para girar. Usa el botón central sobre una flecha o un aro y suéltalo antes de continuar.
+3. Pulsa **Enter** o **F8 → Plano actual → Fijar guía**. Empiezas en la primera capa que contiene bloques dentro de la altura del mundo. Coloca tú los bloques. La guía solo lee el mundo y el inventario.
+4. Un bloque correcto desaparece del holograma. Si lo rompes, vuelve a aparecer. Un material o una orientación incorrectos se marcan en rojo. La barra superior muestra la capa, el avance y las coordenadas de una posición pendiente. El juego actualiza por tandas la capa visible y el resto del plano.
+5. **Re Pág** o **Enter** sube una capa y **Av Pág** baja una. F8 permite subir, bajar y mostrar todas las capas. También puedes usar `/flab guide`, `/flab layer up`, `/flab layer down`, `/flab layer all` y `/flab status`.
+6. Abre **F8 → Plano actual → Materiales** para ver, por objeto, cuánto queda por colocar, cuánto llevas en el inventario principal y cuánto te falta conseguir. La rueda cambia de página. Cierra y vuelve a abrir F8 para actualizar la lista.
+7. **V** o **R** libera el plano para ajustarlo. Pulsa **Enter** para volver a verificar el lugar. **Ocultar** o `/flab clear` retira la guía. Si cambias de modo con la guía fijada, se oculta por seguridad. La posición se conserva solo durante la sesión mientras la vista esté activa.
+
+El recuento abarca los bloques de todas las capas, excluye el aire y las posiciones fuera de altura. Las zonas sin cargar quedan por verificar y se incluyen en el cálculo de materiales hasta poder revisarlas. La lista es una estimación. Agrupa variantes, losas dobles, camas, puertas y algunos objetos como el polvo de redstone. Líquidos, plantas, bloques especiales y piezas parcialmente construidas pueden requerir cantidades distintas. El guion indica que el inventario no está disponible.
+
+Se comparan el bloque y las propiedades principales de colocación, entre ellas la orientación, el eje y la mitad. El progreso excluye entidades, contenido de contenedores, texto y estados cambiantes como el crecimiento y la potencia. La comprobación visual de circuitos y formas complejas sigue siendo manual. Si la vista está reducida, usa capas individuales.
+
+Los nidos y las colmenas de Litematica se leen con el identificador compartido `minecraft:beehive`. Las posiciones de flores del mundo original y los ocupantes internos se omiten con aviso. Conserva el archivo original.
+
+## Controles de creativo
 
 Abre una copia o carga un archivo con **F8 → Biblioteca → Ver en mundo**. Si quieres practicar con el arco de prueba, usa `/flab demo`. Con el holograma a la vista y el ratón libre de arrastres, los atajos predeterminados son los siguientes.
 
@@ -21,7 +37,7 @@ R y V conservan la posición, el giro y los reflejos. Suelta el ratón antes de 
 
 **Enter coloca sin una segunda confirmación** y hace las mismas comprobaciones que `/flab place`. Para revisar el destino antes de colocar, usa `/flab check`. Con Superponer desactivado una obstrucción marca el primer conflicto y conserva la vista. Para revertir la colocación usa `/flab undo`. La opción de colocar desde la biblioteca mantiene su confirmación.
 
-## Combinar construcciones
+## Combinar construcciones en creativo
 
 Abre un plano y pulsa **Ver en mundo**. Superponer está activo por defecto al mostrar un plano. En **F8 → Plano actual** puedes desactivarlo o usar `/flab overlay off`. El indicador dorado muestra que está activo. Usa `/flab check` para anticipar los reemplazos y **Enter** para colocar. **Ctrl+Z** restaura el terreno y **Ctrl+Y** rehace la colocación.
 
@@ -29,11 +45,11 @@ Los bloques del plano sustituyen materiales normales. Sus huecos dejan el mundo 
 
 ## Planos fuera de la altura de construcción
 
-Si parte del holograma está por debajo o por encima de la altura de construcción de la dimensión, se omiten únicamente esos bloques y entidades. El resto se puede colocar y el mensaje informa de las omisiones. Deshacer y rehacer afectan únicamente a los bloques y entidades colocados. No se intenta leer ni escribir fuera de la altura; los chunks sin cargar, los bordes horizontales y los conflictos con el jugador conservan sus comprobaciones.
+Si parte del holograma está por debajo o por encima de la altura de construcción de la dimensión, se omiten únicamente esos bloques y entidades. El resto se puede colocar y el mensaje informa de las omisiones. Deshacer y rehacer afectan únicamente a los bloques y entidades colocados. No se intenta leer ni escribir fuera de la altura. Los chunks sin cargar, los bordes horizontales y los conflictos con el jugador conservan sus comprobaciones.
 
 ## Archivos con múltiples regiones
 
-Se leen las posiciones y tamaños (también negativos) de todas las regiones de Litematica como un plano conjunto. Se conservan los huecos, estados, posiciones de entidades y datos portátiles. En una superposición entre regiones gana el primer bloque no vacío por nombre de región y se contabilizan los conflictos. Se deduplican entidades con el mismo UUID de origen y coincidencias de entidades sin UUID entre regiones. Los UUID originales no se guardan en el plano. El cuadro delimitador combinado debe caber dentro del presupuesto de 64 MiB de datos de celdas; regiones demasiado separadas se rechazan con una explicación.
+Se leen las posiciones y tamaños (también negativos) de todas las regiones de Litematica como un plano conjunto. Se conservan los huecos, estados, posiciones de entidades y datos portátiles. En una superposición entre regiones gana el primer bloque no vacío por nombre de región y se contabilizan los conflictos. Se deduplican entidades con el mismo UUID de origen y coincidencias de entidades sin UUID entre regiones. Los UUID originales no se guardan en el plano. El cuadro delimitador combinado debe caber dentro del presupuesto de 64 MiB de datos de celdas. Las regiones demasiado separadas se rechazan con una explicación.
 
 ## Objetos y botín de Litematica y Sponge
 

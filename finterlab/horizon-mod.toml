@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.7.2"
-description = "Superposición · Varias regiones y recorte de altura."
+version = "0.8.0"
+description = "Guía de supervivencia · Capas, materiales y progreso al construir."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

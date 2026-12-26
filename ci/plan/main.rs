@@ -7,6 +7,7 @@
 #[path="../../finterlab/src/scene.rs"] mod scene;
 #[path="../../finterlab/src/placement.rs"] mod placement;
 use std::{io::{Read,Write},collections::BTreeMap};
+#[path="../../finterlab/src/survival.rs"] mod survival;
 use scene::{Operation,Pose,Pos};
 use blueprint::{Actor,Blueprint,Cargo};
 use placement::{World,Bounds,Task,History};
@@ -75,6 +76,26 @@ fn main()->Result<(),String>{
     for turn in 0..4 {for mirror in [false,true] {
         check(&copy,Pose::new([0;3],turn,mirror).unwrap().with_span(copy.span))?;
     }}
+    // Simulate a manual build of this exact file, with no server/editor bridge.
+    if copy.count>0 {
+        let mut g=survival::Guide::new(std::sync::Arc::new(copy.clone()),[0;3],(0,copy.span[1]))?;
+        g.change(0);
+        let limit=copy.data.len().div_ceil(8192)+copy.count.div_ceil(192)+2;
+        for mark in [survival::Mark::Missing,survival::Mark::Done] {
+            for _ in 0..limit {
+                g.scan(|p,state|{
+                    let id=copy.data[blueprint::index(copy.span,p)];
+                    assert_eq!(copy.palette[id as usize-1],state);
+                    mark
+                });
+                if g.total.unknown==0 && (mark==survival::Mark::Missing || g.total.done==copy.count){break;}
+            }
+            assert_eq!(g.total.unknown,0);
+            if mark==survival::Mark::Missing {assert_eq!(g.total.done,0);}
+            else {assert_eq!(g.total.done,copy.count);assert!(g.materials(None).is_empty());}
+        }
+        eprintln!("survival={}/{}",g.total.done,g.total.total);
+    }
     let v=std::env::args().nth(2).ok_or("Missing DataVersion")?.parse().map_err(|_|"Invalid DataVersion")?;
     let bytes=format::encode(&copy,v)?;
     assert!(clip.same_blocks(&format::decode(&bytes,false)?));

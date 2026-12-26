@@ -119,6 +119,37 @@ impl Ui<'_> {
         self.label(headline,[x+2.,mid,w-4.,14.],PAPER,true);
         self.label(hint,[x+2.,mid+14.,w-4.,14.],MUTED,true);
     }
+    fn materials(&mut self,p:&Panel,[x,y,w,h]:Rect)->usize {
+        let rows=(((h-40.)/17.).floor() as usize).max(1);
+        let offset=p.mat_offset.min(p.supplies.len().saturating_sub(1));
+        let step=(w*0.18).clamp(46.,77.);
+        let name_width=w-3.*step;
+        self.fill([x,y,w,16.],ACTIVE);
+        self.label("Material",[x+5.,y,name_width-7.,16.],PAPER,false);
+        for (i,title) in ["Por usar","Llevas","Faltan"].into_iter().enumerate(){
+            self.label(title,[x+name_width+i as f32*step,y,step,16.],PAPER,true);
+        }
+        for (i,m) in p.supplies.iter().skip(offset).take(rows).enumerate() {
+            let top=y+18.+i as f32*17.;
+            let tint=match m.missing() {Some(0)=>GREEN,Some(_)=>GOLD,None=>MUTED};
+            self.fill([x,top,w,16.],if i%2==0 {TILE}else{0xff1e2236});
+            self.fill([x,top,2.,16.],tint);
+            let title=m.id.trim_start_matches("minecraft:").replace('_'," ");
+            self.label(&title,[x+6.,top,name_width-8.,16.],PAPER,false);
+            for (col,n) in [Some(m.need),m.have,m.missing()].into_iter().enumerate() {
+                let text=n.map_or_else(||"–".into(),|v|v.to_string());
+                self.label(&text,[x+name_width+col as f32*step,top,step,16.],if col==2 {tint}else{LILAC},true);
+            }
+        }
+        if p.supplies.is_empty(){self.label("Sin materiales pendientes",[x,y+18.,w,h-40.],GREEN,true);}
+        let by=y+h-17.;
+        if offset>0 {self.button([x,by,24.,17.],"<",MatPrev,TILE);}
+        if offset+rows<p.supplies.len(){self.button([x+w-24.,by,24.,17.],">",MatNext,TILE);}
+        let end=(offset+rows).min(p.supplies.len());
+        let start=(offset+1).min(end);
+        self.label(&format!("{start}–{end} de {}",p.supplies.len()),[x+24.,by,w-48.,17.],MUTED,true);
+        rows
+    }
     fn listing(&mut self,p:&Panel,[x,y,w,h]:Rect)->(usize,usize) {
         let matches=p.matches();
         let rows=(((h-59.)/20.).floor() as usize).max(1);
@@ -200,7 +231,13 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel)->(Vec<(Rect,Click)>,
     let rw=right-9.-rx;
     let bottom=top+body;
     let hint;
-    if p.confirm {
+    if p.materials {
+        u.label("Materiales del plano",[left,y+33.,w-102.,17.],LILAC,false);
+        u.button([right-91.,y+33.,82.,17.],"Volver",Active,TILE);
+        rows=u.materials(p,[left,top,w-18.,body]);
+        hint=if p.unverified>0 {format!("Estimación · {} bloques sin verificar. Acércate al plano.",p.unverified)}
+            else {"Estimación · Inventario principal al abrir F8.".into()};
+    } else if p.confirm {
         u.targets.retain(|&(_,a)|a==Close);
         let mid=y+(h+24.)*0.5;
         u.cube(x+w*0.5,mid-55.,11.);
@@ -229,12 +266,17 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel)->(Vec<(Rect,Click)>,
         }
         hint=format!("{ROOT}{}",p.folder);
     } else {
-        let location=if let Some(pose)=p.live {
+        let location=if let Some(s)=&p.progress {s.clone()}else if let Some(pose)=p.live {
             let [a,b,c]=pose.min;format!("Origen  {a}  {b}  {c}")
         } else {"Portapapeles".to_string()};
         u.label(&location,[left,y+33.,w-143.,17.],MUTED,false);
-        u.button([right-128.,y+33.,58.,17.],"Deshacer",Undo,TILE);
-        u.button([right-67.,y+33.,58.,17.],"Rehacer",Redo,TILE);
+        if p.survival {
+            if p.progress.is_some(){u.button([right-128.,y+33.,119.,17.],"Materiales",Materials,PURPLE);}
+            else {u.label("Supervivencia",[right-128.,y+33.,119.,17.],GREEN,true);}
+        } else {
+            u.button([right-128.,y+33.,58.,17.],"Deshacer",Undo,TILE);
+            u.button([right-67.,y+33.,58.,17.],"Rehacer",Redo,TILE);
+        }
         if let Some(sample)=&p.current {
             u.sample([left,top,lw,body-23.],sample,p.angle);
             u.field([left,bottom-19.,lw-52.,19.],&p.filename,"Nombre...",Name,p.focus);
@@ -249,16 +291,30 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel)->(Vec<(Rect,Click)>,
             for (i,(name,action)) in [("Mover",Move),("Anillos",Rings),("Girar 90°",Rotate),("Espejo X",Flip)].into_iter().enumerate() {
                 u.button([rx+(i%2) as f32*(bw+4.),top+(i/2) as f32*step,bw,bh],name,action,TILE);
             }
-            u.button([rx,top+2.*step,bw,bh],"Comprobar",Check,TILE);
-            u.button([rx+bw+4.,top+2.*step,bw,bh],"Ocultar",Hide,TILE);
-            u.button([rx,top+3.*step,rw,bh],if p.overlay {"Superponer · Sí"} else {"Superponer · No"},Overlay,if p.overlay {ACTIVE}else{TILE});
-            u.button([rx,bottom-bh,rw,bh],"Colocar...",Place,PURPLE);
+            if p.survival {
+                if p.progress.is_some() {
+                    u.button([rx,top+2.*step,bw,bh],"Bajar",Layer(-1),TILE);
+                    u.button([rx+bw+4.,top+2.*step,bw,bh],"Subir",Layer(1),TILE);
+                    u.button([rx,top+3.*step,rw,bh],"Todas las capas",Layer(0),ACTIVE);
+                } else {
+                    u.label("Construye a mano",[rx,top+2.*step,rw,bh],GREEN,true);
+                    u.button([rx,top+3.*step,rw,bh],"Fijar guía",Guide,PURPLE);
+                }
+                u.button([rx,bottom-bh,rw,bh],"Ocultar",Hide,TILE);
+            } else {
+                u.button([rx,top+2.*step,bw,bh],"Comprobar",Check,TILE);
+                u.button([rx+bw+4.,top+2.*step,bw,bh],"Ocultar",Hide,TILE);
+                u.button([rx,top+3.*step,rw,bh],if p.overlay {"Superponer · Sí"} else {"Superponer · No"},Overlay,if p.overlay {ACTIVE}else{TILE});
+                u.button([rx,bottom-bh,rw,bh],"Colocar...",Place,PURPLE);
+            }
         } else if p.current.is_some() {
             u.button([rx,top,rw,21.],"Volver a mostrar",Paste,PURPLE);
         } else {
             u.button([rx,top,rw,21.],"Buscar un plano",Files,PURPLE);
         }
         hint=if p.focus==Some(Name) {format!("Guardar en {ROOT}{}",p.folder)}
+             else if p.survival && p.progress.is_some() {"Rojo indica un error. V permite volver a mover el plano.".into()}
+             else if p.survival {"Fija la guía para consultar materiales y progreso.".into()}
              else if p.overlay {"Se reemplazan bloques. El aire deja el mundo intacto.".into()}
              else {"< y > giran la miniatura. Girar 90° cambia el plano.".into()};
     }
@@ -289,6 +345,31 @@ mod tests {
             self.1+=1;
             Ok(())
         }
+    }
+
+    #[test]
+    fn survival_shows_read_only_tools_and_pages_at_small_gui_scales() {
+        let mut p=Panel::default();
+        p.active=true;
+        p.survival=true;
+        p.live=crate::scene::Pose::new([0;3],0,false);
+        let mut d=TestDraw([292.,204.],0);
+        let (buttons,_,_)=paint(&mut d,[0.;2],&p);
+        assert!(buttons.iter().any(|(_,c)|*c==Guide));
+        assert!(!buttons.iter().any(|(_,c)|matches!(c,Place|Confirm|Undo|Redo|Overlay)));
+        p.progress=Some("Y 12".into());
+        p.supplies=Arc::new(vec![crate::survival::Material{
+            id:"minecraft:dark_oak_planks".into(),need:65,have:Some(10)};30]);
+        let (buttons,_,_)=paint(&mut d,[0.;2],&p);
+        assert!(buttons.iter().any(|(_,c)|*c==Materials));
+        p.queue(Materials);
+        let (buttons,rows,_)=paint(&mut d,[0.;2],&p);
+        p.rows=rows;
+        assert!(buttons.iter().any(|(_,c)|*c==MatNext));
+        assert!(p.key("key.keyboard.page.down"));
+        assert_eq!(p.mat_offset,rows);
+        assert!(p.key("key.keyboard.escape"));
+        assert!(!p.materials && p.active);
     }
 
     #[test]

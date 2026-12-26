@@ -8,7 +8,7 @@ pub enum Shortcut { Rings, Move, Place, Undo, Redo }
 const KEYS:[(Shortcut,&str,&str,&str);5]=[
     (Shortcut::Rings,"rings","key.keyboard.r","Anillos de rotación"),
     (Shortcut::Move,"move","key.keyboard.v","Flechas de movimiento"),
-    (Shortcut::Place,"place","key.keyboard.enter","Colocar plano"),
+    (Shortcut::Place,"place","key.keyboard.enter","Fijar guía / colocar en creativo"),
     (Shortcut::Undo,"undo","key.keyboard.z","Deshacer"),
     (Shortcut::Redo,"redo","key.keyboard.y","Rehacer"),
 ];
@@ -94,6 +94,7 @@ impl State {
         if mode!=target {
             scene.release();
             self.mode=Some(target);
+            if self.guide.is_some(){self.invalidate();}
             if !mode.models(){self.report=Default::default();}
         }
         false
