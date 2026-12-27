@@ -589,12 +589,23 @@ fn sponge(m:&Fields)->Result<Blueprint> {
 }
 
 fn xyz(m:&Fields)->Result<[i32;3]> {Ok([get(m,"x")?.num()?,get(m,"y")?.num()?,get(m,"z")?.num()?])}
-fn lite_size(r:&Fields)->Result<([i32;3],[i32;3])>{
+// Check the packed grid before allowing a region to extend the combined
+// bounds. A missing or short array must not reserve an empty gap in memory.
+struct LiteGrid<'a> {
+    signed:[i32;3], span:[i32;3], count:usize,
+    entries:&'a [Tag], words:&'a [u64], bits:usize,
+}
+fn lite_grid(r:&Fields)->Result<LiteGrid<'_>>{
     let signed=xyz(get(r,"Size")?.map()?)?;
     let [x,y,z]=signed;
     let span=[x.checked_abs().ok_or(BAD)?,y.checked_abs().ok_or(BAD)?,z.checked_abs().ok_or(BAD)?];
-    import_volume(span)?;
-    Ok((signed,span))
+    let count=import_volume(span)?;
+    let Tag::List(entries)=get(r,"BlockStatePalette")? else {return Err(BAD)};
+    let Tag::Longs(words)=get(r,"BlockStates")? else {return Err(BAD)};
+    if entries.is_empty(){return Err(BAD);}
+    let bits=((usize::BITS-(entries.len()-1).leading_zeros()) as usize).max(2);
+    if words.len()!=count.checked_mul(bits).ok_or(BAD)?.div_ceil(64){return Err(BAD);}
+    Ok(LiteGrid{signed,span,count,entries,words,bits})
 }
 fn lite_state(state:&Tag)->Result<String> {
         if let Tag::Text(name)=state {return Ok(name.clone());}
@@ -607,15 +618,9 @@ fn lite_state(state:&Tag)->Result<String> {
         }
         Ok(name)
 }
-fn lite_region(r:&Fields,allow_empty:bool)->Result<(Blueprint,Vec<Option<EntityId>>)>{
-    let (signed,span)=lite_size(r)?;
-    let count=import_volume(span)?;
-    let Tag::List(entries)=get(r,"BlockStatePalette")? else {return Err(BAD)};
-    let Tag::Longs(words)=get(r,"BlockStates")? else {return Err(BAD)};
-    if entries.is_empty(){return Err(BAD);}
+fn lite_region(r:&Fields,grid:LiteGrid<'_>,allow_empty:bool)->Result<(Blueprint,Vec<Option<EntityId>>)>{
+    let LiteGrid{signed,span,count,entries,words,bits}=grid;
     let palette:Vec<_>=entries.iter().map(|t|lite_state(t).ok().filter(|s|valid_state(s)).unwrap_or_default()).collect();
-    let bits=((usize::BITS-(palette.len()-1).leading_zeros()) as usize).max(2);
-    if words.len()!=count.checked_mul(bits).ok_or(BAD)?.div_ceil(64){return Err(BAD);}
     let names=(0..count).map(|i| {
         let (j,s)=(i*bits/64,i*bits%64);
         let mut id=words[j]>>s;
@@ -650,7 +655,7 @@ fn lite_resolved(m:&Fields,resolve:&mut Resolver<'_>)->Result<Blueprint> {
     let version=m.get("MinecraftDataVersion");
     if regions.len()==1{
         let r=regions.values().next().ok_or(BAD)?.map()?;
-        let mut clip=lite_region(r,false)?.0;
+        let mut clip=lite_region(r,lite_grid(r)?,false)?.0;
         resolve_version(&mut clip,r.get("DataVersion").or(version),resolve)?;
         return Ok(clip);
     }
@@ -663,12 +668,13 @@ fn lite_resolved(m:&Fields,resolve:&mut Resolver<'_>)->Result<Blueprint> {
     let mut skipped_regions=0;
     for value in regions.values(){
         let Ok(r)=value.map() else {skipped_regions+=1;continue};
-        let Ok((signed,span))=lite_size(r) else {skipped_regions+=1;continue};
+        let Ok(grid)=lite_grid(r) else {skipped_regions+=1;continue};
+        let (signed,span)=(grid.signed,grid.span);
         let Ok(origin)=get(r,"Position").and_then(Tag::map).and_then(xyz) else {skipped_regions+=1;continue};
         let origin=origin.map(i64::from);
         let low: [i64;3]=std::array::from_fn(|i|origin[i]+i64::from(signed[i].min(0))+i64::from(signed[i]<0));
         for i in 0..3{min[i]=min[i].min(low[i]);max[i]=max[i].max(low[i]+i64::from(span[i]));}
-        parts.push((r,low));
+        parts.push((r,low,grid));
     }
     if parts.is_empty(){return Err(BAD);}
     let span=[i32::try_from(max[0]-min[0]).map_err(|_|LARGE)?,
@@ -688,12 +694,8 @@ fn lite_resolved(m:&Fields,resolve:&mut Resolver<'_>)->Result<Blueprint> {
     // Older files sometimes lack UUIDs. Count equivalent entities per region
     // (not globally) so a pair of identical mobs in one region is not collapsed.
     let mut prior_counts=HashMap::<String,usize>::new();
-    for (r,low) in parts {
-        let (mut clip,ids)=match lite_region(r,true) {
-            Ok(part)=>part,
-            Err(BAD)=>{skipped_regions+=1;continue;}
-            Err(e)=>return Err(e),
-        };
+    for (r,low,grid) in parts {
+        let (mut clip,ids)=lite_region(r,grid,true)?;
         resolve_version(&mut clip,r.get("DataVersion").or(version),resolve)?;
         adjusted+=clip.adjusted_states;
         if first_unknown.is_none(){first_unknown=clip.first_unknown;}
@@ -1126,6 +1128,35 @@ mod tests {
             assert!(rotated.same_blocks(&decode(&encode(&rotated,5136).unwrap(),false).unwrap()));
         }}
     }
+    #[test]
+    fn broken_grids_cannot_expand_or_shift_the_merged_plan(){
+        let mut parts=Fields::new();
+        for (i,(x,key,value)) in [
+            (i32::MIN,"BlockStates",Tag::Longs(vec![])),
+            (i32::MAX,"BlockStates",Tag::Longs(vec![0,0])),
+            (-45,"BlockStatePalette",Tag::List(vec![])),
+            (100,"BlockStatePalette",Tag::Num(1)),
+        ].into_iter().enumerate(){
+            let mut invalid=lite_part([x,0,0],[1;3],&["stone"],&[0]);
+            invalid.insert(key.into(),value);
+            parts.insert(format!("bad{i}"),Tag::Map(invalid));
+        }
+        let mut missing=lite_part([-10,0,0],[1;3],&["stone"],&[0]);
+        missing.remove("BlockStates");
+        parts.insert("missing".into(),Tag::Map(missing));
+        let mut root=Fields::from([("Regions".into(),Tag::Map(parts))]);
+        assert!(litematic(&root).is_err());
+        let Some(Tag::Map(parts))=root.get_mut("Regions") else {panic!()};
+        parts.insert("left".into(),Tag::Map(lite_part([5,0,0],[-2,1,1],&["glass"],&[0,0])));
+        parts.insert("right".into(),Tag::Map(lite_part([7,0,0],[1;3],&["stone"],&[0])));
+        let clip=litematic(&root).unwrap();
+        assert_eq!(clip.skipped_regions,5);
+        assert_eq!(clip.span,[4,1,1]);
+        assert_eq!(clip.data,[1,1,0,2]);
+        assert_eq!(clip.palette,["minecraft:glass","minecraft:stone"]);
+        assert!(clip.same_blocks(&decode(&encode(&clip,5023).unwrap(),false).unwrap()));
+    }
+
     #[test]
     fn multiple_lite_regions_first_solid_wins_and_separated_regions_are_bounded(){
         let a=lite_part([0,0,0],[2,1,1],&["stone"],&[0,0]);

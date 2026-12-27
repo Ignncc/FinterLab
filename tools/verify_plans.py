@@ -54,6 +54,36 @@ def alpha():
                     + array("AddBlocks", bytes([16, 0, 0])))
 
 
+def separated_regions(words):
+    def point(key, x, y, z):
+        return compound(key, number("x", x) + number("y", y) + number("z", z))
+
+    def region(name, x, count):
+        entry = tag(8, "Name", text("minecraft:stone")) + b"\0"
+        palette = tag(9, "BlockStatePalette", struct.pack(">Bi", 10, 1) + entry)
+        states = tag(12, "BlockStates", struct.pack(">i", count) + b"\0" * (8 * count))
+        return compound(name, point("Position", x, 0, 0) + point("Size", 1, 1, 1)
+                        + palette + states)
+
+    regions = region("A", 0, 1) + region("B", 40_000_000, words)
+    return compound("", number("MinecraftDataVersion", 5023) + compound("Regions", regions))
+
+
+def check_region_bounds():
+    # The same distant region must count towards the volume only if valid.
+    for words in (0, 1, 2):
+        data = gzip.compress(separated_regions(words), mtime=0)
+        result = subprocess.run([CHECKER, "litematic", "5023"], input=data,
+                                capture_output=True, timeout=10)
+        if words == 1:
+            if result.returncode != 1 or result.stdout or not result.stderr.startswith(b"Error:"):
+                raise RuntimeError(f"Expected a volume limit error: {result!r}")
+        elif (result.returncode or b"skipped_regions=1\n" not in result.stderr
+              or b"OK [1, 1, 1] blocks=1 " not in result.stderr or not result.stdout):
+            raise RuntimeError(f"Expected one valid region: {result!r}")
+    print("Distant regions: 2 broken grids skipped; valid oversized volume rejected")
+
+
 def check(data, blocks):
     start = time.monotonic()
     result = subprocess.run([CHECKER, "schem", "5023"], input=data, capture_output=True,
@@ -69,6 +99,7 @@ def check(data, blocks):
 
 
 def main():
+    check_region_bounds()
     for source, blocks in [(alpha(), 4), (sponge(40), 300_000)]:
         converted = check(gzip.compress(source, mtime=0), blocks)
         second = check(converted, blocks)

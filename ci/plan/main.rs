@@ -102,6 +102,7 @@ fn main()->Result<(),String>{
     let bytes=format::encode(&copy,v)?;
     assert!(clip.same_blocks(&format::decode(&bytes,false)?));
     eprintln!("containers={} ignored={}",clip.cargo.len(),clip.ignored);
+    if clip.skipped_regions>0 {eprintln!("skipped_regions={}",clip.skipped_regions);}
     eprintln!("OK {:?} blocks={} palette={} actors={} skipped={} poses=8",clip.span,clip.count,
               clip.palette.len(),clip.actors.len(),clip.omitted);
     std::io::stdout().write_all(&bytes).map_err(|e|e.to_string())
