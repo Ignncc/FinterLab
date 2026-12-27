@@ -83,6 +83,12 @@ pub struct Geometry<'a> {
     pub faces:bool,
 }
 impl Geometry<'_> {
+    #[cfg(test)]
+    pub fn test_mask(&self,p:Pos)->u8 {
+        match self.code(p,index(self.clip.span,p),false) {
+            INTERIOR=>63,SKIP=>0,code=>code&63,
+        }
+    }
     fn present(&self,i:usize)->bool {
         self.clip.data[i]!=0 && !self.guide.is_some_and(|v|matches!(v.marks[i],Mark::Done|Mark::Outside))
     }

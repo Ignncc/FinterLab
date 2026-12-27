@@ -42,7 +42,6 @@ impl State {
         let guide=self.pinned()?;
         guide.change(dir);
         let label=guide.layer_name(lang);
-        self.preview=None;
         self.serial=self.serial.wrapping_add(1);
         Ok(format!("{} · {label}",lang.text("Guía","Guide")))
     }
@@ -116,7 +115,10 @@ impl FinterLab {
             }
         }
         let mut st=self.state();
-        if st.serial==serial {st.guide=Some(guide);}
+        if st.serial==serial {
+            if let Some(preview)=&mut st.preview {preview.patch(&guide.view,&guide.changed);}
+            st.guide=Some(guide);
+        }
     }
 }
 
@@ -167,6 +169,7 @@ impl Hud {
             else if p.unknown>0 {format!(" · {} {}",p.unknown,lang.text("por revisar","unchecked"))}
             else if outside>0 {format!(" · {outside} {}",lang.text("fuera","outside"))}else{String::new()};
         if report.sampled>0 {warning.push_str(lang.text(" · Vista parcial"," · Partial preview"));}
+        if report.pending>0 {warning.push_str(lang.text(" · Preparando"," · Preparing"));}
         let short=format!("{label} · {}/{}{warning}",p.done,p.total);
         let title=format!("{} · {short}   |   {} {}/{}",lang.text("Guía","Guide"),lang.text("Plano","Plan"),t.done,t.total);
         let keys=keys.unwrap_or_else(||lang.text("F8 · Materiales","F8 · Materials").into());

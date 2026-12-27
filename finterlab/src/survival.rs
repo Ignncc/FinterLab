@@ -141,6 +141,7 @@ pub struct View {
     pub selected:Option<usize>,
 }
 impl View {
+    #[cfg(test)]
     pub fn mark(&self,pos:Pos)->Mark {self.marks[blueprint::index(self.clip.span,pos)]}
     pub fn range(&self)->std::ops::Range<usize>{
         let [w,_,d]=self.clip.span;
@@ -164,6 +165,7 @@ pub struct Guide {
     found:Option<(usize,String)>,
     errors:Vec<u64>,
     pub eye:Option<crate::scene::V>,
+    pub changed:Vec<Pos>,
 }
 
 pub fn arch(mut pose:Pose)->Result<Blueprint,String> {
@@ -201,7 +203,7 @@ impl Guide {
         errors.try_reserve_exact(words).map_err(|_|blueprint::LIMIT)?;
         errors.resize(words,0);
         let view=View{clip,layer:None,marks:Arc::new(marks),selected:None};
-        Ok(Self{view,min,total,layers,pending,global:0,focus:0,hint:None,found:None,errors,eye:None})
+        Ok(Self{view,min,total,layers,pending,global:0,focus:0,hint:None,found:None,errors,eye:None,changed:vec![]})
     }
 
     pub fn current(&self)->Progress {
@@ -274,6 +276,7 @@ impl Guide {
     // Bound both reads and empty-cell traversal. Prioritize the visible layer
     // without losing changes on the rest of the structure.
     pub fn scan(&mut self,mut read:impl FnMut(Pos,&str)->Mark) {
+        self.changed.clear();
         let range=self.view.range();
         let mut budget=192;
         if let Some(i)=self.view.selected {
@@ -317,6 +320,9 @@ impl Guide {
             let p=std::array::from_fn(|a|self.min[a]+rel[a]);
             let new=read(p,&clip.palette[index]);
             if prev!=new {
+                if prev==Mark::Done || new==Mark::Done || prev.conflict()!=new.conflict() {
+                    self.changed.push(rel);
+                }
                 self.total.update(prev,new);
                 self.layers.get_mut(&rel[1]).unwrap().update(prev,new);
                 self.pending[index].update(prev,new);

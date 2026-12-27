@@ -3,6 +3,8 @@ use mod_api::{
     ModelInstance, ModelRef, WorldDepth, WorldDrawContext, WorldLine, WorldQuad, WorldText,
 };
 use crate::survival::{View,Mark};
+use crate::sections::{Camera,Frustum,Geometry,Grid,Mapping,Shape,SIDE};
+use crate::blueprint::Blueprint;
 use crate::gizmo::{self,RADIUS,SEGMENTS};
 use crate::scene::{shift, LOG, MATERIALS, Pos, Mode, Scene, V, AXES, TIP};
 
@@ -30,6 +32,18 @@ impl Opacity {
     fn alpha(self,alpha:u32)->u32 {(alpha*self.0/100).clamp(1,255)}
     fn color(self,color:u32,alpha:u32)->u32 {(color&0x00ff_ffff)|(self.alpha(alpha)<<24)}
 }
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct Settings {
+    pub solid:bool, pub faces:bool, pub frustum:bool, pub opacity:Opacity,
+}
+impl Default for Settings {
+    fn default()->Self {Self{solid:true,faces:true,frustum:true,opacity:Opacity::default()}}
+}
+impl Settings {
+    pub fn solid_for(self,mode:Mode,pinned:bool)->bool {
+        if pinned {self.solid}else{match mode {Mode::Solid=>true,Mode::Ghost=>false,_=>self.solid}}
+    }
+}
 pub const MODELS: [&str;MATERIALS] = [
     "minecraft:block/stone_bricks", "minecraft:block/oak_planks", "minecraft:block/diamond_block",
     "minecraft:block/gold_block", "minecraft:block/oak_log",
@@ -53,9 +67,23 @@ pub struct Report {
     pub text_error: bool,
     pub no_camera: bool,
     pub conflicts_hidden: usize,
+    pub excluded:usize,
+    pub culled_sections:usize,
+    pub pending:usize,
+    pub batches:usize,
+    pub instances:usize,
+    pub masked:usize,
 }
 
 impl Report {
+    pub fn accounted(&self)->usize {self.copies+self.excluded+self.sampled}
+    pub fn metrics(&self,lang:crate::lang::Language)->String {
+        format!("{} {} · {} {} · {} {} · {} {} · {} {}",
+            self.instances,lang.text("instancias","instances"),self.batches,lang.text("lotes","batches"),
+            self.masked,lang.text("lados enmascarados","masked sides"),
+            self.culled_sections,lang.text("secciones fuera de cámara","offscreen sections"),
+            self.pending,lang.text("secciones por preparar","sections pending"))
+    }
     pub fn failed(&self) -> bool {
         self.no_camera || self.incompatible || self.missing!=0 || self.rejected!=0 ||
             self.lines_error || self.faces_error || self.text_error
@@ -80,6 +108,7 @@ impl Report {
         if self.lines_error {s.push_str(lang.text(" · error de bordes"," · edge error"));}
         if self.faces_error {s.push_str(lang.text(" · error de caras"," · face error"));}
         if self.text_error {s.push_str(lang.text(" · error de etiquetas"," · label error"));}
+        if self.instances+self.excluded+self.pending>0 {s.push_str(" · ");s.push_str(&self.metrics(lang));}
         s
     }
 }
@@ -152,24 +181,25 @@ fn horizontal(copy:&mut ModelInstance, along_x:bool) {
     };
 }
 
-fn arch(draw:&mut dyn WorldDrawContext, scene:&Scene, models:Palette, mode:Mode, eye:V, r:&mut Report,opacity:Opacity) {
-    let color=if mode==Mode::Solid {0xffff_ffff} else {opacity.color(GHOST,GHOST>>24)};
+fn arch(draw:&mut dyn WorldDrawContext, scene:&Scene, models:Palette, solid:bool, eye:V, r:&mut Report,settings:Settings,batch:&mut Vec<ModelInstance>) {
+    let color=if solid {0xffff_ffff} else {settings.opacity.color(GHOST,GHOST>>24)};
     let Some(pose)=scene.pose() else {r.no_camera=true;return;};
     let cells=pose.blocks();
     for (index,handle) in models.into_iter().enumerate() {
         let Some(model)=handle else {r.missing|=1<<index;continue};
-        let mut batch=Vec::with_capacity(10);
+        batch.clear();
         for &(p,material,hidden) in &cells {
             if material==index {
                 let mut copy=ModelInstance::at(p,0xffff_ffff).with_color(color);
                 if index==LOG && pose.log_axis()!=1 {horizontal(&mut copy,pose.log_axis()==0);}
-                copy.hidden_faces=local_hidden(hidden,&copy.transform);
+                if settings.faces {copy.hidden_faces=local_hidden(hidden,&copy.transform);}
+                r.masked+=copy.hidden_faces.count_ones() as usize;
                 offset_model(&mut copy,eye);
                 batch.push(copy);
             }
         }
         // Ok means accepted for this view, not that any pixel was visible.
-        if draw.draw_model_instances(model,&batch).is_ok() {r.copies+=batch.len();}
+        if draw.draw_model_instances(model,batch).is_ok() {r.copies+=batch.len();r.instances+=batch.len();r.batches+=1;}
         else {r.rejected|=1<<index;}
     }
 }
@@ -227,24 +257,53 @@ pub fn model_paths()->Vec<String> {
     paths.into_iter().collect()
 }
 
+struct Part {
+    group:usize,
+    model:ModelInstance,
+    // Source neighbourhood -> final local cull sides, once per palette part.
+    masks:[u8;64],
+}
+impl Part {
+    fn new(group:usize,mut model:ModelInstance,turn:usize,map:Mapping)->Self {
+        rotate_y(&mut model,turn);
+        let bits:[u8;6]=std::array::from_fn(|i|local_hidden(map.world_mask(1<<i),&model.transform));
+        let mut masks=[0;64];
+        for i in 1usize..64 {masks[i]=masks[i&(i-1)]|bits[i.trailing_zeros() as usize];}
+        // The camera bias has a constant linear component, even on a drag.
+        offset_model(&mut model,[0.;3]);
+        Self{group,model,masks}
+    }
+    fn instance(&self,origin:V,mask:u8,color:u32)->ModelInstance {
+        let mut copy=self.model;
+        copy.origin=origin;
+        copy.hidden_faces=self.masks[mask as usize];
+        copy.color=color;
+        copy
+    }
+}
+struct Style { primary:Part, details:Vec<Part>, approximate:bool }
+
 pub struct Prepared {
     pub pose:crate::scene::Pose,
     pub error:Option<String>,
-    pub approximate:usize,
-    interior:usize,
+    map:Mapping,
+    pub faces:bool,
+    shapes:Vec<Shape>,
+    styles:Vec<Style>,
+    grid:Option<Grid>,
+    slice:Option<Grid>,
     batches:Vec<(ModelRef,Vec<ModelInstance>)>,
-    // Every multipart block has exactly one primary model. Additional parts
-    // cannot inflate the count checked by creative placement.
-    details:Vec<(ModelRef,Vec<ModelInstance>)>,
-    detailed_blocks:usize,
-    detail_instances:usize,
     actors:Vec<(V,Option<usize>)>,
-    sampled:usize,
 }
 
 impl Prepared {
     pub fn matches(&self,p:crate::scene::Pose)->bool {
         self.pose.turn==p.turn && self.pose.mirrored==p.mirrored && self.pose.span==p.span
+    }
+    pub fn patch(&mut self,guide:&View,changed:&[Pos]){
+        if changed.is_empty() || self.error.is_some(){return;}
+        let geo=Geometry{clip:&guide.clip,shapes:&self.shapes,guide:Some(guide),faces:self.faces};
+        for g in [&mut self.grid,&mut self.slice].into_iter().flatten(){g.patch(&geo,changed);}
     }
 }
 
@@ -353,46 +412,40 @@ fn pane_parts(copy:ModelInstance,groups:[usize;4])->[(usize,ModelInstance);4] {
     })
 }
 
+#[cfg(test)]
 fn occluded(clip:&crate::blueprint::Blueprint,full:&[bool],at:Pos)->u8 {
     hidden_by_neighbours(clip,full,at,None)
 }
-fn hidden_by_neighbours(clip:&crate::blueprint::Blueprint,full:&[bool],at:Pos,glass:Option<usize>)->u8 {
-    let mut mask=0;
-    for (face,axis) in [1,1,2,2,0,0].into_iter().enumerate() {
-        let mut q=at;
-        q[axis]+=if face%2==0 {-1} else {1};
-        if (0..clip.span[axis]).contains(&q[axis]) {
-            let id=clip.data[crate::blueprint::index(clip.span,q)] as usize;
-            if id>0 && (full[id-1] || glass==Some(id)) {mask|=1<<face;}
-        }
-    }
-    mask
+#[cfg(test)]
+fn hidden_by_neighbours(clip:&Blueprint,full:&[bool],at:Pos,glass:Option<usize>)->u8 {
+    let shapes:Vec<_>=full.iter().enumerate().map(|(i,&opaque)|if opaque {Shape::Full}
+        else if glass==Some(i+1){Shape::Glass}else{Shape::Other}).collect();
+    Geometry{clip,shapes:&shapes,guide:None,faces:true}.test_mask(at)
 }
 
-pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint,
-               pose:crate::scene::Pose,guide:Option<&View>)->Prepared {
+pub fn prepare(host:&dyn mod_api::ClientHost,clip:&Blueprint,pose:crate::scene::Pose,
+               pinned:bool,faces:bool,previous:Option<Prepared>)->Prepared {
     use mod_api::{HostBlockStates,Identifier};
-    let mut out=Prepared{pose,error:None,approximate:0,interior:0,batches:Vec::new(),details:Vec::new(),detailed_blocks:0,detail_instances:0,actors:vec![],sampled:0};
+    let map=Mapping::new(pose,pinned);
+    let mut out=Prepared{pose,error:None,map,faces,shapes:vec![],styles:vec![],grid:None,slice:None,batches:vec![],actors:vec![]};
     let oriented;
-    let clip=if let Some(view)=guide {view.clip.as_ref()} else if pose.turn==0 && !pose.mirrored {
-        // File imports and world copies already carry canonical states.
-        source
-    }else{
-        oriented=match crate::clipboard::oriented(host,source,pose) {
-            Ok(clip)=>clip,
+    let rotated=!pinned && (pose.turn!=0 || pose.mirrored);
+    let palette=if rotated {
+        // Keep source indices stable. Never allocate a second volume just to
+        // show a gizmo turn. Placement still uses the strict server resolver.
+        oriented=match crate::clipboard::resolve_preview(host,clip,pose).and_then(|states|states.into_iter()
+            .map(|s|host.block_state_string(s).ok_or_else(||"No se pudo recuperar un estado.".to_owned()))
+            .collect::<Result<Vec<_>,_>>()) {
+            Ok(names)=>names,
             Err(e)=>{out.error=Some(e);return out;}
         };
         &oriented
-    };
+    }else{&clip.palette};
     let facts=host.block_states();
     let assets=host.render_assets();
     let lookup=|path:&str|Identifier::parse(path).map(|id|assets.model(&id).ok()).unwrap_or(None);
-    let mut full=Vec::new();
-    let mut glass=Vec::new();
-    let mut styles=Vec::new();
     let mut groups=std::collections::HashMap::new();
-    let mut detail_groups=std::collections::HashMap::new();
-    for name in &clip.palette {
+    for name in palette {
         let state=host.block_state_id(name);
         // Resolve every required part together. If one is missing, keep
         // the original fallback and report an approximate representation.
@@ -413,88 +466,46 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
                 .and_then(|v|facts.map_color_rgba(v*4+2))
                 .map(|[r,g,b,_]|u32::from_be_bytes([255,r,g,b])).unwrap_or(0xffde82ff)
         } else {0xffff_ffff};
-        let details=multipart.as_ref().map(|parts|parts.iter().skip(1).map(|(id,model,turn)|
-            (detail_group(id.clone(),*model,&mut detail_groups,&mut out.details),*turn)).collect::<Vec<_>>())
-            .unwrap_or_default();
         let approx=proxy || (requested.is_some() && multipart.is_none()) || name.contains("shape=inner")
             || name.contains("shape=outer") || name.contains("_trapdoor[")
             || name.contains("waterlogged=true") || name.contains("snowy=true");
         // Multiple orientations of one material share a draw submission.
-        let group=*groups.entry(if proxy {None}else{path}).or_insert_with(||{
-            let index=out.batches.len();
-            out.batches.push((handle,Vec::new()));
-            index
-        });
-        styles.push((proxy,approx,color,group,primary_turn,details));
-        full.push(state.and_then(|s|facts.is_solid_render(s)).unwrap_or(false));
-        glass.push(!proxy && (name=="minecraft:glass" || name=="minecraft:tinted_glass" || name.ends_with("_stained_glass")));
+        let group=detail_group(if proxy {String::new()}else{path.unwrap_or_default()},handle,&mut groups,&mut out.batches);
+        let mut copy=ModelInstance::at([0.;3],if proxy {0xffff_ffff}else{color})
+            .with_color(if proxy {color}else{0xffff_ffff});
+        if !proxy {orient_model(&mut copy,name);}
+        let primary=Part::new(group,copy,primary_turn,map);
+        let details=multipart.as_ref().map(|parts|parts.iter().skip(1).map(|(id,model,turn)|
+            Part::new(detail_group(id.clone(),*model,&mut groups,&mut out.batches),copy,*turn,map)).collect())
+            .unwrap_or_default();
+        out.styles.push(Style{primary,details,approximate:approx});
+        let glass=name=="minecraft:glass" || name=="minecraft:tinted_glass" || name.ends_with("_stained_glass");
+        out.shapes.push(if proxy {Shape::Other}else if glass {Shape::Glass}
+            else if state.and_then(|s|facts.is_solid_render(s))==Some(true) {Shape::Full}else{Shape::Other});
     }
-    if guide.is_none() {
+    if !pinned {
         use crate::blueprint::Decoration;
-        out.actors=clip.actors.iter().take(128).map(|a|{
+        for actor in clip.actors.iter().take(128) {
+            let transformed;
+            let a=if rotated {
+                transformed=match actor.transform(crate::scene::Pose{min:[0;3],..pose}) {
+                    Ok(value)=>value,Err(e)=>{out.error=Some(e.into());return out;}
+                };
+                &transformed
+            }else{actor};
             let face=match &a.detail {
                 Some(Decoration::Painting{facing,..})=>Some([3,4,2,5][usize::from(*facing)]),
                 Some(Decoration::Frame{facing,..})=>Some(usize::from(*facing)),
                 _=>None,
             };
-            (a.pos,face)
-        }).collect();
-    }
-    // A view has a shared 16384 instance budget. Deterministic reservoir
-    // sampling covers all faces and materials, even the last rows of a plan.
-    let mut visible=0usize;
-    let mut sample=Vec::new();
-    for i in guide.map_or(0..clip.data.len(),View::range) {
-        let id=clip.data[i];
-        if id==0 || guide.is_some_and(|g|g.marks[i]==Mark::Outside) {continue;}
-        let m=usize::from(id)-1;
-        let pos=crate::blueprint::local(clip.span,i);
-        if styles[m].1 {out.approximate+=1;}
-        // A neighbour may disappear as the player builds. Keep all faces
-        // available in the guide, including the top of an isolated slice.
-        let mask=if guide.is_some(){0}
-            else if glass[m]{hidden_by_neighbours(clip,&full,pos,Some(m+1))}
-            else if full[m]{occluded(clip,&full,pos)}else{0};
-        if mask==0x3f {out.interior+=1;continue;}
-        visible+=1;
-        let slot=sample_slot(visible);
-        if slot<sample.len(){sample[slot]=(pos,m,mask);}
-        else if sample.len()<16384 {sample.push((pos,m,mask));}
-    }
-    out.sampled=visible-sample.len();
-    // Reserve the primary sample first. Add complete windows only in spare slots.
-    let detail_limit=16384-sample.len();
-    for (pos,m,mask) in sample {
-        let (proxy,approx,color,group,primary_turn,details)=&styles[m];
-        let mut copy=ModelInstance::at(pos.map(f64::from),if *proxy {0xffff_ffff} else {*color})
-            .with_color(if *proxy {*color} else {0xffff_ffff});
-        if !*proxy {orient_model(&mut copy,&clip.palette[m]);}
-        let mut primary=copy;
-        rotate_y(&mut primary,*primary_turn);
-        primary.hidden_faces=local_hidden(mask,&primary.transform);
-        out.batches[*group].1.push(primary);
-        if !details.is_empty() {
-            if out.detail_instances+details.len()<=detail_limit {
-                for &(index,turn) in details {
-                    let mut part=copy;
-                    rotate_y(&mut part,turn);
-                    part.hidden_faces=local_hidden(mask,&part.transform);
-                    out.details[index].1.push(part);
-                }
-                out.detail_instances+=details.len();
-                out.detailed_blocks+=1;
-            } else if !*approx {out.approximate+=1;}
+            out.actors.push((a.pos,face));
         }
     }
+    if let Some(old)=previous.filter(|v|v.faces==faces && v.shapes==out.shapes && v.pose.span==pose.span) {
+        out.grid=old.grid;
+        out.slice=old.slice;
+    }
     out
-}
-
-fn sample_slot(n:usize)->usize {
-    if n<=16384{return n-1;}
-    let mut x=n as u32;
-    x=(x^(x>>16)).wrapping_mul(0x7feb352d);
-    x=(x^(x>>15)).wrapping_mul(0x846ca68b);
-    ((x^(x>>16)) as usize)%n
 }
 
 const CONFLICT_LIMIT:usize=96;
@@ -534,82 +545,90 @@ fn conflict_dist(min:V,eye:V,pos:Pos)->f64 {
     rel.iter().map(|v|v*v).sum()
 }
 
-fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:bool,
-         guide:Option<&View>,mut conflicts:Option<&mut Conflicts>,opacity:Opacity) {
-    // Reuse the same allocation across materials and frames. Rebuild from
-    // immutable local positions so moving the camera cannot accumulate bias.
-    batch.clear();
-    batch.extend_from_slice(local);
-    if let Some(g)=guide {
-        batch.retain_mut(|m|{
-            let pos=m.origin.map(|n|n as i32);
-            match g.mark(pos) {
-                Mark::Done|Mark::Outside=>false,
-                mark @ (Mark::Unknown|Mark::Missing)=>{
-                    let alpha=if mark==Mark::Missing {GUIDE_MISSING_ALPHA}else{GUIDE_UNKNOWN_ALPHA};
-                    m.color=opacity.color(m.color,alpha);
-                    true
-                }
-                _=>{
-                    let world=std::array::from_fn(|a|min[a] as i32+pos[a]);
-                    if let Some(c)=conflicts.as_deref_mut() {
-                        c.mark(world,conflict_dist(min,eye,pos));
-                    }
-                    m.color=(m.color&0x00ff_ffff)|(GUIDE_WRONG_ALPHA<<24);
-                    true
-                }
-            }
-        });
-    }
-    for instance in batch {
-        for axis in 0..3 {instance.origin[axis]+=min[axis];}
-        if !solid && guide.is_none() {instance.color=opacity.color(instance.color,GHOST>>24);}
-        offset_model(instance,eye);
+fn color_for(color:u32,solid:bool,mark:Option<Mark>,opacity:Opacity)->u32 {
+    if solid {return color;}
+    match mark {
+        None=>opacity.color(color,GHOST>>24),
+        Some(Mark::Unknown)=>opacity.color(color,GUIDE_UNKNOWN_ALPHA),
+        Some(Mark::Missing)=>opacity.color(color,GUIDE_MISSING_ALPHA),
+        Some(_)=>(color&0x00ff_ffff)|(GUIDE_WRONG_ALPHA<<24),
     }
 }
 
-fn blueprint(draw:&mut dyn WorldDrawContext,scene:&Scene,view:&Prepared,mode:Mode,eye:V,r:&mut Report,
-             batch:&mut Vec<ModelInstance>,guide:Option<&View>,lines:&mut Vec<WorldLine>,opacity:Opacity) {
-    r.approximate=view.approximate;
-    r.incompatible=view.error.is_some();
-    r.interior=view.interior;
-    r.copies=view.interior;
-    r.sampled=view.sampled;
+fn origin(pos:Pos,min:V,eye:V,mark:Option<Mark>,conflicts:Option<&mut Conflicts>)->V {
+    let world=std::array::from_fn(|a|min[a]+f64::from(pos[a]));
+    if mark.is_some_and(Mark::conflict) && let Some(c)=conflicts {
+        c.mark(world.map(|v|v as i32),conflict_dist(min,eye,pos));
+    }
+    towards_camera(world,eye,GHOST_LAYER)
+}
+
+#[derive(Default)]
+pub struct Scratch {
+    picks:Vec<(Pos,usize,u8)>,
+    demo:Vec<ModelInstance>,
+    lines:Vec<WorldLine>, quads:Vec<WorldQuad>, conflicts:Conflicts,
+}
+
+fn blueprint(draw:&mut dyn WorldDrawContext,view:&mut Prepared,clip:&Blueprint,camera:Camera,r:&mut Report,
+             scratch:&mut Scratch,guide:Option<&View>,opacity:Opacity) {
+    if view.error.is_some(){r.incompatible=true;return;}
     let usage=draw.usage();
     let remaining=usage.instances_capacity.saturating_sub(usage.instances_used) as usize;
-    let total:usize=view.batches.iter().map(|g|g.1.len()).sum();
-    if remaining==0 && total!=0 {r.incompatible=true;return;}
-    let mut seen=0usize;
-    let mut conflicts=Conflicts::default();
-    for (handle,block_set) in &view.batches {
-        if block_set.is_empty(){continue;}
-        let start=seen;
-        seen+=block_set.len();
-        let keep=if remaining>=total {block_set.len()} else {seen*remaining/total-start*remaining/total};
-        r.sampled+=block_set.len()-keep;
-        if keep==0 {continue;}
-        stage(batch,&block_set[..keep],scene.min,eye,mode==Mode::Solid,guide,Some(&mut conflicts),opacity);
-        if batch.is_empty(){continue;}
-        if draw.draw_model_instances(*handle,batch).is_ok() {r.copies+=batch.len();}
-        else {r.incompatible=true;}
+    let layer=guide.and_then(|g|g.layer).filter(|_|clip.span[1]>1);
+    let slot=if layer.is_some(){&mut view.slice}else{&mut view.grid};
+    if slot.as_ref().is_some_and(|grid|grid.layer()!=layer){*slot=None;}
+    let grid=slot.get_or_insert_with(||Grid::new(clip.span,layer,SIDE));
+    let geo=Geometry{clip,shapes:&view.shapes,guide,faces:view.faces};
+    let picks=&mut scratch.picks;
+    picks.clear();
+    let stats=grid.visit(&geo,view.map,camera,remaining,|p,i,mask|picks.push((p,i,mask)));
+    r.pending=stats.pending;
+    r.excluded=stats.outside+stats.back;
+    r.culled_sections=stats.culled;
+    r.interior=stats.interior;
+    r.copies=stats.interior;
+    r.sampled=stats.sampled;
+    if remaining==0 && stats.sampled>0 {r.incompatible=true;return;}
+    let conflicts=&mut scratch.conflicts;
+    conflicts.nearest.clear();
+    conflicts.hidden=0;
+    let mut spare=remaining-picks.len();
+    for (_,batch) in &mut view.batches {batch.clear();}
+    for &(pos,i,mask) in picks.iter(){
+        let style=&view.styles[usize::from(clip.data[i])-1];
+        let mark=guide.map(|g|g.marks[i]);
+        let at=origin(pos,camera.min,camera.eye,mark,Some(conflicts));
+        let color=color_for(style.primary.model.color,camera.solid,mark,opacity);
+        let mut add=|part:&Part|{
+            let instance=part.instance(at,mask,color);
+            r.masked+=instance.hidden_faces.count_ones() as usize;
+            view.batches[part.group].1.push(instance);
+        };
+        add(&style.primary);
+        r.approximate+=usize::from(style.approximate || style.details.len()>spare);
+        if style.details.len()<=spare {
+            spare-=style.details.len();
+            for part in &style.details {add(part);}
+        }
     }
     conflicts.limit(usage.line_capacity.saturating_sub(usage.lines) as usize);
-    conflicts.draw(lines);
+    conflicts.draw(&mut scratch.lines);
     r.conflicts_hidden=conflicts.hidden;
-    // Other mods share the same view. Never displace a primary block or
-    // duplicate its conflict markers to spend the budget on decoration.
-    if view.detailed_blocks==0 {return;}
-    if remaining.saturating_sub(total)<view.detail_instances {
-        r.approximate+=view.detailed_blocks;
-        return;
-    }
-    for (handle,parts) in &view.details {
-        if parts.is_empty(){continue;}
-        stage(batch,parts,scene.min,eye,mode==Mode::Solid,guide,None,opacity);
-        if !batch.is_empty() && draw.draw_model_instances(*handle,batch).is_err() {
-            r.approximate+=view.detailed_blocks;
-            break;
+    // Keep attached parts in the same model batches as primaries. The
+    // placement check counts cells exactly once, never attachment pieces.
+    let mut reserved=0;
+    for (handle,batch) in &mut view.batches {
+        reserved+=batch.capacity();
+        if !batch.is_empty() {
+            if draw.draw_model_instances(*handle,batch).is_err(){r.incompatible=true;}
+            else {r.batches+=1;r.instances+=batch.len();}
         }
+    }
+    if !r.incompatible {r.copies+=picks.len();}
+    // Bound high-water storage after visiting many disjoint material sets.
+    if reserved>usage.instances_capacity as usize*3 {
+        for (_,batch) in &mut view.batches {batch.shrink_to_fit();}
     }
 }
 
@@ -745,34 +764,43 @@ fn entity_marker(p:V,face:Option<usize>,lines:&mut Vec<WorldLine>) {
     }
 }
 
-pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>, eye:V, view:Option<&Prepared>, scratch:&mut Vec<ModelInstance>,guide:Option<&View>,opacity:Opacity)->Report {
+pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>,
+                  eye:V,frustum:Option<Frustum>,mut view:Option<(&mut Prepared,&Blueprint)>, scratch:&mut Scratch,
+                  guide:Option<&View>,settings:Settings)->Report {
     let mut report=Report::default();
-    let mut lines=Vec::new();
+    scratch.lines.clear();
+    scratch.quads.clear();
+    let solid=settings.solid_for(mode,guide.is_some());
     if mode.models() {
-        if let Some(v)=view {blueprint(draw,scene,v,mode,eye,&mut report,scratch,guide,&mut lines,opacity);}
-        else {arch(draw,scene,palette,mode,eye,&mut report,opacity);}
+        if let Some((v,clip))=view.as_mut() {
+            blueprint(draw,v,clip,Camera{eye,min:scene.min,frustum,solid},&mut report,scratch,guide,settings.opacity);
+        }else {arch(draw,scene,palette,solid,eye,&mut report,settings,&mut scratch.demo);}
     }
-    let mut quads=Vec::new();
-    if let Some(view)=view {
+    let (lines,quads)=(&mut scratch.lines,&mut scratch.quads);
+    if let Some((view,_))=view {
         for &(point,face) in &view.actors {
             let p:V=std::array::from_fn(|i|scene.min[i]+point[i]);
-            entity_marker(p,face,&mut lines);
+            entity_marker(p,face,lines);
         }
     }
-    if mode.faces() { surfaces(scene,&mut quads); }
-    if mode.edges() { borders(scene,&mut lines); }
-    offset_selection(&mut lines,&mut quads,eye);
-    if let Some(pos)=blocked {obstruction(pos,&mut lines);}
+    if mode.faces() && (mode==Mode::Faces || !solid) { surfaces(scene,quads); }
+    if mode.edges() { borders(scene,lines); }
+    offset_selection(lines,quads,eye);
+    if let Some(pos)=blocked {obstruction(pos,lines);}
     if let Some(g)=guide {
         if let Some(i)=g.selected {
             let local=crate::blueprint::local(g.clip.span,i);
-            outline(std::array::from_fn(|a|scene.min[a] as i32+local[a]),0xffffcd68,&mut lines);
+            let start=lines.len();
+            outline(std::array::from_fn(|a|scene.min[a] as i32+local[a]),0xffffcd68,lines);
+            // The explicitly selected error must remain locatable even
+            // behind a wall of solid preview blocks.
+            if solid {for line in &mut lines[start..] {line.depth=HANDLES;}}
         }
     }
-    if let Mode::Rings(only)=mode {rings(scene,only,&mut lines);}
-    else if mode.axes() {arrows(scene,&mut lines,&mut quads);}
+    if let Mode::Rings(only)=mode {rings(scene,only,lines);}
+    else if mode.axes() {arrows(scene,lines,quads);}
     if !quads.is_empty() {
-        if draw.quads(&quads).is_ok() {report.quads=quads.len();}
+        if draw.quads(quads).is_ok() {report.quads=quads.len();}
         else {report.faces_error=true;}
     }
     if !lines.is_empty() {
@@ -784,7 +812,7 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
             lines.drain(..lines.len()-free);
             report.lines_error=true;
         }
-        if draw.lines(&lines).is_ok() {report.lines=lines.len();}
+        if draw.lines(lines).is_ok() {report.lines=lines.len();}
         else {report.lines_error=true;}
     }
     if mode.axes() {
@@ -806,6 +834,22 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Drive the same template, mark and depth logic as the model batcher
+    // with standalone instances, without constructing opaque SDK handles.
+    fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:bool,
+             guide:Option<&View>,mut conflicts:Option<&mut Conflicts>,opacity:Opacity) {
+        let map=Mapping::new(crate::scene::Pose::new([0;3],0,false).unwrap(),false);
+        batch.clear();
+        let Some(first)=local.first() else {return;};
+        let part=Part::new(0,*first,0,map);
+        for &copy in local {
+            let pos=copy.origin.map(|n|n as i32);
+            let mark=guide.map(|g|g.mark(pos));
+            if matches!(mark,Some(Mark::Done|Mark::Outside)){continue;}
+            let at=origin(pos,min,eye,mark,conflicts.as_deref_mut());
+            batch.push(part.instance(at,0,color_for(copy.color,solid,mark,opacity)));
+        }
+    }
     use crate::scene::Ray;
     fn fixture()->Scene {
         Scene::in_front(Ray::new([0.,65.,0.],[0.,0.,-1.]).unwrap())

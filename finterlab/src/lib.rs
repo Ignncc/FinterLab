@@ -71,15 +71,15 @@ struct State {
     guide:Option<survival::Guide>,
     keys:shortcuts::Keyboard,
     capture:Option<clipboard::Capture>,
-    scratch:Vec<mod_api::ModelInstance>,
+    scratch:render::Scratch,
     palette: Palette,
-    opacity:render::Opacity,
+    rendering:render::Settings,
     corners:[Option<Pos>;2],
     clip:Option<Arc<blueprint::Blueprint>>,
     demo:bool,
     overlay_disabled:bool,
     clip_name:String,
-    preview:Option<Arc<render::Prepared>>,
+    preview:Option<render::Prepared>,
     scene: Option<Scene>,
     mode: Option<Mode>,
     report: Report,
@@ -104,6 +104,7 @@ impl State {
         self.capture=None;
         self.mode=None;
         self.preview=None;
+        self.scratch=Default::default();
         self.corners=[None,None];
         self.scene=None;
         self.report=Report::default();
@@ -113,7 +114,8 @@ impl State {
         if self.survival || self.guide.is_some(){return Err(self.lang.text("La guía es solo visual.","The guide is visual only.").into());}
         let pose=if matches!(op,Operation::Place|Operation::Check) {
             if let Some(e)=self.preview.as_ref().and_then(|v|v.error.clone()) {return Err(e);}
-            let valid=self.mode.is_some_and(Mode::models) && self.report.copies+self.report.sampled==self.expected() && !self.report.incompatible
+            if self.report.pending>0 {return Err(self.lang.text("Espera a que se prepare la vista previa.","Wait for the preview to finish preparing.").into());}
+            let valid=self.mode.is_some_and(Mode::models) && self.report.accounted()==self.expected() && !self.report.incompatible
                 && !self.report.no_camera && self.report.frames>0;
             let snapshot=self.scene.filter(|s|valid && !s.dragging()).and_then(|s|s.pose())
                 .ok_or(self.lang.text("Usa /flab all y suelta el control cuando veas el plano completo.",
@@ -157,6 +159,8 @@ impl State {
                     let note=g.view.clip.cargo_notice(lang);
                     if !note.is_empty(){status.push_str(&format!(" · {note}"));}
                     if g.view.clip.omitted>0 {status.push_str(&format!(" · {} {}",g.view.clip.omitted,lang.text("entidades omitidas","entities skipped")));}
+                    status.push_str(" · ");
+                    status.push_str(&self.report.metrics(lang));
                     return status;
                 }
                 let Some(mode)=self.mode else {return lang.text("Sin vista previa. Usa /flab all.","No preview. Use /flab all.").into()};
@@ -453,7 +457,7 @@ impl Hooks for FinterLab {
     }
 
     fn client_tick_pre(&self,host:&mut dyn ClientHost,_:&mut ClientTickPreEvent) {
-        self.state().opacity=render::Opacity::from_setting(host.setting_f64("ghost_strength"));
+        self.state().rendering.opacity=render::Opacity::from_setting(host.setting_f64("ghost_strength"));
         self.tick_resume(host);
         self.tick_guide(host);
         self.tick_library(host);
@@ -559,8 +563,8 @@ impl Hooks for FinterLab {
             state.mode
         };
         let Some(mode)=mode else {return};
-        let ray=host.camera().and_then(|cam|Ray::from_view(event.view.camera,&cam.view));
-        let Some(ray)=ray else {
+        let camera=host.camera();
+        let Some(ray)=camera.as_ref().and_then(|cam|Ray::from_view(event.view.camera,&cam.view)) else {
             let mut state=self.state();
             if let Some(s)=state.scene.as_mut(){s.release();}
             state.keys.suspend();
@@ -569,7 +573,7 @@ impl Hooks for FinterLab {
         };
         let interactive=mode.axes() && playing;
         // No host calls while the state mutex is held.
-        let (scene,palette,frames,blocked,clip,cache,serial,mut scratch,guide,opacity)={
+        let (scene,palette,frames,blocked,clip,mut cache,serial,mut scratch,guide,settings)={
             let mut state=self.state();
             let clip=state.active().cloned();
             let scene=state.scene.get_or_insert_with(||match &clip {
@@ -580,23 +584,27 @@ impl Hooks for FinterLab {
             else if let Mode::Rings(only)=mode {scene.track_rings(ray,only);}
             else {scene.track(ray);}
             let snapshot=*scene;
-            if before!=snapshot.pose() {state.invalidate();}
-            (snapshot,state.palette,state.report.frames,state.blocked,clip,state.preview.clone(),state.serial,std::mem::take(&mut state.scratch),state.guide.as_ref().map(|g|g.view.clone()),state.opacity)
+            if before!=snapshot.pose() {state.invalidate();state.report=Report::default();}
+            (snapshot,state.palette,state.report.frames,state.blocked,clip,state.preview.take(),state.serial,std::mem::take(&mut state.scratch),state.guide.as_ref().map(|g|g.view.clone()),state.rendering)
         };
         let source=guide.as_ref().map(|g|g.clip.as_ref()).or(clip.as_deref());
         let view=if let Some(source)=source.filter(|_|mode.models()) {
             let Some(pose)=scene.pose() else {self.state().report=Report::default();return;};
-            Some(cache.filter(|v|v.matches(pose)).unwrap_or_else(||
-                Arc::new(render::prepare(host,source,pose,guide.as_ref()))))
+            if cache.as_ref().is_none_or(|v|!v.matches(pose) || v.faces!=settings.faces) {
+                cache=Some(render::prepare(host,source,pose,guide.is_some(),settings.faces,cache));
+            }
+            cache.as_mut().map(|v|(v,source))
         } else {None};
-        let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette,blocked,ray.eye,view.as_deref(),&mut scratch,guide.as_ref(),opacity);
+        let frustum=camera.filter(|c|settings.frustum && c.position==event.view.camera)
+            .and_then(|c|sections::Frustum::new(&c.view,&c.projection));
+        let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette,blocked,ray.eye,frustum,view,&mut scratch,guide.as_ref(),settings);
         next.frames=frames.saturating_add(1);
         let mut state=self.state();
-        state.scratch=scratch;
         if state.serial==serial {
+            state.scratch=scratch;
             if let Some(g)=state.guide.as_mut() {g.eye=Some(ray.eye);}
             state.report=next;
-            state.preview=view;
+            state.preview=cache;
         }
     }
 
@@ -619,6 +627,8 @@ impl Hooks for FinterLab {
         let line=if report.failed() {
             color=0xffffa679;
             lang.text("FinterLab  ·  Revisa /flab status","FinterLab  ·  Check /flab status").to_owned()
+        } else if report.pending>0 {
+            format!("FinterLab · {} · {}",lang.text("Preparando secciones","Preparing sections"),report.pending)
         } else if let Some(scene)=scene {
             let [w,h,d]=scene.size();
             let suffix=if mode==Mode::Selection {
@@ -643,7 +653,7 @@ impl Hooks for FinterLab {
                     format!("{}  {}  ·  {release}",AXES[axis],scene.min[axis])
                 } else {format!("{}  ·  {}",AXES[axis],lang.text("Arrastra con botón central","Drag with middle button"))}
             } else if mode.models() {
-                format!("{}  ·  {}/{} {}",mode.label(lang),report.copies,expected,lang.text("bloques","blocks"))
+                format!("{}  ·  {}/{} {}",mode.label(lang),report.copies+report.excluded,expected,lang.text("bloques","blocks"))
             } else {mode.label(lang).to_string()};
             let suffix=if report.sampled>0 {reduced()}else{suffix};
             let suffix=if actors+omitted>0 {format!("{suffix} · {}",entities())}else{suffix};
