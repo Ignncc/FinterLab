@@ -1,7 +1,7 @@
 //! Client adapter for the survival planner. Reads loaded blocks and the local
 //! inventory only. This module never constructs or submits a server operation.
 use crate::{FinterLab,State,clipboard,scene::{Mode,Operation},survival::{self,Guide,Inventory,Mark}};
-use mod_api::{ClientHost,GameMode,Host,HostBlockStates,DrawContext};
+use mod_api::{ClientHost,GameMode,DrawContext};
 use std::{collections::HashMap,sync::Arc};
 
 pub fn mode(host:&dyn ClientHost)->Option<GameMode>{

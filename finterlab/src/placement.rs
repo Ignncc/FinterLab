@@ -42,6 +42,7 @@ pub trait World<S,M=()> {
     fn air(&self, state:S) -> bool;
     fn spawn(&mut self,_:&Actor)->Option<u128>{None}
     fn remove(&mut self,_:u128)->bool{false}
+    fn remove_actor(&mut self,id:u128,_:&Actor)->bool{self.remove(id)}
 }
 
 #[derive(Clone, Copy)]
@@ -276,7 +277,7 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                         self.cursor+=1;
                         if a.clipped {continue;}
                         if self.op==Operation::Undo {
-                            if !a.uuid.take().is_some_and(|uuid|w.remove(uuid)) {self.actor_skipped+=1;continue;}
+                            if !a.uuid.take().is_some_and(|uuid|w.remove_actor(uuid,&a.spec)) {self.actor_skipped+=1;continue;}
                         }else{
                             let Some(uuid)=w.spawn(&a.spec) else {self.actor_skipped+=1;continue;};
                             a.uuid=Some(uuid);

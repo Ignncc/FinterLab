@@ -16,6 +16,11 @@ const PLACED:i32=10;
 const READY:i32=11;
 const OBSTACLE:i32=20;
 const FRAGMENT:i32=30;
+const HANGING:i32=40;
+const HANGING_RESULT:i32=41;
+// A validated decoration occupies fewer than 400 bytes on the clipboard wire.
+pub const HANGING_BATCH:usize=24;
+static CAPTURE_SERIAL:Mutex<i64>=Mutex::new(0);
 const CHUNK:usize=12_000;
 const BUDGET:usize=4096;
 const MAX_PLAN:usize=crate::resume_data::MAX;
@@ -49,11 +54,16 @@ static UP:Mutex<Option<ToServer<Packet>>>=Mutex::new(None);
 static DOWN:Mutex<Option<ToClient<Packet>>>=Mutex::new(None);
 
 pub fn register(r:&mut dyn Registrar, state:Arc<Mutex<State>>) {
-    let (up,down)=r.payload_handlers().registrar("7").optional().play_bidirectional_typed(
+    let (up,down)=r.payload_handlers().registrar("8").optional().play_bidirectional_typed(
         PayloadId("finterlab:arch".into()), receive,
         move |packet:Packet,cx:&mut dyn IPayloadContext|{
             let Ok(host)=cx.client_host() else {return Ok(());};
             if dimension(host).as_deref()!=Some(packet.dimension.as_str()) {return Ok(());}
+            if packet.code==HANGING_RESULT {
+                let mut view=state.lock().unwrap_or_else(|e|e.into_inner());
+                if let Some(job)=&mut view.capture {job.receive(packet.serial,&packet.data);}
+                return Ok(());
+            }
             let Some(base)=packet.pose() else {return Ok(());};
             let mut view=state.lock().unwrap_or_else(|e|e.into_inner());
             let pose=view.active().map_or(base,|c|base.with_span(c.span));
@@ -110,6 +120,73 @@ pub fn request(host:&mut dyn ClientHost, op:Operation, pose:Option<Pose>, serial
 fn send(host:&mut dyn ClientHost,p:&Packet)->Result<(),String>{
     let up=UP.lock().unwrap_or_else(|e|e.into_inner()).clone().ok_or("Canal no disponible.")?;
     up.send(host,p).map(drop).map_err(|e|format!("No se pudo enviar el plano ({e:?})."))
+}
+pub fn request_hanging(host:&mut dyn ClientHost,min:Pos,ids:&[u128])->Result<i64,String>{
+    let dimension=dimension(host).ok_or("No hay mundo local.")?;
+    let mut next=CAPTURE_SERIAL.lock().unwrap_or_else(|e|e.into_inner());
+    *next=next.wrapping_add(1);
+    let serial=*next;
+    drop(next);
+    let [x,y,z]=min;
+    let data=ids.iter().flat_map(|id|id.to_le_bytes()).collect();
+    send(host,&Packet{code:HANGING,serial,dimension,x,y,z,turn:0,mirrored:false,overlay:false,data})?;
+    Ok(serial)
+}
+
+fn hanging_detail(kind:&str,nbt:&Compound,min:Pos)->Option<crate::blueprint::Decoration>{
+    use crate::blueprint::Decoration;
+    use mod_api::Tag;
+    let Tag::IntArray(p)=nbt.get(&"block_pos".into())? else{return None};
+    let &[x,y,z]=p.as_slice() else{return None};
+    let anchor=[x.checked_sub(min[0])?,y.checked_sub(min[1])?,z.checked_sub(min[2])?];
+    let byte=|k:&str|match nbt.get(&k.into())? {
+        Tag::Byte(v)=>u8::try_from(*v).ok(),Tag::Int(v)=>u8::try_from(*v).ok(),_=>None
+    };
+    match kind {
+        "minecraft:painting"=>{
+            let Tag::String(v)=nbt.get(&"variant".into())? else{return None};
+            Some(Decoration::Painting{anchor,facing:byte("facing")?,variant:v.to_string_lossy()})
+        }
+        "minecraft:item_frame"|"minecraft:glow_item_frame"=>{
+            let item=match nbt.get(&"Item".into()) {
+                None=>None,
+                Some(Tag::Compound(m)) if m.is_empty()=>None,
+                Some(Tag::Compound(m))=>{
+                    let Tag::String(id)=m.get(&"id".into())? else{return None};
+                    if !m.iter().all(|(k,v)|match (k.to_string_lossy().as_str(),v) {
+                        ("id",_)|("count",Tag::Int(1))|("Count",Tag::Byte(1))=>true,
+                        ("components",Tag::Compound(c))=>c.is_empty(),_=>false
+                    }){return None;}
+                    Some(id.to_string_lossy())
+                }
+                _=>return None,
+            };
+            Some(Decoration::Frame{anchor,facing:byte("Facing")?,rotation:byte("ItemRotation").unwrap_or(0),item})
+        }
+        _=>None,
+    }
+}
+fn capture_hanging(host:&mut dyn ServerHost,level:LevelRef,p:PlayerRef,mut packet:Packet) {
+    if packet.data.len()>HANGING_BATCH*16 || packet.data.len()%16!=0{return;}
+    let min=[packet.x,packet.y,packet.z];
+    let mut actors=Vec::new();
+    for raw in packet.data.chunks_exact(16) {
+        let Ok(id)=raw.try_into() else{continue};
+        let Some(e)=level.entity_by_uuid(host,mod_api::EntityUuid(u128::from_le_bytes(id))) else{continue};
+        if e.is_hanging(host)!=Some(true){continue;}
+        let Some(world)=e.position(host) else{continue};
+        let Some(kind)=e.kind(host).map(|k|k.id(host)) else{continue};
+        let Some(detail)=e.nbt(host).and_then(|nbt|hanging_detail(&kind,&nbt,min)) else{continue};
+        let pos=std::array::from_fn(|i|world[i]-f64::from(min[i]));
+        let flags=u8::from(e.is_invisible(host)==Some(true))<<5;
+        let actor=Actor{kind,pos,rot:e.rotation(host).unwrap_or_default(),flags,dye:None,pose:None,detail:Some(detail)};
+        if actor.valid([60_000_000;3]){actors.push(actor);}
+    }
+    packet.code=HANGING_RESULT;
+    packet.data.clear();
+    Blueprint::pack_actors(&mut packet.data,&actors);
+    let down=DOWN.lock().unwrap_or_else(|e|e.into_inner()).clone();
+    if let Some(token)=down {let _=token.send(host,p,&packet);}
 }
 pub fn reset_upload(){*UPLOAD.lock().unwrap_or_else(|e|e.into_inner())=None;}
 fn fragment(p:&Packet,at:usize)->Packet {
@@ -227,27 +304,7 @@ impl World<BlockState,Compound> for Level<'_> {
         if data.is_empty() || entity.merge_data(self.host,data).is_err() {return c.units();}
         let Some(actual)=entity.data(self.host) else{return c.units()};
         // A successful merge may still normalize or discard individual slots.
-        match c {
-            Cargo::Loot(id,seed)=>{
-                let table=actual.get(&"LootTable".into())==Some(&mod_api::Tag::String(id.as_str().into()));
-                let stored=actual.get(&"LootTableSeed".into());
-                usize::from(!table || !(stored==Some(&mod_api::Tag::Long(*seed)) || *seed==0 && stored.is_none()))
-            }
-            Cargo::Items(items)=>missing_stacks(&actual,items).max(omitted),
-            Cargo::Comparator(value)=>usize::from(
-                actual.get(&"OutputSignal".into())!=Some(&mod_api::Tag::Int(i32::from(*value)))),
-            Cargo::Crafter{disabled,items}=>{
-                let expected=mod_api::Tag::IntArray(disabled_slots(*disabled));
-                let missing=usize::from(actual.get(&"disabled_slots".into())!=Some(&expected));
-                (missing+missing_stacks(&actual,items)).max(omitted)
-            }
-            Cargo::Sign{front,back,waxed}=>{
-                let sides=[("front_text",front),("back_text",back)];
-                usize::from(sides.iter().any(|(key,side)|
-                    actual.get(&(*key).into())!=Some(&sign_data(side))) ||
-                    actual.get(&"is_waxed".into())!=Some(&mod_api::Tag::Byte(i8::from(*waxed))))
-            }
-        }
+        cargo_loss(c,&actual,omitted)
     }
     fn set(&mut self,p:Pos,state:BlockState)->bool {
         let flags=BlockUpdateFlags::CLIENTS | BlockUpdateFlags::KNOWN_SHAPE
@@ -258,14 +315,81 @@ impl World<BlockState,Compound> for Level<'_> {
         let id=self.host.summon(self.dimension,&a.kind,a.pos,spawn_data(a))?;
         let entity=self.host.entity(id)?;
         let uuid=entity.uuid(self.host);
-        if uuid.is_none(){let _=entity.discard(self.host);}
+        if uuid.is_none() || !cart_inventory(self.host,entity,a,false) {
+            let _=entity.discard(self.host);
+            return None;
+        }
         uuid
     }
-    fn remove(&mut self,id:u128)->bool{
+    fn remove_actor(&mut self,id:u128,a:&Actor)->bool{
         let Some(e)=self.level.entity_by_uuid(self.host,mod_api::EntityUuid(id)) else{return false;};
+        if matches!(a.detail,Some(crate::blueprint::Decoration::Minecart{..})) {
+            return cart_inventory(self.host,e,a,true);
+        }
         e.discard(self.host)
     }
     fn air(&self,state:BlockState)->bool {self.air.contains(&Some(state))}
+}
+
+// Discarding an occupied cart drops its items. Check every slot (including
+// empty ones) before extracting our own stacks; a failed edit aborts the
+// inventory transaction and the cart is excluded from redo.
+fn cart_inventory(host:&mut dyn ServerHost,entity:mod_api::EntityRef,a:&Actor,undo:bool)->bool {
+    use mod_api::{HostTransaction,ItemResource,ItemStack,ENTITY_ITEMS};
+    let Some(crate::blueprint::Decoration::Minecart{items,..})=&a.detail else{return !undo};
+    if !undo && items.is_empty(){return true;}
+    let Some(container)=entity.capability(host,&ENTITY_ITEMS,()) else{return false};
+    let size=usize::from(crate::blueprint::cart_slots(&a.kind));
+    if container.size(host)!=size {return false;}
+    host.transaction(|host,tx|{
+        let mut stacks=items.iter().peekable();
+        for slot in 0..size {
+            let amount=container.amount(host,slot);
+            if !stacks.peek().is_some_and(|s|usize::from(s.slot)==slot) {
+                if amount!=0{return Err(());}
+                continue;
+            }
+            let s=stacks.next().ok_or(())?;
+            let key=host.item_key(&mod_api::Identifier::parse(&s.id).map_err(|_|())?).ok_or(())?;
+            let count=u32::from(s.count);
+            if count>host.max_stack_size(key).ok_or(())? {return Err(());}
+            let resource=ItemResource::of(&ItemStack::of(key));
+            if undo {
+                if amount!=count || container.resource(host,slot).as_ref()!=Some(&resource) ||
+                    container.extract(host,tx,slot,&resource,count)!=count {return Err(());}
+            }else if amount!=0 || container.insert(host,tx,slot,&resource,count)!=count {return Err(());}
+        }
+        if stacks.next().is_some() || (undo && !entity.discard(host)){return Err(());}
+        Ok(())
+    }).is_ok()
+}
+
+fn cargo_loss(c:&Cargo,actual:&Compound,omitted:usize)->usize {
+        match c {
+            Cargo::NamedChest{name,contents}=>{
+                let missing=actual.get(&"CustomName".into())!=Some(&mod_api::Tag::String(name.as_str().into()));
+                usize::from(missing)+contents.as_deref().map_or(0,|c|cargo_loss(c,actual,omitted))
+            }
+            Cargo::Loot(id,seed)=>{
+                let table=actual.get(&"LootTable".into())==Some(&mod_api::Tag::String(id.as_str().into()));
+                let stored=actual.get(&"LootTableSeed".into());
+                usize::from(!table || !(stored==Some(&mod_api::Tag::Long(*seed)) || *seed==0 && stored.is_none()))
+            }
+            Cargo::Items(items)=>missing_stacks(actual,items).max(omitted),
+            Cargo::Comparator(value)=>usize::from(
+                actual.get(&"OutputSignal".into())!=Some(&mod_api::Tag::Int(i32::from(*value)))),
+            Cargo::Crafter{disabled,items}=>{
+                let expected=mod_api::Tag::IntArray(disabled_slots(*disabled));
+                let missing=usize::from(actual.get(&"disabled_slots".into())!=Some(&expected));
+                (missing+missing_stacks(actual,items)).max(omitted)
+            }
+            Cargo::Sign{front,back,waxed}=>{
+                let sides=[("front_text",front),("back_text",back)];
+                usize::from(sides.iter().any(|(key,side)|
+                    actual.get(&(*key).into())!=Some(&sign_data(side))) ||
+                    actual.get(&"is_waxed".into())!=Some(&mod_api::Tag::Byte(i8::from(*waxed))))
+            }
+        }
 }
 
 // Construct only whitelisted vanilla fields from validated portable data.
@@ -311,6 +435,10 @@ fn cargo_data(c:&Cargo,max:impl Fn(&str)->Option<u32>,exists:impl Fn(&str)->bool
     let mut data=Compound::new();
     let mut omitted=0;
     match c {
+        Cargo::NamedChest{name,contents}=>{
+            if let Some(contents)=contents {(data,omitted)=cargo_data(contents,max,exists);}
+            data.insert("CustomName".into(),Tag::String(name.as_str().into()));
+        }
         Cargo::Loot(id,seed)=>{
             if !exists(id){return (data,1);}
             data.insert("LootTable".into(),Tag::String(id.as_str().into()));
@@ -363,7 +491,7 @@ fn spawn_data(a:&Actor)->mod_api::Compound {
                 nbt.insert("Item".into(),Tag::Compound(it));
             }
         }
-        Some(Decoration::Minecart{name})=>if let Some(name)=name{nbt.insert("CustomName".into(),Tag::String(name.as_str().into()));},
+        Some(Decoration::Minecart{name,..})=>if let Some(name)=name{nbt.insert("CustomName".into(),Tag::String(name.as_str().into()));},
         None=>{}
     }
     nbt.insert("Rotation".into(),floats(&a.rot));
@@ -500,9 +628,10 @@ pub fn tick(host:&mut dyn ServerHost){
 fn receive(packet:Packet,cx:&mut dyn IPayloadContext)->Result<(),String>{
     let Ok(p)=cx.player() else{return Ok(())};
     let Ok(host)=cx.server_host() else{return Ok(())};
-    if let Err(e)=validate(host,p,&packet.dimension){
-        let _=p.tell(host,crate::line(e.into()));return Ok(());
-    }
+    let level=match validate(host,p,&packet.dimension){
+        Ok(level)=>level,Err(e)=>{let _=p.tell(host,crate::line(e.into()));return Ok(());}
+    };
+    if packet.code==HANGING {capture_hanging(host,level,p,packet);return Ok(());}
     let owner=p.uuid();
     let mut s=SESSION.lock().unwrap_or_else(|e|e.into_inner()).take()
         .filter(|s|s.owner==owner).unwrap_or_else(||Session{owner,history:Journal::default(),job:None,partial:None});
@@ -513,6 +642,28 @@ fn receive(packet:Packet,cx:&mut dyn IPayloadContext)->Result<(),String>{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn server_hanging_capture_only_transfers_relative_simple_data(){
+        use mod_api::Tag;
+        let mut data=Compound::new();
+        data.insert("block_pos".into(),Tag::IntArray(vec![-21,-5,30]));
+        data.insert("facing".into(),Tag::Byte(2));
+        data.insert("variant".into(),Tag::String("minecraft:kebab".into()));
+        let min=[-22,-6,28];
+        let painting=hanging_detail("minecraft:painting",&data,min).unwrap();
+        assert_eq!(painting,crate::blueprint::Decoration::Painting{anchor:[1,1,2],facing:2,variant:"minecraft:kebab".into()});
+        data.insert("Facing".into(),Tag::Byte(3));
+        data.insert("ItemRotation".into(),Tag::Byte(7));
+        let mut item=Compound::new();
+        item.insert("id".into(),Tag::String("minecraft:stone".into()));
+        data.insert("Item".into(),Tag::Compound(item.clone()));
+        let frame=hanging_detail("minecraft:glow_item_frame",&data,min).unwrap();
+        assert_eq!(frame,crate::blueprint::Decoration::Frame{anchor:[1,1,2],facing:3,rotation:7,item:Some("minecraft:stone".into())});
+        item.insert("components".into(),Tag::Int(1));
+        data.insert("Item".into(),Tag::Compound(item));
+        assert!(hanging_detail("minecraft:item_frame",&data,min).is_none());
+        assert!(hanging_detail("minecraft:painting",&data,[0,0,i32::MIN]).is_none());
+    }
     #[test]
     fn edits_are_singleplayer_creative_only() {
         for owner in [false,true] {for creative in [false,true] {for n in 0..=2 {

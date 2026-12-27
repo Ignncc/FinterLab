@@ -42,9 +42,9 @@ pub fn air(name:&str)->bool {
 pub enum Decoration {
     Painting {anchor:Pos,facing:u8,variant:String},
     Frame {anchor:Pos,facing:u8,rotation:u8,item:Option<String>},
-    Minecart {name:Option<String>},
+    Minecart {name:Option<String>,items:Vec<Stack>},
 }
-fn literal(v:&str)->bool {
+pub fn literal(v:&str)->bool {
     v.len()<=256 && !v.chars().any(char::is_control) && !v.trim_start().starts_with(['{','[','"'])
 }
 #[derive(Debug,Clone,PartialEq)]
@@ -87,7 +87,8 @@ impl Actor {
             (Some(Decoration::Painting{facing,variant,..}),"minecraft:painting")=>*facing<4 && resource(variant),
             (Some(Decoration::Frame{facing,rotation,item,..}),"minecraft:item_frame"|"minecraft:glow_item_frame")=>
                 *facing<6 && *rotation<8 && item.as_ref().is_none_or(|i|resource(i) && i!="minecraft:air"),
-            (Some(Decoration::Minecart{name}),"minecraft:hopper_minecart"|"minecraft:chest_minecart")=>name.as_ref().is_none_or(|n|literal(n)),
+            (Some(Decoration::Minecart{name,items}),"minecraft:hopper_minecart"|"minecraft:chest_minecart")=>
+                name.as_ref().is_none_or(|n|!n.is_empty() && literal(n)) && valid_items(items,cart_slots(&self.kind)),
             (None,k)=>!Self::needs_detail(k),
             _=>false,
         };
@@ -144,6 +145,7 @@ impl Actor {
 pub struct Stack {pub slot:u8,pub id:String,pub count:u8}
 #[derive(Debug,Clone,PartialEq,Eq)]
 pub enum Cargo {
+    NamedChest{name:String,contents:Option<Box<Cargo>>},
     Items(Vec<Stack>),Loot(String,i64),
     Comparator(u8),
     Crafter{disabled:u16,items:Vec<Stack>},
@@ -166,6 +168,10 @@ fn valid_items(v:&[Stack],n:u8)->bool{
         v.windows(2).all(|w|w[0].slot<w[1].slot)
 }
 pub type CargoMap=std::collections::BTreeMap<usize,Cargo>;
+
+pub fn cart_slots(kind:&str)->u8 {
+    match kind {"minecraft:chest_minecart"=>27,"minecraft:hopper_minecart"=>5,_=>0}
+}
 
 pub fn slots(state:&str)->u8 {
     match state.split('[').next().unwrap_or("").strip_prefix("minecraft:").unwrap_or("") {
@@ -194,6 +200,9 @@ impl Cargo {
         let n=slots(state);
         let block=state.split('[').next().unwrap_or("");
         match self {
+            Self::NamedChest{name,contents}=>matches!(block,"minecraft:chest"|"minecraft:trapped_chest") &&
+                !name.is_empty() && literal(name) && contents.as_deref().is_none_or(|c|
+                    matches!(c,Self::Items(_)|Self::Loot(..)) && c.valid(state)),
             Self::Loot(path,_)=>matches!(n,9|27) && !state.starts_with("minecraft:crafter")
                 && path.starts_with("minecraft:chests/") && resource(path),
             Self::Items(v)=>!v.is_empty() && valid_items(v,n),
@@ -204,7 +213,9 @@ impl Cargo {
                 front.valid() && back.valid(),
         }
     }
-    pub fn units(&self)->usize {match self {Self::Items(v)=>v.len(),Self::Crafter{items,..}=>items.len()+1,_=>1}}
+    pub fn units(&self)->usize {match self {
+        Self::NamedChest{contents,..}=>1+contents.as_deref().map_or(0,Self::units),
+        Self::Items(v)=>v.len(),Self::Crafter{items,..}=>items.len()+1,_=>1}}
 }
 
 fn pack_stacks(buf:&mut Vec<u8>,stacks:&[Stack]){
@@ -234,6 +245,15 @@ pub struct Blueprint {
     pub omitted:usize,
     pub cargo:CargoMap,
     pub ignored:usize,
+    pub skipped_blocks:usize,
+    pub skipped_regions:usize,
+    pub adjusted_states:usize,
+    pub first_unknown:Option<String>,
+}
+
+fn take<'a>(b:&mut &'a [u8],n:usize)->Result<&'a [u8],Error> {
+    let (front,rest)=b.split_at_checked(n).ok_or("Copia incompleta o no válida.")?;
+    *b=rest;Ok(front)
 }
 
 impl Blueprint {
@@ -259,7 +279,8 @@ impl Blueprint {
                 return Err("Estado de bloque no válido.");
             }
         }
-        Ok(Self{span,palette,data,count,actors,omitted,cargo:CargoMap::new(),ignored:0})
+        Ok(Self{span,palette,data,count,actors,omitted,cargo:CargoMap::new(),ignored:0,
+            skipped_blocks:0,skipped_regions:0,adjusted_states:0,first_unknown:None})
     }
 
     // Map external palette IDs only on first use. This also deduplicates
@@ -296,6 +317,37 @@ impl Blueprint {
             (id!=0).then(||(p.remap(local(self.span,i)),usize::from(id)-1))
         })
     }
+    // Import only: a missing registry entry is a hole, never a substitute block.
+    // Resolve each used state once, then compact the original grid in place.
+    pub fn resolve_import(&mut self,mut resolve:impl FnMut(&str)->Option<(String,bool)>)->Result<(),Error> {
+        let mut palette=Vec::new();
+        let mut ids=HashMap::new();
+        let mut map=vec![0];
+        for name in &self.palette {
+            let Some((state,adjusted))=resolve(name).filter(|(s,_)|!air(s) && s.len()<=NAME) else {
+                self.first_unknown.get_or_insert_with(||name.chars().take(48).collect());
+                map.push(0);
+                continue;
+            };
+            self.adjusted_states+=usize::from(adjusted);
+            let id=*ids.entry(state.clone()).or_insert_with(||{
+                palette.push(state);
+                palette.len() as Cell
+            });
+            map.push(id);
+        }
+        for (i,cell) in self.data.iter_mut().enumerate() {
+            if *cell==0 {continue;}
+            *cell=map[usize::from(*cell)];
+            if *cell==0 {
+                self.skipped_blocks+=1;
+                self.count-=1;
+                if let Some(c)=self.cargo.remove(&i){self.ignored+=c.units();}
+            }
+        }
+        self.palette=palette;
+        Ok(())
+    }
     pub fn oriented(&self,p:Pose,states:Vec<String>)->Result<Self,Error> {
         let mut local_pose=p.with_span(self.span);
         local_pose.min=[0;3];
@@ -305,6 +357,10 @@ impl Blueprint {
         for (pos,m) in self.cells(local_pose) {data[index(size,pos)]=(m+1) as Cell;}
         let mut out=Self::build(size,states,data,actors,self.omitted)?;
         out.ignored=self.ignored;
+        out.skipped_blocks=self.skipped_blocks;
+        out.skipped_regions=self.skipped_regions;
+        out.adjusted_states=self.adjusted_states;
+        out.first_unknown=self.first_unknown.clone();
         for (&i,cargo) in &self.cargo {
             let pos=local_pose.remap(local(self.span,i));
             out.cargo.insert(index(size,pos),self.facing_cargo(i,cargo,p.mirrored));
@@ -328,9 +384,14 @@ impl Blueprint {
         self.cargo.iter().map(|(&i,c)|(p.remap(local(self.span,i)),self.facing_cargo(i,c,p.mirrored))).collect()
     }
     pub fn cargo_notice(&self)->String {
-        if self.ignored==0 && self.cargo.is_empty(){return String::new();}
-        format!("{} bloques con datos · {} datos omitidos",self.cargo.len(),self.ignored)
-
+        let mut parts=Vec::new();
+        if self.skipped_regions>0 {parts.push(format!("{} regiones omitidas",self.skipped_regions));}
+        if self.skipped_blocks>0 {parts.push(format!("{} bloques omitidos",self.skipped_blocks));}
+        if self.ignored>0 {parts.push(format!("{} datos omitidos",self.ignored));}
+        if self.adjusted_states>0 {parts.push(format!("{} estados adaptados",self.adjusted_states));}
+        if let Some(name)=&self.first_unknown {parts.push(format!("Ej.: {name}"));}
+        if !self.cargo.is_empty(){parts.push(format!("{} bloques con datos",self.cargo.len()));}
+        parts.join(" · ")
     }
     pub fn same_blocks(&self,other:&Self)->bool {
         self.cargo==other.cargo && self.span==other.span && self.actors==other.actors && self.data.len()==other.data.len() &&
@@ -344,8 +405,14 @@ impl Blueprint {
         for name in &self.palette {
             buf.extend((name.len() as u16).to_le_bytes());buf.extend(name.as_bytes());
         }
-        buf.extend((self.actors.len() as u32).to_le_bytes());
-        for a in &self.actors {
+        Self::pack_actors(&mut buf,&self.actors);
+        self.pack_contents(&mut buf);
+        for &c in &self.data {buf.extend(c.to_le_bytes());}
+        buf
+    }
+    pub fn pack_actors(mut buf:&mut Vec<u8>,actors:&[Actor]) {
+        buf.extend((actors.len() as u32).to_le_bytes());
+        for a in actors {
             buf.push(a.kind.len() as u8);buf.extend(a.kind.as_bytes());
             for x in a.pos {buf.extend(x.to_le_bytes());}
             for x in a.rot {buf.extend(x.to_le_bytes());}
@@ -361,14 +428,27 @@ impl Blueprint {
                     for x in anchor {buf.extend(x.to_le_bytes());}buf.extend([*facing,*rotation]);
                     put_text(&mut buf,item.as_deref().unwrap_or(""));
                 }
-                Some(Decoration::Minecart{name})=>put_text(&mut buf,name.as_deref().unwrap_or("")),
+                Some(Decoration::Minecart{name,items})=>{
+                    let start=buf.len();
+                    put_text(&mut buf,name.as_deref().unwrap_or(""));
+                    // The high bit is unused by old names (at most 256 bytes).
+                    if !items.is_empty(){buf[start+1]|=0x80;pack_stacks(&mut buf,items);}
+                }
                 None=>{}
             }
         }
+    }
+    fn pack_contents(&self,mut buf:&mut Vec<u8>) {
         buf.extend((self.cargo.len() as u32).to_le_bytes());
         for (&index,contents) in &self.cargo {
             buf.extend((index as u32).to_le_bytes());
+            let contents=if let Cargo::NamedChest{name,contents}=contents {
+                buf.push(252);buf.extend((name.len() as u16).to_le_bytes());buf.extend(name.as_bytes());
+                let Some(inner)=contents.as_deref() else {buf.push(252);continue;};
+                inner
+            }else{contents};
             match contents {
+                Cargo::NamedChest{..}=>buf.push(251), // invalid nested payload
                 Cargo::Items(stacks)=>pack_stacks(&mut buf,stacks),
                 Cargo::Comparator(value)=>buf.extend([253,*value]),
                 Cargo::Crafter{disabled,items}=>{
@@ -388,15 +468,9 @@ impl Blueprint {
                 }
             }
         }
-        for &c in &self.data {buf.extend(c.to_le_bytes());}
-        buf
     }
     pub fn unpack(mut bytes:&[u8])->Result<Self,Error> {
         const BAD:&str="Copia incompleta o no válida.";
-        fn take<'a>(b:&mut &'a [u8],n:usize)->Result<&'a [u8],Error> {
-            let (front,rest)=b.split_at_checked(n).ok_or(BAD)?;
-            *b=rest;Ok(front)
-        }
         macro_rules! num {($t:ty)=>{<$t>::from_le_bytes(take(&mut bytes,size_of::<$t>())?.try_into().unwrap())}}
         let span=[num!(i32),num!(i32),num!(i32)];
         let len=volume(span)?.checked_mul(2).ok_or(BAD)?;
@@ -406,6 +480,13 @@ impl Blueprint {
             if n>NAME {return Err(BAD);}
             palette.push(std::str::from_utf8(take(&mut bytes,n)?).map_err(|_|BAD)?.to_owned());
         }
+        let actors=Self::unpack_actors(&mut bytes)?;
+        Self::unpack_contents(bytes,span,len,palette,actors)
+    }
+    pub fn unpack_actors(input:&mut &[u8])->Result<Vec<Actor>,Error>{
+        const BAD:&str="Datos de entidades no válidos.";
+        let mut bytes=*input;
+        macro_rules! num {($t:ty)=>{<$t>::from_le_bytes(take(&mut bytes,size_of::<$t>())?.try_into().unwrap())}}
         let mut actors=Vec::new();
         for _ in 0..num!(u32) {
             let n=num!(u8) as usize;
@@ -434,19 +515,41 @@ impl Blueprint {
                     Some(Decoration::Frame{anchor,facing,rotation,item:(!item.is_empty()).then_some(item)})
                 }
                 "minecraft:hopper_minecart"|"minecraft:chest_minecart"=>{
-                    let name=get_text(&mut bytes)?;Some(Decoration::Minecart{name:(!name.is_empty()).then_some(name)})
+                    let header=num!(u16);
+                    let len=usize::from(header&0x7fff);
+                    if len>256{return Err(BAD);}
+                    let name=std::str::from_utf8(take(&mut bytes,len)?).map_err(|_|BAD)?.to_owned();
+                    let items=if header&0x8000!=0 {
+                        let count=num!(u8);
+                        unpack_stacks(&mut bytes,count)?
+                    }else{vec![]};
+                    Some(Decoration::Minecart{name:(!name.is_empty()).then_some(name),items})
                 }
                 _=>None,
             };
             actors.push(Actor{kind,pos,rot,flags,pose,dye,detail});
         }
+        *input=bytes;
+        Ok(actors)
+    }
+    fn unpack_contents(mut bytes:&[u8],span:Pos,len:usize,palette:Vec<String>,actors:Vec<Actor>)->Result<Self,Error> {
+        const BAD:&str="Copia incompleta o no válida.";
+        macro_rules! num {($t:ty)=>{<$t>::from_le_bytes(take(&mut bytes,size_of::<$t>())?.try_into().unwrap())}}
         let mut cargo=CargoMap::new();
         let n=num!(u32) as usize;
         if n>len/2{return Err(BAD);}
         for _ in 0..n {
             let pos=num!(u32) as usize;
-            let count=num!(u8);
-            let payload=if count==253 {
+            let mut count=num!(u8);
+            let mut name=if count==252 {
+                let size=usize::from(num!(u16));
+                if size>256{return Err(BAD);}
+                let s=std::str::from_utf8(take(&mut bytes,size)?).map_err(|_|BAD)?.to_owned();
+                count=num!(u8);Some(s)
+            }else{None};
+            let payload=if count==252 {
+                Cargo::NamedChest{name:name.take().ok_or(BAD)?,contents:None}
+            }else if count==253 {
                 Cargo::Comparator(num!(u8))
             }else if count==254 {
                 let disabled=num!(u16);
@@ -475,6 +578,7 @@ impl Blueprint {
             } else {
                 Cargo::Items(unpack_stacks(&mut bytes,count)?)
             };
+            let payload=if let Some(name)=name {Cargo::NamedChest{name,contents:Some(Box::new(payload))}}else{payload};
             if pos>=len/2 || cargo.insert(pos,payload).is_some(){return Err(BAD);}
         }
         if bytes.len()!=len {return Err(BAD);}

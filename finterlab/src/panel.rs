@@ -281,7 +281,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
             u.sample([rx,top,rw,body-23.],sample,p.angle);
             u.button([rx,bottom-20.,rw,20.],"Ver en mundo",Show,PURPLE);
         } else {
-            u.placeholder([rx,top,rw,body],"Elige un plano",".schem  /  .litematic");
+            u.placeholder([rx,top,rw,body],"Elige un plano",".schem / .schematic / .litematic");
         }
         hint=format!("{ROOT}{}",p.folder);
     } else {

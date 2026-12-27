@@ -14,7 +14,7 @@ impl Kind {
     fn of(file:&str)->Option<Self> {
         let (stem,ext)=file.rsplit_once('.')?;
         if stem.is_empty(){return None;}
-        if ext.eq_ignore_ascii_case("schem"){Some(Self::Schem)}
+        if ext.eq_ignore_ascii_case("schem") || ext.eq_ignore_ascii_case("schematic"){Some(Self::Schem)}
         else if ext.eq_ignore_ascii_case("litematic"){Some(Self::Lite)}
         else {None}
     }
@@ -321,7 +321,7 @@ impl FinterLab {
                     ui.selected=None;
                     let clip=clipboard::read_plan(host,path.as_str(),entry.kind==Kind::Lite)?;
                     let note=clip.cargo_notice();
-                    if !note.is_empty(){ui.notice=Some((note,clip.ignored>0));}
+                    ui.notice=(!note.is_empty()).then_some((note,clip.ignored+clip.skipped_blocks+clip.adjusted_states+clip.skipped_regions>0));
                     ui.selected=Some(Sample::new(host,entry.name.clone(),clip)?);
                     ui.angle=0;
                 }
@@ -446,7 +446,8 @@ mod tests {
         }
         assert_eq!(Kind::of("castillo.v2.LITEMATIC"),Some(Kind::Lite));
         assert_eq!(Kind::of("slot-1.schem"),Some(Kind::Schem));
-        for other in ["foo.schematic","x.schem.old","x.txt","schem"]{assert_eq!(Kind::of(other),None);}
+        assert_eq!(Kind::of("foo.SCHEMATIC"),Some(Kind::Schem));
+        for other in ["x.schem.old","x.txt","schem"]{assert_eq!(Kind::of(other),None);}
     }
     #[test]
     fn search_filters_paging_and_unicode_edits_preserve_entry_identity() {

@@ -205,11 +205,8 @@ impl FinterLab {
                 let [Some(a),Some(b)]=self.state().corners else {
                     return Err("Marca dos esquinas con /flab pos1 y /flab pos2.".into());
                 };
-                let mut job=clipboard::Capture::new(a,b)?;
-                if let Some(result)=job.step(host)? {Arc::new(result)} else {
-                    self.state().capture=Some(job);
-                    return Ok("Copiando por partes. Conserva la zona cargada.".into());
-                }
+                self.state().capture=Some(clipboard::Capture::new(a,b)?);
+                return Ok("Copiando por partes. Conserva la zona cargada.".into());
             }
             Tool::Paste=>self.state().clip.clone().ok_or("Copia o carga un plano primero.")?,
             Tool::Demo=>{

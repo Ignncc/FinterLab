@@ -24,15 +24,51 @@ pub struct Capture {
     cache:HashMap<BlockState,u16>,
     palette:Vec<String>,
     data:Vec<u16>,
+    actors:Vec<blueprint::Actor>,
+    omitted:usize,
+    hanging:Vec<u128>,
+    scanned:bool,
+    waiting:Option<(i64,usize,u8)>,
 }
 impl Capture {
     pub fn new(a:Pos,b:Pos)->Result<Self,String>{
         let (min,span)=blueprint::corners(a,b)?;
-        Ok(Self{min,span,cache:HashMap::new(),palette:vec![],data:vec![]})
+        Ok(Self{min,span,cache:HashMap::new(),palette:vec![],data:vec![],
+            actors:vec![],omitted:0,hanging:vec![],scanned:false,waiting:None})
     }
-    pub fn step(&mut self,host:&dyn ClientHost)->Result<Option<Blueprint>,String>{
+    pub fn receive(&mut self,serial:i64,mut data:&[u8]){
+        let Some((request,n,_))=self.waiting else{return};
+        if request!=serial{return;}
+        self.waiting=None;
+        let Ok(actors)=Blueprint::unpack_actors(&mut data) else {self.omitted+=n;return};
+        if !data.is_empty() || actors.len()>n {self.omitted+=n;return;}
+        let before=self.actors.len();
+        self.actors.extend(actors.into_iter().filter(|a|a.anchor().is_some() && a.valid(self.span)));
+        self.omitted+=n-(self.actors.len()-before);
+    }
+    pub fn step(&mut self,host:&mut dyn ClientHost)->Result<Option<Blueprint>,String>{
         let level=host.client_session().client_level().ok_or("Entra en un mundo local.")?;
-        let Self{min,span,cache,palette,data}=self;
+        if self.scanned {
+            if let Some((_,n,ticks))=&mut self.waiting {
+                if *ticks>0 {*ticks-=1;return Ok(None);}
+                self.omitted+=*n+self.hanging.len();
+                self.waiting=None;
+                self.hanging.clear();
+            }
+            if !self.hanging.is_empty() {
+                let start=self.hanging.len().saturating_sub(crate::bridge::HANGING_BATCH);
+                let batch=&self.hanging[start..];
+                match crate::bridge::request_hanging(host,self.min,batch) {
+                    Ok(serial)=>self.waiting=Some((serial,batch.len(),100)),
+                    Err(_)=>{self.omitted+=self.hanging.len();self.hanging.clear();return Ok(None);}
+                }
+                self.hanging.truncate(start);
+                return Ok(None);
+            }
+            return Ok(Some(Blueprint::build(self.span,std::mem::take(&mut self.palette),
+                std::mem::take(&mut self.data),std::mem::take(&mut self.actors),self.omitted)?));
+        }
+        let Self{min,span,cache,palette,data,..}=self;
         let n=blueprint::volume(*span)?;
         let end=(data.len()+4096).min(n);
         data.try_reserve(end-data.len()).map_err(|_|blueprint::LIMIT)?;
@@ -61,14 +97,17 @@ impl Capture {
         if data.len()<n{return Ok(None);}
         let low=min.map(f64::from);
         let high=std::array::from_fn(|i|low[i]+span[i] as f64);
-        let mut actors=Vec::new();
-        let mut omitted=0;
+        let creative=crate::guide::mode(host)==Some(mod_api::GameMode::Creative);
         for e in level.entities_in(host,low,high).ok_or("No se pudieron comprobar las entidades.")? {
             let Some(world)=e.position(host) else {continue};
             if !(0..3).all(|i|(low[i]..high[i]).contains(&world[i])) {continue;}
             let Some(kind)=e.kind(host).map(|k|k.id(host)) else {continue};
             if kind=="minecraft:player" {continue;}
-            if kind=="minecraft:cushion" || blueprint::Actor::needs_detail(&kind) || !blueprint::Actor::supported(&kind){omitted+=1;continue;}
+            if creative && matches!(kind.as_str(),"minecraft:painting"|"minecraft:item_frame"|"minecraft:glow_item_frame") {
+                if let Some(id)=e.known_uuid(host){self.hanging.push(id);}else{self.omitted+=1;}
+                continue;
+            }
+            if kind=="minecraft:cushion" || blueprint::Actor::needs_detail(&kind) || !blueprint::Actor::supported(&kind){self.omitted+=1;continue;}
             let mut flags=0;
             if let Some(f)=e.armor_stand_flags(host) {
                 flags=u8::from(f.small)|(u8::from(f.show_arms)<<1)|(u8::from(!f.show_base_plate)<<2)|(u8::from(f.marker)<<3);
@@ -78,9 +117,11 @@ impl Capture {
             if e.is_silent(host)==Some(true){flags|=128;}
             let pose=e.armor_stand_pose(host).map(|p|[p.head,p.body,p.left_arm,p.right_arm,p.left_leg,p.right_leg]);
             let pos=std::array::from_fn(|i|world[i]-low[i]);
-            actors.push(blueprint::Actor{kind,pos,dye:None,rot:e.rotation(host).unwrap_or_default(),flags,pose,detail:None});
+            let a=blueprint::Actor{kind,pos,dye:None,rot:e.rotation(host).unwrap_or_default(),flags,pose,detail:None};
+            if a.valid(*span){self.actors.push(a);}else{self.omitted+=1;}
         }
-        Ok(Some(Blueprint::build(*span,std::mem::take(palette),std::mem::take(data),actors,omitted)?))
+        self.scanned=true;
+        Ok(None)
     }
 }
 
@@ -155,6 +196,10 @@ pub fn oriented(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Blueprint,String>
     let mut dedup=Blueprint::indexed(result.span,names,result.actors,result.omitted)?;
     dedup.cargo=result.cargo;
     dedup.ignored=result.ignored;
+    dedup.skipped_blocks=result.skipped_blocks;
+    dedup.skipped_regions=result.skipped_regions;
+    dedup.adjusted_states=result.adjusted_states;
+    dedup.first_unknown=result.first_unknown;
     Ok(dedup)
 }
 
@@ -203,8 +248,41 @@ pub fn read_plan(host:&dyn Host,name:&str,lite:bool)->Result<Blueprint,String> {
         .ok_or_else(||format!("Falta horizon-mod-data/finterlab/{name}"))?;
     if stat.len>format::FILE_MAX as u64 {return Err("El archivo supera 16 MiB.".into());}
     let bytes=files.read(&file).map_err(|e|e.to_string())?;
-    let clip=format::decode(&bytes,lite)?;
-    oriented(host,&clip,Pose::new([0;3],0,false).unwrap())
+    let current=host.server_data_version();
+    let facts=host.block_states();
+    Ok(format::decode_with(&bytes,lite,&mut |clip,version|clip.resolve_import(|name|{
+        let exact=host.block_state_id(name);
+        let mut adjusted=false;
+        let state=if exact.is_some() && version.is_none_or(|v|v>=current) {exact?} else {
+            let raw=state_nbt(name)?;
+            let fixed=version.filter(|&v|v<current)
+                .and_then(|v|host.data_fix(mod_api::DataKind::BlockState,raw.clone(),v,current).ok());
+            let resolved=fixed.as_ref().and_then(|nbt|host.block_state_from_nbt(nbt))
+                .or(exact).or_else(||host.block_state_from_nbt(&raw))?;
+            adjusted=Some(resolved)!=exact;
+            resolved
+        };
+        if facts.is_air(state)!=Some(false){return None;}
+        Some((host.block_state_string(state)?,adjusted))
+    }))?)
+}
+
+fn state_nbt(name:&str)->Option<mod_api::Compound>{
+    use mod_api::{Compound,Tag};
+    let (id,props)=name.split_once('[').map_or((name,None),|(id,p)|(id,Some(p)));
+    if id.is_empty() || id.contains([']',',','=']) {return None;}
+    let mut nbt=Compound::new();
+    nbt.insert("Name".into(),Tag::String(id.into()));
+    if let Some(props)=props {
+        let mut fields=Compound::new();
+        for pair in props.strip_suffix(']')?.split(',') {
+            let (k,v)=pair.split_once('=')?;
+            if k.is_empty() || v.is_empty() || k.contains(['[',']']) || v.contains(['[',']','='])
+                || fields.insert(k.into(),Tag::String(v.into())).is_some(){return None;}
+        }
+        nbt.insert("Properties".into(),Tag::Compound(fields));
+    }
+    Some(nbt)
 }
 
 #[cfg(test)]

@@ -120,6 +120,22 @@ fn sign_side(m:&Fields)->Option<SignSide>{
     side.valid().then_some(side)
 }
 
+fn plain_name(tag:&Tag)->Option<String> {
+    let name=match tag {
+        Tag::Map(map) if map.len()==1=>map.get("text")?.text().ok()?.to_owned(),
+        Tag::Text(s) if s.trim_start().starts_with(['{','"']) && s.len()<=2048=>{
+            match serde_json::from_str(s).ok()? {
+                serde_json::Value::String(v)=>v,
+                serde_json::Value::Object(m) if m.len()==1=>m.get("text")?.as_str()?.to_owned(),
+                _=>return None,
+            }
+        }
+        Tag::Text(s)=>s.clone(),
+        _=>return None,
+    };
+    (!name.is_empty() && crate::blueprint::literal(&name)).then_some(name)
+}
+
 fn inventory(tile:&Fields,state:&str)->Result<(Option<Cargo>,usize)> {
     let mut items=BTreeMap::new();
     let mut ignored=0usize;
@@ -131,10 +147,15 @@ fn inventory(tile:&Fields,state:&str)->Result<(Option<Cargo>,usize)> {
     let mut disabled=None;
     let mut sign=[None,None];
     let mut waxed=false;
+    let mut name=None;
     let nested=tile.get("Data").map(Tag::map).transpose()?;
     let fields=tile.iter().filter(|(k,_)|!matches!(k.as_str(),"id"|"Id"|"x"|"y"|"z"|"Pos"|"Data"));
     for (k,v) in fields.chain(nested.into_iter().flatten()) {
         match (k.as_str(),v) {
+            ("CustomName",tag) if matches!(block,"minecraft:chest"|"minecraft:trapped_chest") && name.is_none()=>{
+                name=plain_name(tag);
+                if name.is_none() && tag.text()!=Ok("") {special=true;}
+            }
             ("Bees"|"bees",Tag::List(v)) if v.is_empty() &&
                 matches!(block,"minecraft:bee_nest"|"minecraft:beehive")=>{},
             ("CookingTimes"|"CookingTotalTimes",Tag::Ints(times)) if
@@ -170,10 +191,14 @@ fn inventory(tile:&Fields,state:&str)->Result<(Option<Cargo>,usize)> {
             _=>special=true,
         }
     }
+    let named=|contents:Option<Cargo>|match name {
+        Some(name)=>Some(Cargo::NamedChest{name,contents:contents.map(Box::new)}),
+        None=>contents,
+    };
     ignored+=usize::from(special);
     if let Some(id)=loot {
         let cargo=Cargo::Loot(id,seed.unwrap_or(0));
-        if items.is_empty() && cargo.valid(state){return Ok((Some(cargo),ignored));}
+        if items.is_empty() && cargo.valid(state){return Ok((named(Some(cargo)),ignored));}
         ignored+=1;
     } else if seed.is_some(){ignored+=1;}
     if let Some(value)=signal {return Ok((Some(Cargo::Comparator(value)),ignored));}
@@ -191,7 +216,7 @@ fn inventory(tile:&Fields,state:&str)->Result<(Option<Cargo>,usize)> {
         }
     }
     let cargo=(!items.is_empty()).then(||Cargo::Items(items.into_values().collect()));
-    Ok((cargo,ignored))
+    Ok((named(cargo),ignored))
 }
 
 // Litematica uses local x/y/z (relative to the minimum block, including
@@ -205,10 +230,10 @@ fn normalize_lecterns(clip:&mut Blueprint) {
     }
 }
 
-fn check_tiles(m:&Fields,clip:&mut Blueprint,seen:&mut std::collections::HashSet<usize>)->Result<()> {
+fn check_tiles(m:&Fields,clip:&mut Blueprint,seen:&mut HashSet<usize>)->Result<()> {
     for key in ["PendingBlockTicks","PendingFluidTicks"] {
         if let Some(t)=m.get(key) {
-            let Tag::List(v)=t else{return Err(BAD)};
+            let Tag::List(v)=t else{clip.ignored+=1;continue};
             // An import is a portable snapshot, not a replay of scheduled
             // updates from a different world. Keep the blocks and report omissions.
             clip.ignored+=v.len();
@@ -216,8 +241,15 @@ fn check_tiles(m:&Fields,clip:&mut Blueprint,seen:&mut std::collections::HashSet
     }
     for key in ["TileEntities","BlockEntities"] {
         let Some(tag)=m.get(key) else {continue};
-        let Tag::List(tiles)=tag else {return Err(BAD)};
+        let Tag::List(tiles)=tag else {clip.ignored+=1;continue};
         for t in tiles {
+            if read_tile(t,clip,seen).is_err(){clip.ignored+=1;}
+        }
+    }
+    Ok(())
+}
+
+fn read_tile(t:&Tag,clip:&mut Blueprint,seen:&mut HashSet<usize>)->Result<()> {
             let tile=t.map()?;
             let id=tile.get("id").or_else(||tile.get("Id")).ok_or(EXTRA)?.text()?;
             let pos=match tile.get("Pos") {
@@ -227,25 +259,20 @@ fn check_tiles(m:&Fields,clip:&mut Blueprint,seen:&mut std::collections::HashSet
             };
             if (0..3).any(|i|!(0..clip.span[i]).contains(&pos[i])) {return Err(MISMATCH);}
             let index=crate::blueprint::index(clip.span,pos);
-            if !seen.insert(index){return Err(MISMATCH);}
             let material=clip.data[index].checked_sub(1).ok_or(MISMATCH)?;
             let state=&clip.palette[usize::from(material)];
             if tile.get("Id").is_some_and(|alt|alt.text()!=Ok(id)){return Err(MISMATCH);}
             // Future or modded block entities can be inspected as blocks,
             // but their opaque NBT is never kept. Creative placement still
             // validates the allow-list against the live registry.
-            let Some(kind)=default_kind(state) else {
-                clip.ignored+=1;
-                continue;
-            };
+            let kind=default_kind(state).ok_or(EXTRA)?;
             let legacy_trapped=state.split('[').next()==Some("minecraft:trapped_chest") && id=="minecraft:trapped_chest";
-            if kind!=id && !legacy_trapped {return Err(MISMATCH);}
+            if kind!=id && !legacy_trapped && !(id=="Chest" && kind=="minecraft:chest") {return Err(MISMATCH);}
             let (cargo,ignored)=inventory(tile,state)?;
+            if !seen.insert(index){return Err(MISMATCH);}
             if let Some(c)=cargo{clip.cargo.insert(index,c);}
             clip.ignored+=ignored;
-        }
-    }
-    Ok(())
+            Ok(())
 }
 
 struct Reader<'a> {rest:&'a [u8],budget:usize}
@@ -261,7 +288,7 @@ impl<'a> Reader<'a> {
     fn len(&mut self)->Result<usize> {usize::try_from(self.int()?).map_err(|_|BAD)}
     fn text(&mut self)->Result<String> {
         let n=self.short()? as usize;
-        Ok(std::str::from_utf8(self.take(n)?).map_err(|_|BAD)?.to_owned())
+        Ok(cesu8::from_java_cesu8(self.take(n)?).map_err(|_|BAD)?.into_owned())
     }
     fn read(&mut self,t:u8,depth:u8)->Result<Tag> {
         if depth>16 || self.budget==0 {return Err(LARGE);}
@@ -364,26 +391,46 @@ fn decoration(id:&str,data:&Fields,offset:[f64;3])->Option<Decoration> {
             Some(Decoration::Frame{anchor:anchor()?,facing:byte("Facing")?,rotation:byte("ItemRotation").unwrap_or(0),item})
         }
         "minecraft:hopper_minecart"|"minecraft:chest_minecart"=>{
-            // Do not create an empty substitute for a cart with inventory or loot.
-            if ["Items","items"].iter().any(|k|data.get(*k).is_some_and(|t|!matches!(t,Tag::List(v) if v.is_empty()))) ||
+            // A cart is atomic: never replace unsupported loot with an empty cart.
+            if (data.contains_key("Items") && data.contains_key("items")) ||
                 ["LootTable","loot_table","LootTableSeed","loot_table_seed"].iter().any(|k|data.contains_key(*k)) ||
                 data.get("Enabled").is_some_and(|t|t.num()!=Ok(1)){return None;}
-            let name=data.get("CustomName").map(Tag::text).transpose().ok()?.filter(|s|!s.is_empty()).map(str::to_owned);
-            Some(Decoration::Minecart{name})
+            let name=match data.get("CustomName") {
+                None=>None,Some(Tag::Text(s)) if s.is_empty()=>None,Some(t)=>Some(plain_name(t)?)
+            };
+            let mut items=Vec::new();
+            if let Some(t)=data.get("Items").or_else(||data.get("items")) {
+                let Tag::List(entries)=t else{return None};
+                let capacity=crate::blueprint::cart_slots(id);
+                if entries.len()>usize::from(capacity){return None;}
+                for t in entries {items.push(stack(t,capacity)?);}
+                items.sort_unstable_by_key(|s|s.slot);
+                if items.windows(2).any(|p|p[0].slot==p[1].slot){return None;}
+            }
+            Some(Decoration::Minecart{name,items})
         }
         _=>None
     }
 }
 fn actors_with_ids(m:&Fields,offset:[f64;3],span:[i32;3])->Result<(Vec<Actor>,usize,Vec<Option<EntityId>>)> {
     let Some(entries)=m.get("Entities") else {return Ok((vec![],0,vec![]))};
-    let Tag::List(entries)=entries else {return Err(BAD)};
+    let Tag::List(entries)=entries else {return Ok((vec![],1,vec![]))};
     let mut actors=Vec::new();
     let mut ids=Vec::new();
     for entry in entries {
+        if let Ok((actor,id))=read_actor(entry,offset,span) {
+            actors.push(actor);
+            ids.push(id);
+        }
+    }
+    let omitted=entries.len()-actors.len();
+    Ok((actors,omitted,ids))
+}
+fn read_actor(entry:&Tag,offset:[f64;3],span:[i32;3])->Result<(Actor,Option<EntityId>)> {
         let outer=entry.map()?;
         let data=outer.get("Data").or_else(||outer.get("EntityData")).map(Tag::map).transpose()?.unwrap_or(outer);
         let id=outer.get("Id").or_else(||outer.get("id")).or_else(||data.get("id")).ok_or(BAD)?.text()?;
-        if !Actor::supported(id){continue;}
+        if !Actor::supported(id){return Err(EXTRA);}
         let raw=vector::<3>(outer.get("Pos").or_else(||data.get("Pos")).ok_or(BAD)?)?;
         let pos=std::array::from_fn(|i|raw[i]+offset[i]);
         let rot=data.get("Rotation").map(vector::<2>).transpose()?.unwrap_or_default().map(|v|v as f32);
@@ -402,33 +449,121 @@ fn actors_with_ids(m:&Fields,offset:[f64;3],span:[i32;3])->Result<(Vec<Actor>,us
         let dye=if id=="minecraft:cushion" {
             // Position is local to the plan. Never reuse world-space block_pos.
             let color=data.get("color").map(Tag::text).transpose()?.unwrap_or("white");
-            let Some(index)=DYES.iter().position(|&s|s==color) else{continue};
+            let index=DYES.iter().position(|&s|s==color).ok_or(BAD)?;
             Some(index as u8)
         } else {None};
         let detail=decoration(id,data,offset);
         let a=Actor{kind:id.to_owned(),pos,rot,flags,pose,dye,detail};
         // An invalid or unsupported optional decoration does not make the
         // whole structure unusable. Report it as an omitted entity instead.
-        if Actor::needs_detail(id) && !a.valid(span){continue;}
-        actors.push(a);
-        ids.push(entity_id(data).or_else(||entity_id(outer)));
+        if !a.valid(span){return Err(BAD);}
+        Ok((a,entity_id(data).or_else(||entity_id(outer))))
+}
+
+fn import_volume(span:[i32;3])->Result<usize> {
+    let n=volume(span)?;
+    if n>DECODED/size_of::<crate::blueprint::Cell>() {return Err(LARGE);}
+    Ok(n)
+}
+
+fn valid_state(name:&str)->bool {
+    !name.is_empty() && name.len()<=NAME &&
+        name.bytes().all(|b|b.is_ascii_alphanumeric() || b":/_.-[]=,".contains(&b))
+}
+
+fn imported<'a>(span:[i32;3],states:impl Iterator<Item=Result<&'a str>>,actors:Vec<Actor>,
+                omitted:usize,allow_empty:bool)->Result<Blueprint> {
+    let mut skipped=0;
+    let names=states.map(|s|s.map(|name|if name.is_empty(){skipped+=1;"air"}else{name}));
+    let mut clip=Blueprint::indexed_region(span,names,actors,omitted,allow_empty)?;
+    clip.skipped_blocks=skipped;
+    normalize_lecterns(&mut clip);
+    Ok(clip)
+}
+
+// MCEdit Alpha uses pre-flattening IDs. Only translate known combinations;
+// high bits from AddBlocks must never alias a vanilla low byte.
+fn legacy_state(id:u16,meta:u8)->Option<String> {
+    let wood=["oak","spruce","birch","jungle","acacia","dark_oak"];
+    let m=usize::from(meta);
+    let name=match id {
+        1=>*["stone","granite","polished_granite","diorite","polished_diorite","andesite","polished_andesite"].get(m)?,
+        3=>*["dirt","coarse_dirt","podzol"].get(m)?,
+        5=>return Some(format!("minecraft:{}_planks",wood.get(m)?)),
+        12=>*["sand","red_sand"].get(m)?,
+        17|162 if m<16=>{
+            let species=wood.get((if id==162 {4}else{0})+(m&3))?;
+            return Some(if m>=12 {format!("minecraft:{species}_wood")}
+                else {format!("minecraft:{species}_log[axis={}]",["y","x","z"][m>>2])});
+        }
+        35|95|159|160|171|251|252=>{
+            let suffix=match id {35=>"wool",95=>"stained_glass",159=>"terracotta",160=>"stained_glass_pane",
+                171=>"carpet",251=>"concrete",_=>"concrete_powder"};
+            return Some(format!("minecraft:{}_{suffix}",DYES.get(m)?));
+        }
+        53|67|108|109|114|128|134|135|136|156|163|164|180|203 if m<8=>{
+            let part=match id {53=>"oak",67=>"cobblestone",108=>"brick",109=>"stone_brick",114=>"nether_brick",
+                128=>"sandstone",134=>"spruce",135=>"birch",136=>"jungle",156=>"quartz",163=>"acacia",
+                164=>"dark_oak",180=>"red_sandstone",_=>"purpur"};
+            return Some(format!("minecraft:{part}_stairs[facing={},half={}]",
+                ["east","west","south","north"][m&3],if m<4 {"bottom"}else{"top"}));
+        }
+        54|146 if (2..=5).contains(&m)=>return Some(format!("minecraft:{}[facing={}]",
+            if id==54 {"chest"}else{"trapped_chest"},["north","south","west","east"][m-2])),
+        98=>*["stone_bricks","mossy_stone_bricks","cracked_stone_bricks","chiseled_stone_bricks"].get(m)?,
+        125|126 if m<16=>return Some(format!("minecraft:{}_slab[type={}]",
+            wood.get(m&7)?,if id==125 {"double"}else if m<8 {"bottom"}else{"top"})),
+        _ if m!=0=>return None,
+        0=>"air",2=>"grass_block",4=>"cobblestone",7=>"bedrock",13=>"gravel",14=>"gold_ore",
+        15=>"iron_ore",16=>"coal_ore",20=>"glass",21=>"lapis_ore",22=>"lapis_block",24=>"sandstone",
+        30=>"cobweb",41=>"gold_block",42=>"iron_block",45=>"bricks",47=>"bookshelf",48=>"mossy_cobblestone",
+        49=>"obsidian",54=>"chest",56=>"diamond_ore",57=>"diamond_block",58=>"crafting_table",
+        79=>"ice",80=>"snow_block",82=>"clay",85=>"oak_fence",87=>"netherrack",88=>"soul_sand",
+        89=>"glowstone",101=>"iron_bars",102=>"glass_pane",103=>"melon",112=>"nether_bricks",
+        121=>"end_stone",129=>"emerald_ore",133=>"emerald_block",152=>"redstone_block",155=>"quartz_block",
+        169=>"sea_lantern",172=>"terracotta",173=>"coal_block",174=>"packed_ice",201=>"purpur_block",
+        206=>"end_stone_bricks",213=>"magma_block",215=>"red_nether_bricks",_=>return None,
+    };
+    Some(format!("minecraft:{name}"))
+}
+
+fn legacy(m:&Fields,span:[i32;3],count:usize)->Result<Blueprint> {
+    if m.get("Materials").is_some_and(|v|v.text()!=Ok("Alpha")) {return Err("Se requiere .schematic Alpha.");}
+    let (Tag::Bytes(ids),Tag::Bytes(data))=(get(m,"Blocks")?,get(m,"Data")?) else{return Err(BAD)};
+    if ids.len()!=count || data.len()!=count {return Err(BAD);}
+    let extra=match m.get("AddBlocks") {
+        None=>None,Some(Tag::Bytes(b)) if b.len()==count.div_ceil(2)=>Some(b),_=>return Err(BAD)
+    };
+    let code=|i:usize|{
+        let hi=extra.map_or(0,|v|(v[i/2]>>(4*(i%2)))&15);
+        ((u16::from(hi)<<8)|u16::from(ids[i]),data[i])
+    };
+    let mut palette=HashMap::new();
+    for i in 0..count {
+        let (id,meta)=code(i);
+        if id<256 && meta<16 {palette.entry((id,meta)).or_insert_with(||legacy_state(id,meta).unwrap_or_default());}
     }
-    let omitted=entries.len()-actors.len();
-    Ok((actors,omitted,ids))
+    let (actors,omitted)=actors(m,[0.;3],span)?;
+    let states=(0..count).map(|i|Ok(palette.get(&code(i)).map_or("",String::as_str)));
+    let mut clip=imported(span,states,actors,omitted,false)?;
+    check_tiles(m,&mut clip,&mut HashSet::new())?;
+    Ok(clip)
 }
 
 fn sponge(m:&Fields)->Result<Blueprint> {
     let m=match m.get("Schematic"){Some(t)=>t.map()?,None=>m};
     let span=[get(m,"Width")?.num()?,get(m,"Height")?.num()?,get(m,"Length")?.num()?];
-    let count=volume(span)?;
+    let count=import_volume(span)?;
+    if matches!(m.get("Blocks"),Some(Tag::Bytes(_))) {return legacy(m,span,count);}
     let (blocks,key)=match get(m,"Version")?.num()? {
-        2=>(m,"BlockData"),3=>(get(m,"Blocks")?.map()?,"Data"),
-        _=>return Err("Usa un archivo Sponge .schem v2 o v3."),
+        1|2=>(m,"BlockData"),3=>(get(m,"Blocks")?.map()?,"Data"),
+        _=>return Err("Usa Sponge .schem v1–3 o .schematic Alpha."),
     };
     let mut palette=BTreeMap::new();
     for (name,id) in get(blocks,"Palette")?.map()? {
-        let id=id.num()?;
-        if name.len()>NAME || id<0 || palette.insert(id,name).is_some() {return Err(BAD);}
+        let Ok(id)=id.num() else {continue};
+        let name=if valid_state(name){name.as_str()}else{""};
+        if palette.insert(id,name).is_some(){palette.insert(id,"");}
     }
     let Tag::Bytes(data)=get(blocks,key)? else {return Err(BAD)};
     let mut bytes=data.iter().copied();
@@ -442,11 +577,10 @@ fn sponge(m:&Fields)->Result<Blueprint> {
             id|=i32::from(b&127)<<shift;
             if b<128 {break;}
         }
-        Ok(palette.get(&id).ok_or(BAD)?.as_str())
+        Ok(palette.get(&id).copied().unwrap_or(""))
     });
-    let mut clip=Blueprint::indexed(span,states,actors,omitted)?;
+    let mut clip=imported(span,states,actors,omitted,false)?;
     if bytes.next().is_some(){return Err(BAD);}
-    normalize_lecterns(&mut clip);
     let mut seen=std::collections::HashSet::new();
     check_tiles(m,&mut clip,&mut seen)?;
     if key=="Data" {check_tiles(blocks,&mut clip,&mut seen)?;}
@@ -458,27 +592,27 @@ fn lite_size(r:&Fields)->Result<([i32;3],[i32;3])>{
     let signed=xyz(get(r,"Size")?.map()?)?;
     let [x,y,z]=signed;
     let span=[x.checked_abs().ok_or(BAD)?,y.checked_abs().ok_or(BAD)?,z.checked_abs().ok_or(BAD)?];
-    volume(span)?;
+    import_volume(span)?;
     Ok((signed,span))
 }
-fn lite_region(r:&Fields,allow_empty:bool)->Result<(Blueprint,Vec<Option<EntityId>>)>{
-    let (signed,span)=lite_size(r)?;
-    let count=volume(span)?;
-    let Tag::List(entries)=get(r,"BlockStatePalette")? else {return Err(BAD)};
-    let Tag::Longs(words)=get(r,"BlockStates")? else {return Err(BAD)};
-    if entries.is_empty(){return Err(BAD);}
-    let mut palette=Vec::new();
-    for state in entries {
+fn lite_state(state:&Tag)->Result<String> {
+        if let Tag::Text(name)=state {return Ok(name.clone());}
         let fields=state.map()?;
-        let mut name=get(fields,"Name")?.text()?.to_string();
-        if let Some(props)=fields.get("Properties") {
+        let mut name=fields.get("Name").or_else(||fields.get("id")).ok_or(BAD)?.text()?.to_string();
+        if let Some(props)=fields.get("Properties").or_else(||fields.get("properties")) {
             let mut pairs=Vec::new();
             for (k,v) in props.map()? {pairs.push(format!("{k}={}",v.text()?));}
             if !pairs.is_empty() {name.push_str(&format!("[{}]",pairs.join(",")));}
         }
-        if name.len()>NAME {return Err(BAD);}
-        palette.push(name);
-    }
+        Ok(name)
+}
+fn lite_region(r:&Fields,allow_empty:bool)->Result<(Blueprint,Vec<Option<EntityId>>)>{
+    let (signed,span)=lite_size(r)?;
+    let count=import_volume(span)?;
+    let Tag::List(entries)=get(r,"BlockStatePalette")? else {return Err(BAD)};
+    let Tag::Longs(words)=get(r,"BlockStates")? else {return Err(BAD)};
+    if entries.is_empty(){return Err(BAD);}
+    let palette:Vec<_>=entries.iter().map(|t|lite_state(t).ok().filter(|s|valid_state(s)).unwrap_or_default()).collect();
     let bits=((usize::BITS-(palette.len()-1).leading_zeros()) as usize).max(2);
     if words.len()!=count.checked_mul(bits).ok_or(BAD)?.div_ceil(64){return Err(BAD);}
     let names=(0..count).map(|i| {
@@ -486,7 +620,7 @@ fn lite_region(r:&Fields,allow_empty:bool)->Result<(Blueprint,Vec<Option<EntityI
         let mut id=words[j]>>s;
         if s+bits>64 {id|=words[j+1]<<(64-s);}
         let id=(id&((1<<bits)-1)) as usize;
-        Ok(palette.get(id).ok_or(BAD)?.as_str())
+        Ok(palette.get(id).map_or("",String::as_str))
     });
     // Litematica stores entity offsets from the first (signed) corner.
     let mut offset=[0.;3];
@@ -494,30 +628,48 @@ fn lite_region(r:&Fields,allow_empty:bool)->Result<(Blueprint,Vec<Option<EntityI
         if signed[i]<0 {offset[i]=(span[i]-1) as f64;}
     }
     let (actors,omitted,ids)=actors_with_ids(r,offset,span)?;
-    let mut clip=Blueprint::indexed_region(span,names,actors,omitted,allow_empty)?;
-    normalize_lecterns(&mut clip);
+    let mut clip=imported(span,names,actors,omitted,allow_empty)?;
     check_tiles(r,&mut clip,&mut HashSet::new())?;
     Ok((clip,ids))
 }
 
+#[cfg(test)]
 fn litematic(m:&Fields)->Result<Blueprint> {
+    lite_resolved(m,&mut |_,_|Ok(()))
+}
+type Resolver<'a>=dyn FnMut(&mut Blueprint,Option<i32>)->Result<()>+'a;
+fn resolve_version(clip:&mut Blueprint,version:Option<&Tag>,resolve:&mut Resolver<'_>)->Result<()> {
+    let source=version.and_then(|v|v.num().ok()).filter(|&v|v>=0);
+    if version.is_some() && source.is_none(){clip.ignored+=1;}
+    resolve(clip,source)
+}
+fn lite_resolved(m:&Fields,resolve:&mut Resolver<'_>)->Result<Blueprint> {
     use crate::blueprint::{Cell,local,index};
     let regions=get(m,"Regions")?.map()?;
-    if regions.len()==1{return Ok(lite_region(regions.values().next().unwrap().map()?,false)?.0);}
+    let version=m.get("MinecraftDataVersion");
+    if regions.len()==1{
+        let r=regions.values().next().ok_or(BAD)?.map()?;
+        let mut clip=lite_region(r,false)?.0;
+        resolve_version(&mut clip,r.get("DataVersion").or(version),resolve)?;
+        return Ok(clip);
+    }
     if regions.is_empty(){return Err(BAD);}
     // Positions are signed first corners relative to the same schematic origin.
     // Compute exclusive maxima in i64 before converting to the combined grid.
     let mut parts=Vec::new();
     let mut min=[i64::MAX;3];
     let mut max=[i64::MIN;3];
+    let mut skipped_regions=0;
     for value in regions.values(){
-        let r=value.map()?;
-        let (signed,span)=lite_size(r)?;
-        let origin=xyz(get(r,"Position")?.map()?)?.map(i64::from);
+        let Ok(r)=value.map() else {skipped_regions+=1;continue};
+        let Ok((signed,span))=lite_size(r) else {skipped_regions+=1;continue};
+        let Ok(origin)=get(r,"Position").and_then(Tag::map).and_then(xyz) else {skipped_regions+=1;continue};
+        let origin=origin.map(i64::from);
         let low: [i64;3]=std::array::from_fn(|i|origin[i]+i64::from(signed[i].min(0))+i64::from(signed[i]<0));
         for i in 0..3{min[i]=min[i].min(low[i]);max[i]=max[i].max(low[i]+i64::from(span[i]));}
         parts.push((r,low));
     }
+    if parts.is_empty(){return Err(BAD);}
     let span=[i32::try_from(max[0]-min[0]).map_err(|_|LARGE)?,
         i32::try_from(max[1]-min[1]).map_err(|_|LARGE)?,i32::try_from(max[2]-min[2]).map_err(|_|LARGE)?];
     let n=volume(span)?;
@@ -528,13 +680,23 @@ fn litematic(m:&Fields)->Result<Blueprint> {
     let mut palette=Vec::<String>::new();
     let mut lookup=HashMap::<String,Cell>::new();
     let mut cargo=crate::blueprint::CargoMap::new();
-    let mut actors=Vec::new();let mut ignored=0;let mut omitted=0;
+    let mut actors=Vec::new();let mut ignored=0;let mut omitted=0;let mut skipped=0;
+    let mut adjusted=0;
+    let mut first_unknown=None;
     let mut uuids=HashSet::new();
     // Older files sometimes lack UUIDs. Count equivalent entities per region
     // (not globally) so a pair of identical mobs in one region is not collapsed.
     let mut prior_counts=HashMap::<String,usize>::new();
     for (r,low) in parts {
-        let (clip,ids)=lite_region(r,true)?;
+        let (mut clip,ids)=match lite_region(r,true) {
+            Ok(part)=>part,
+            Err(BAD)=>{skipped_regions+=1;continue;}
+            Err(e)=>return Err(e),
+        };
+        resolve_version(&mut clip,r.get("DataVersion").or(version),resolve)?;
+        adjusted+=clip.adjusted_states;
+        if first_unknown.is_none(){first_unknown=clip.first_unknown;}
+        skipped+=clip.skipped_blocks;
         let delta: [i32;3]=std::array::from_fn(|i|(low[i]-min[i]) as i32);
         let base=delta;
         ignored+=clip.ignored;omitted+=clip.omitted;
@@ -585,11 +747,15 @@ fn litematic(m:&Fields)->Result<Blueprint> {
         }
     }
     let mut out=Blueprint::build(span,palette,data,actors,omitted)?;
-    out.cargo=cargo;out.ignored=ignored;
+    out.cargo=cargo;out.ignored=ignored;out.skipped_blocks=skipped;
+    out.adjusted_states=adjusted;out.first_unknown=first_unknown;out.skipped_regions=skipped_regions;
     Ok(out)
 }
 
 pub fn decode(input:&[u8],lite:bool)->Result<Blueprint> {
+    decode_with(input,lite,&mut |_,_|Ok(()))
+}
+pub fn decode_with(input:&[u8],lite:bool,resolve:&mut Resolver<'_>)->Result<Blueprint> {
     if input.len()>FILE_MAX {return Err(LARGE);}
     let mut buf=Vec::new();
     let rest=if input.starts_with(&[31,139]) {
@@ -605,12 +771,24 @@ pub fn decode(input:&[u8],lite:bool)->Result<Blueprint> {
     reader.text()?;
     let root=reader.read(10,0)?;
     if !reader.rest.is_empty(){return Err(BAD);}
-    if lite {litematic(root.map()?)} else {sponge(root.map()?)}
+    drop(buf);
+    let m=root.map()?;
+    let clip=if lite {
+        lite_resolved(m,resolve)?
+    } else {
+        let inner=m.get("Schematic").map(Tag::map).transpose()?.unwrap_or(m);
+        let mut clip=sponge(m)?;
+        resolve_version(&mut clip,inner.get("DataVersion"),resolve)?;
+        clip
+    };
+    if clip.count==0 && clip.actors.is_empty(){return Err("Ningún bloque ni entidad compatible con este registro.");}
+    Ok(clip)
 }
 
 fn string(out:&mut Vec<u8>,s:&str) {
-    out.extend_from_slice(&(s.len() as u16).to_be_bytes());
-    out.extend_from_slice(s.as_bytes());
+    let encoded=cesu8::to_java_cesu8(s);
+    out.extend_from_slice(&(encoded.len() as u16).to_be_bytes());
+    out.extend_from_slice(&encoded);
 }
 fn tag(out:&mut Vec<u8>,t:u8,key:&str) {out.push(t);string(out,key);}
 fn int(out:&mut Vec<u8>,key:&str,n:i32) {tag(out,3,key);out.extend_from_slice(&n.to_be_bytes());}
@@ -667,22 +845,28 @@ pub fn encode(clip:&Blueprint,version:i32)->Result<Vec<u8>> {
             tag(&mut out,11,"Pos");out.extend(3i32.to_be_bytes());
             for x in crate::blueprint::local(clip.span,i) {out.extend(x.to_be_bytes());}
             tag(&mut out,10,"Data");
+            let cargo=if let Cargo::NamedChest{name,contents}=cargo {
+                tag(&mut out,8,"CustomName");string(&mut out,name);
+                contents.as_deref()
+            }else{Some(cargo)};
             match cargo {
-                Cargo::Loot(id,seed)=>{
+                Some(Cargo::Loot(id,seed))=>{
                     tag(&mut out,8,"LootTable");string(&mut out,id);
                     tag(&mut out,4,"LootTableSeed");out.extend(seed.to_be_bytes());
                 }
-                Cargo::Items(items)=>encode_stacks(&mut out,items),
-                Cargo::Comparator(value)=>int(&mut out,"OutputSignal",i32::from(*value)),
-                Cargo::Crafter{disabled,items}=>{
+                Some(Cargo::Items(items))=>encode_stacks(&mut out,items),
+                Some(Cargo::Comparator(value))=>int(&mut out,"OutputSignal",i32::from(*value)),
+                Some(Cargo::Crafter{disabled,items})=>{
                     encode_stacks(&mut out,items);
                     tag(&mut out,11,"disabled_slots");out.extend(disabled.count_ones().to_be_bytes());
                     for slot in 0i32..9 {if disabled&(1u16<<slot)!=0{out.extend(slot.to_be_bytes());}}
                 }
-                Cargo::Sign{front,back,waxed}=>{
+                Some(Cargo::Sign{front,back,waxed})=>{
                     encode_sign_side(&mut out,"front_text",front);encode_sign_side(&mut out,"back_text",back);
                     tag(&mut out,1,"is_waxed");out.push(u8::from(*waxed));
                 }
+                Some(Cargo::NamedChest{..})=>return Err(BAD),
+                None=>{},
             }
             out.extend([0,0]);
             if out.len()>DECODED {return Err(LARGE);}
@@ -717,7 +901,10 @@ pub fn encode(clip:&Blueprint,version:i32)->Result<Vec<u8>> {
                 tag(&mut out,1,"ItemRotation");out.push(*rotation);
                 if let Some(id)=item {tag(&mut out,10,"Item");tag(&mut out,8,"id");string(&mut out,id);int(&mut out,"count",1);out.push(0);}
             }
-            Some(Decoration::Minecart{name})=>if let Some(name)=name {tag(&mut out,8,"CustomName");string(&mut out,name);},
+            Some(Decoration::Minecart{name,items})=>{
+                if let Some(name)=name {tag(&mut out,8,"CustomName");string(&mut out,name);}
+                if !items.is_empty(){encode_stacks(&mut out,items);}
+            }
             None=>{}
         }
         for (i,key) in FLAGS.iter().enumerate() {
@@ -746,6 +933,91 @@ pub fn encode(clip:&Blueprint,version:i32)->Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn alpha_addblocks_and_metadata_never_alias_other_materials(){
+        let mut v=Vec::new();
+        tag(&mut v,10,"Schematic");
+        for (k,n) in [("Width",5),("Height",1),("Length",1)] {int(&mut v,k,n);}
+        tag(&mut v,8,"Materials");string(&mut v,"Alpha");
+        for (key,data) in [("Blocks",&[1,1,17,53,35][..]),("Data",&[0,0,5,6,14]),("AddBlocks",&[16,0,0])] {
+            tag(&mut v,7,key);v.extend((data.len() as i32).to_be_bytes());v.extend(data);
+        }
+        v.push(0);
+        let c=decode(&v,false).unwrap();
+        assert_eq!(c.data,[1,0,2,3,4]);
+        assert_eq!(c.skipped_blocks,1);
+        assert_eq!(c.palette,["minecraft:stone","minecraft:spruce_log[axis=x]",
+            "minecraft:oak_stairs[facing=south,half=top]","minecraft:red_wool"]);
+        for i in 0..v.len(){assert!(decode(&v[..i],false).is_err());}
+        assert!(import_volume([16_777_217,1,2]).is_err());
+    }
+    #[test]
+    fn mixed_lite_versions_skip_bad_regions_entities_and_unknown_states_before_merge(){
+        let mut first=lite_part([-8,2,3],[-3,1,1],&["stone","future_block"],&[0,1,3]);
+        first.insert("DataVersion".into(),Tag::Num(3105));
+        first.insert("Entities".into(),Tag::List(vec![Tag::Num(1),lite_pig(f64::NAN,None),
+            lite_pig(-1.5,None),lite_pig(50.,None)]));
+        let second=lite_part([-9,2,3],[1;3],&["gold_block"],&[0]);
+        let root=Fields::from([("MinecraftDataVersion".into(),Tag::Num(4671)),
+            ("Regions".into(),Tag::Map(Fields::from([
+                ("a".into(),Tag::Map(first)),("b".into(),Tag::Map(second)),("c".into(),Tag::Map(Fields::new()))
+            ])))]);
+        let mut versions=vec![];
+        let c=lite_resolved(&root,&mut |clip,v|{
+            versions.push(v);
+            clip.resolve_import(|s|(!s.contains("future")).then(||(s.to_owned(),false)))
+        }).unwrap();
+        assert_eq!(versions,[Some(3105),Some(4671)]);
+        assert_eq!(c.data,[1,2,0]);
+        assert_eq!((c.count,c.skipped_blocks,c.skipped_regions,c.actors.len(),c.omitted),(2,2,1,1,3));
+        assert!(c.cargo_notice().contains("future_block"));
+    }
+    #[test]
+    fn sponge_version_and_ambiguous_palette_are_handled_per_cell(){
+        for v in [1,2] {
+            let mut b=Vec::new();
+            tag(&mut b,10,"Schematic");int(&mut b,"Version",v);int(&mut b,"DataVersion",99999);
+            for (k,n) in [("Width",4),("Height",1),("Length",1)]{int(&mut b,k,n);}
+            tag(&mut b,10,"Palette");
+            for (s,n) in [("stone",0),("invalid id",1),("glass",2),("dirt",2)]{int(&mut b,s,n);}
+            b.push(0);tag(&mut b,7,"BlockData");b.extend([0,0,0,4,0,1,2,3,0]);
+            let c=decode_with(&b,false,&mut |_,ver|{assert_eq!(ver,Some(99999));Ok(())}).unwrap();
+            assert_eq!(c.data,[1,0,0,0]);
+            assert_eq!(c.skipped_blocks,3);
+        }
+    }
+    #[test]
+    fn named_chests_and_loaded_carts_survive_wire_and_sponge(){
+        let name="Piedra 🪨";
+        let json=Tag::Text(r#"{"text":"Piedra 🪨"}"#.into());
+        assert_eq!(plain_name(&json).as_deref(),Some(name));
+        assert!(plain_name(&Tag::Text(r#"{"text":"x","clickEvent":{}}"#.into())).is_none());
+        let row=|slot|Tag::Map(Fields::from([("Slot".into(),Tag::Num(slot)),("count".into(),Tag::Num(7)),
+            ("id".into(),Tag::Text("minecraft:stone".into()))]));
+        let mut tile=Fields::from([("CustomName".into(),json),("Items".into(),Tag::List(vec![row(4)]))]);
+        let (cargo,lost)=inventory(&tile,"minecraft:trapped_chest").unwrap();
+        assert_eq!(lost,0);
+        assert_eq!(cargo.as_ref().unwrap().units(),2);
+        let kind="minecraft:hopper_minecart";
+        let actor=Actor{kind:kind.into(),pos:[0.5;3],rot:[0.;2],flags:0,dye:None,pose:None,detail:decoration(kind,&tile,[0.;3])};
+        let mut clip=Blueprint::build([2,1,1],vec!["minecraft:trapped_chest".into()],vec![1,1],vec![actor],0).unwrap();
+        clip.cargo.insert(0,cargo.unwrap());
+        tile.remove("Items");
+        tile.insert("LootTable".into(),Tag::Text("minecraft:chests/simple_dungeon".into()));
+        clip.cargo.insert(1,inventory(&tile,"minecraft:trapped_chest").unwrap().0.unwrap());
+        assert!(decoration(kind,&tile,[0.;3]).is_none());
+        tile.remove("LootTable");
+        tile.insert("Items".into(),Tag::List(vec![row(5)]));
+        assert!(decoration(kind,&tile,[0.;3]).is_none());
+        assert!(decoration("minecraft:chest_minecart",&tile,[0.;3]).is_some());
+        let wire=clip.pack();
+        for i in 0..wire.len(){assert!(Blueprint::unpack(&wire[..i]).is_err());}
+        assert_eq!(Blueprint::unpack(&wire).unwrap(),clip);
+        assert_eq!(decode(&encode(&clip,4671).unwrap(),false).unwrap(),clip);
+        clip.resolve_import(|_|None).unwrap();
+        assert!(clip.cargo.is_empty());
+        assert_eq!((clip.count,clip.skipped_blocks,clip.ignored),(0,2,4));
+    }
     #[test]
     fn gzip_v3_preserves_namespaces_holes_and_properties() {
         let clip=Blueprint::new([2,2,1],vec!["custom:tile".into(),"minecraft:oak_log[axis=z]".into()],vec![0,2,2,1]).unwrap();
@@ -781,7 +1053,7 @@ mod tests {
         for i in 0..v.len(){assert!(decode(&v[..i],false).is_err());}
         v.pop();
         tag(&mut v,9,"BlockEntities");v.extend([10,0,0,0,1,0,0]);
-        assert_eq!(decode(&v,false),Err(EXTRA));
+        assert_eq!(decode(&v,false).unwrap().ignored,1);
     }
     #[test]
     fn litematic_crosses_bit_63_and_handles_negative_extents() {
@@ -985,7 +1257,7 @@ mod tests {
         let f=Actor{kind:"minecraft:item_frame".into(),pos:[1.5,1.03125,2.5],rot:[0.,-90.],flags:0,dye:None,pose:None,
             detail:Some(Decoration::Frame{anchor:[1,1,2],facing:1,rotation:4,item:Some("minecraft:feather".into())})};
         let m=Actor{kind:"minecraft:hopper_minecart".into(),pos:[3.5,2.,1.5],rot:[0.;2],flags:0,dye:None,pose:None,
-            detail:Some(Decoration::Minecart{name:Some("Fuel".into())})};
+            detail:Some(Decoration::Minecart{name:Some("Fuel".into()),items:vec![]})};
         let occupied=Fields::from([("Items".into(),Tag::List(vec![Tag::Map(Fields::new())]))]);
         assert!(decoration("minecraft:hopper_minecart",&occupied,[0.;3]).is_none());
         let mut grid=vec![0;5*5*4];grid[0]=1;
@@ -1063,12 +1335,12 @@ mod tests {
         let mut wrong=furnished_lite(false,false);
         let p=wrong.windows(15).rposition(|s|s==b"minecraft:chest").unwrap();
         wrong[p..p+15].copy_from_slice(b"minecraft:shelf");
-        assert_eq!(decode(&wrong,true),Err(MISMATCH));
+        assert_eq!(decode(&wrong,true).unwrap().ignored,1);
         let mut out=furnished_lite(false,false);
         let x=out.windows(4).rposition(|s|s==[3,0,1,b'x']).unwrap()+4;
         for invalid in [-1i32,6,0] {
             out[x..x+4].copy_from_slice(&invalid.to_be_bytes());
-            assert_eq!(decode(&out,true),Err(MISMATCH));
+            assert_eq!(decode(&out,true).unwrap().ignored,1);
         }
     }
     #[test]
