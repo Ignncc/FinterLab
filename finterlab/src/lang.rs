@@ -89,6 +89,7 @@ impl Language {
             "La construcción te atravesaría. Apártate e inténtalo de nuevo."=>"The build would overlap you. Move away and try again.",
             "Posición del jugador no válida."=>"Invalid player position.",
             "Falló una escritura. Se restauraron los cambios."=>"Write failed. Changes rolled back.",
+            "Colocación cancelada. Se restauraron los cambios."=>"Placement cancelled. Changes rolled back.",
             "No se pudo restaurar toda la zona. Revisa el mundo de prueba."=>"Could not restore the entire area. Check the test world.",
             "No hay más pasos en este historial de FinterLab."=>"No more steps in this FinterLab history.",
             "Vuelve a la dimensión de la última colocación."=>"Return to the dimension of the last placement.",

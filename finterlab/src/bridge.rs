@@ -537,6 +537,7 @@ fn problem(err:Failure)->&'static str {
         Failure::NoHistory=>"No hay más pasos en este historial de FinterLab.",
         Failure::WrongLevel=>"Vuelve a la dimensión de la última colocación.",
         Failure::Memory=>"No hay memoria disponible para esta edición.",
+        Failure::Cancelled=>"Colocación cancelada. Se restauraron los cambios.",
     }
 }
 fn start(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:Packet)->Result<(),String> {

@@ -8,7 +8,7 @@ const LIMIT: usize = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
     Unavailable(Pos), Contents(Pos), Obstacle(Pos), Overlap(Pos), Distance(Pos),
-    Reverted(Pos), Incomplete(Pos), NoHistory, WrongLevel, Memory,
+    Reverted(Pos), Incomplete(Pos), NoHistory, WrongLevel, Memory, Cancelled,
 }
 impl Failure {
     pub fn marker(&self) -> Option<Pos> {
@@ -93,8 +93,8 @@ impl<S,L,M> Default for History<S,L,M> {
     fn default()->Self {Self{done:Vec::new(),undone:Vec::new()}}
 }
 
-#[derive(PartialEq,Eq)]
-enum Phase { Scan, Entities, Write, Spawn, Rollback }
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Phase { Scan, Entities, Write, Spawn, Rollback }
 pub struct Task<S,L,M> {
     pub op:Operation,
     pub level:L,
@@ -130,7 +130,36 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
             previous:Snapshots::new(),overlay:false,replaced:0,protected:0,outside:0,cargo:Snapshots::new(),
             omitted:0,loaded:0,failed:None,partial:false,actor_count:0,actor_skipped:0,skipped:0})
     }
+    // A cursor is only reported at a tick boundary, after readback and
+    // metadata checks. During scan the denominator is still provisional.
+    pub fn progress(&self)->(Phase,usize,usize){
+        match self.phase {
+            Phase::Scan=>(self.phase,self.cursor,self.blocks.len()),
+            Phase::Entities=>(self.phase,0,self.changes.len()),
+            Phase::Write|Phase::Rollback=>(self.phase,self.cursor,self.changes.len()),
+            Phase::Spawn=>(self.phase,self.changes.len(),self.changes.len()),
+        }
+    }
+    pub fn cancel(&mut self)->bool {
+        if self.op!=Operation::Place || !self.applied.is_empty() || self.phase==Phase::Rollback {return false;}
+        self.cursor=match self.phase {
+            Phase::Write=>self.cursor,
+            Phase::Spawn=>self.changes.len(),
+            _=>0,
+        };
+        self.phase=Phase::Rollback;
+        true
+    }
+    #[allow(dead_code)] // Used by the standalone plan verifier and unit tests.
     pub fn step(&mut self,h:&mut History<S,L,M>,w:&mut impl World<S,M>,bounds:Bounds,budget:usize)
+        ->Result<Option<Outcome>>
+    {
+        self.step_reporting(h,w,bounds,budget,|_|{})
+    }
+    // `retire` removes a position from the pending preview. A preflight
+    // exclusion is never added to the number of successful writes.
+    pub fn step_reporting(&mut self,h:&mut History<S,L,M>,w:&mut impl World<S,M>,bounds:Bounds,budget:usize,
+                          mut retire:impl FnMut(Pos))
         ->Result<Option<Outcome>>
     {
         let replay=matches!(self.op,Operation::Undo|Operation::Redo);
@@ -152,6 +181,7 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                         // fresh placements can clip; history must stay retryable.
                         if !replay && !bounds.inside_height(pos) {
                             self.outside+=1;self.skipped+=1;
+                            if self.op==Operation::Place {retire(pos);}
                             if let Some(c)=self.cargo.get(&pos){self.omitted+=c.units();}
                             continue;
                         }
@@ -164,12 +194,14 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                             if let Some(content)=data {self.previous.insert(pos,content);}
                         } else {
                             if before==after {
+                                if self.op==Operation::Place {retire(pos);}
                                 if let Some(c)=self.cargo.get(&pos){self.omitted+=c.units();}
                                 self.skipped+=1;continue;
                             }
                             if !w.air(before) {
                                 if !self.overlay {return Err(Failure::Obstacle(pos));}
                                 if w.protected(pos,before)? {
+                                    if self.op==Operation::Place {retire(pos);}
                                     if let Some(c)=self.cargo.get(&pos){self.omitted+=c.units();}
                                     self.skipped+=1;self.protected+=1;continue;
                                 }
@@ -245,6 +277,7 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                             Err(_)=>{self.failed=Some(c.pos);break;}
                         }
                         if self.failed.is_some(){break;}
+                        if self.op==Operation::Place {retire(c.pos);}
                     }
                     if self.failed.is_some(){self.phase=Phase::Rollback;continue;}
                     self.phase=Phase::Spawn;self.cursor=0;
@@ -265,8 +298,9 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                             }
                             _=>self.partial=true,
                         }
+                        if self.partial && self.failed.is_none(){self.failed=Some(c.pos);}
                     }
-                    let p=self.failed.unwrap();
+                    let Some(p)=self.failed else{return Err(Failure::Cancelled);};
                     return Err(if self.partial {Failure::Incomplete(p)}else{Failure::Reverted(p)});
                 }
                 Phase::Spawn=>{
@@ -351,6 +385,50 @@ mod tests {
     const B:Bounds=Bounds{player:[[25.2,-60.,7.1],[25.8,-58.2,7.7]],border:[-300.,-300.,300.,300.],height:[-64,320]};
     const PAL:[u8;5]=[1,2,3,4,5];
     fn pose()->Pose {Pose::new([26,-60,14],0,false).unwrap()}
+
+    #[test]
+    fn placement_progress_excludes_skips_and_cancel_rolls_back_only_confirmed_cells(){
+        for budget in [1,5,9] {
+            let mut w=Map::default();
+            let mut h=Journal::default();
+            w.data.insert([0,0,0],1);
+            let mut t=Task::new(&h,Operation::Place,0,
+                vec![([0,0,0],1),([0,400,0],1),([1,0,0],1),([2,0,0],1),([3,0,0],1)],vec![]).unwrap();
+            let mut retired=vec![];
+            assert_eq!(t.step_reporting(&mut h,&mut w,B,budget,|p|retired.push(p)),Ok(None));
+            assert_eq!(retired.len(),if budget==1 {1}else if budget==5 {2}else{3});
+            if budget==9 {assert_eq!(t.progress(),(Phase::Write,1,3));}
+            assert!(t.cancel());
+            assert_eq!(t.step(&mut h,&mut w,B,4),Err(Failure::Cancelled));
+            assert_eq!(w.data.len(),1);
+            assert_eq!(w.read([0,0,0]),Some(1));
+            assert!(h.done.is_empty() && h.undone.is_empty());
+        }
+    }
+
+    #[test]
+    fn unconfirmed_writes_never_retire_and_cancellation_keeps_foreign_edits(){
+        for rejected in [true,false] {
+            let mut w=Map::default();
+            let mut h=Journal::default();
+            if rejected {w.pretend=Some(1);}
+            let mut t=Task::new(&h,Operation::Place,0,vec![([0;3],1),([1;3],1)],vec![]).unwrap();
+            let mut retired=vec![];
+            assert_eq!(t.step_reporting(&mut h,&mut w,B,6,|p|retired.push(p)),Ok(None));
+            if rejected {
+                assert!(retired.is_empty());
+                assert!(!t.cancel());
+                assert_eq!(t.step(&mut h,&mut w,B,4),Err(Failure::Reverted([0;3])));
+            } else {
+                assert_eq!(retired,[[0;3]]);
+                assert!(t.cancel());
+                w.data.insert([0;3],2);
+                assert_eq!(t.step(&mut h,&mut w,B,4),Err(Failure::Incomplete([0;3])));
+                assert_eq!(w.read([0;3]),Some(2));
+            }
+            assert!(h.done.is_empty());
+        }
+    }
 
     #[test]
     fn check_is_read_only_and_all_48_poses_round_trip() {

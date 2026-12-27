@@ -18,8 +18,13 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   arrastre sigue en bloques. 45 pruebas existentes de escena, gizmo y
   renderer correctas y una nueva prueba a 2–512 bloques, FOV 35/70/105°,
   ambos sentidos y precisión de traslación y giro. Sin prueba en Minecraft.
-- En curso: confirmaciones de la tarea
-  creativa del servidor por lotes, holograma temporal y HUD. Conservar los
+- `98499d2` guarda el gizmo. `placement.rs` ya distingue exclusiones de
+  preflight y escrituras con relectura correcta. Se agregó cancelación por
+  el rollback existente antes de crear entidades y una transformación
+  inversa en `scene.rs`. 23 pruebas del motor de colocación correctas:
+  incluyen cancelación, cambios ajenos y escritura sin efecto.
+- En curso: transmitir al cliente los índices retirados por lote, mantener
+  el recorte durante el holograma, HUD y `/flab cancel`. Conservar los
   límites de Horizon, la guía de Survival y el historial transaccional.
 - Pendiente: pruebas automatizadas, validación de paquete con Actions, publicar
   solo prerelease, y pruebas de beta.2 dentro del juego.

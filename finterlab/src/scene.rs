@@ -148,6 +148,17 @@ impl Pose {
         })
     }
 
+    pub fn source_cell(self,world:Pos)->Option<Pos> {
+        let mut local=[0;3];
+        for (a,row) in basis(self.turn,self.mirrored).into_iter().enumerate() {
+            let j=row.unsigned_abs() as usize-1;
+            let d=world[a].checked_sub(self.min[a])?;
+            if !(0..self.span[j]).contains(&d){return None;}
+            local[j]=if row>0 {d}else{self.span[j]-1-d};
+        }
+        Some(local)
+    }
+
     pub fn mapped_axis(self,axis:usize)->usize {
         let rows=basis(self.turn,false);
         rows.iter().position(|r|r.unsigned_abs() as usize==axis+1).unwrap_or(axis)
