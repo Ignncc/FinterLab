@@ -126,8 +126,9 @@ impl FinterLab {
                     Ok(false)=>{},
                     Err(e)=>{
                         tracker.blocked=true;
-                        let message=crate::language(host).text("No se pudo recuperar la guía","Could not restore the guide");
-                        notice(host,format!("{message} · {e}"));
+                        let lang=crate::language(host);
+                        let message=lang.text("No se pudo recuperar la guía","Could not restore the guide");
+                        notice(host,format!("{message} · {}",lang.diagnostic(e)));
                     }
                 }
             }
@@ -153,8 +154,9 @@ impl FinterLab {
                     Ok(bytes)=>{tracker.encoded=Some(bytes);tracker.blocked=false;}
                     Err(e)=>{
                         tracker.encoded=None;tracker.blocked=true;
-                        let message=crate::language(host).text("No se pudo guardar la guía","Could not save the guide");
-                        notice(host,format!("{message} · {e}"));
+                        let lang=crate::language(host);
+                        let message=lang.text("No se pudo guardar la guía","Could not save the guide");
+                        notice(host,format!("{message} · {}",lang.diagnostic(e)));
                     }
                 }
                 // Don't retry a failed disk write on every tick. Another
@@ -169,8 +171,9 @@ impl FinterLab {
                 Ok(())
             })();
             if let Err(e)=result {
-                let message=crate::language(host).text("No se pudo quitar la guía guardada","Could not remove the saved guide");
-                notice(host,format!("{message} · {e}"));
+                let lang=crate::language(host);
+                let message=lang.text("No se pudo quitar la guía guardada","Could not remove the saved guide");
+                notice(host,format!("{message} · {}",lang.diagnostic(e)));
             }
             tracker.encoded=None;
         }

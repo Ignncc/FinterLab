@@ -33,7 +33,28 @@ fn language(host:&dyn ClientHost)->Language {
     Language::from_code(host.client_session().client_language().as_deref())
 }
 
-const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\nR · Anillos   V · Mover   Enter · Fijar guía o colocar en creativo\nSupervivencia · /flab guide · /flab layer up|down|all · /flab resume · F8 Materiales\nErrores · /flab error next|prev|auto\nCreativo · Ctrl+Z · Deshacer   Ctrl+Y · Rehacer\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab overlay on|off · Superponer bloques (activo al abrir un plano)\n/flab check · place (coloca en creativo) · undo · redo";
+fn help(lang:Language)->String {
+    [
+        lang.text("F8 o /flab · Biblioteca de planos y controles","F8 or /flab · Plan library and controls"),
+        lang.text("Por defecto: R · Anillos   V · Mover   Enter · Fijar guía o colocar en creativo",
+            "Defaults: R · Rings   V · Move   Enter · Pin guide or place in creative"),
+        lang.text("Supervivencia · Inicio · Todas las capas   Re/Av Pág · Subir/bajar   F8 · Materiales",
+            "Survival · Home · All layers   PgUp/PgDn · Up/down   F8 · Materials"),
+        "/flab guide · /flab layer up|down|all · /flab resume",
+        lang.text("Errores · /flab error next|prev|auto","Errors · /flab error next|prev|auto"),
+        lang.text("Creativo · Ctrl+Z · Deshacer   Ctrl+Y · Rehacer","Creative · Ctrl+Z · Undo   Ctrl+Y · Redo"),
+        "/flab pos1 · pos2 · copy · paste · demo",
+        "/flab save 1 · load 1 · slots · overwrite 1 (1-9)",
+        "/flab import schem 1 · import litematic 1",
+        "/flab all · ghost · solid · box · faces · gizmo · here · status · clear",
+        "/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z",
+        "/flab move up|down|east|west|north|south",
+        lang.text("/flab overlay on|off · Superponer bloques (activo al abrir un plano)",
+            "/flab overlay on|off · Replace blocks (on when opening a plan)"),
+        lang.text("/flab check · place (coloca en creativo) · undo · redo",
+            "/flab check · place (places blocks in creative) · undo · redo"),
+    ].join("\n")
+}
 
 fn line(message:String)->Text {
     let mut text=Text::literal(format!("FinterLab · {message}"));
@@ -88,13 +109,14 @@ impl State {
     }
 
     fn prepare(&mut self,op:Operation)->Result<(Option<scene::Pose>,i64),String> {
-        if self.survival || self.guide.is_some(){return Err("La guía es solo visual.".into());}
+        if self.survival || self.guide.is_some(){return Err(self.lang.text("La guía es solo visual.","The guide is visual only.").into());}
         let pose=if matches!(op,Operation::Place|Operation::Check) {
             if let Some(e)=self.preview.as_ref().and_then(|v|v.error.clone()) {return Err(e);}
             let valid=self.mode.is_some_and(Mode::models) && self.report.copies+self.report.sampled==self.expected() && !self.report.incompatible
                 && !self.report.no_camera && self.report.frames>0;
             let snapshot=self.scene.filter(|s|valid && !s.dragging()).and_then(|s|s.pose())
-                .ok_or("Usa /flab all y suelta el control cuando veas el plano completo.")?;
+                .ok_or(self.lang.text("Usa /flab all y suelta el control cuando veas el plano completo.",
+                    "Use /flab all and release the control once the full plan is visible."))?;
             Some(snapshot)
         } else {None};
         self.invalidate();
@@ -113,7 +135,7 @@ impl State {
             }
         }
         match action {
-            Action::Help=>return HELP.into(),
+            Action::Help=>return help(lang),
             Action::Overlay(enabled)=>{
                 if self.survival{return lang.text("Superponer solo está disponible en creativo.","Overlay is only available in creative.").into();}
                 if self.mode.is_none() || self.mode==Some(Mode::Selection){return lang.text("Muestra un plano primero.","Show a plan first.").into();}
@@ -138,7 +160,7 @@ impl State {
                 }
                 let Some(mode)=self.mode else {return lang.text("Sin vista previa. Usa /flab all.","No preview. Use /flab all.").into()};
                 let mut s=format!("{} · {}",mode.label(lang),self.report.details(lang));
-                if let Some(e)=self.preview.as_ref().and_then(|v|v.error.as_ref()) {s.push_str(&format!(" · {e}"));}
+                if let Some(e)=self.preview.as_ref().and_then(|v|v.error.as_ref()) {s.push_str(&format!(" · {}",lang.diagnostic(e.clone())));}
                 if self.overlay() {s.push_str(lang.text(" · Superponer activo"," · Overlay on"));}
                 if let Some(c)=self.active() {
                     let note=c.cargo_notice(lang);
@@ -151,7 +173,7 @@ impl State {
                 }
                 return s;
             }
-            Action::Library(_)|Action::Request(_)=>return HELP.into(),
+            Action::Library(_)|Action::Request(_)=>return help(lang),
             Action::Rotate(_)|Action::Turn(_,_)|Action::Flip(_)|Action::Move(_,_)=>{
                 let Some(scene)=self.scene.as_mut() else {return lang.text("Primero usa /flab all.","Use /flab all first.").into();};
                 scene.transform(action);
@@ -201,52 +223,54 @@ struct FinterLab { inner:Arc<Mutex<State>>, menu:Mutex<shelf::Desk>, resume:Mute
 
 impl FinterLab {
     fn library(&self,host:&dyn ClientHost,tool:Tool)->Result<String,String> {
+        let lang=self.state().lang;
         if !host.client_session().client_server().is_some_and(|s|s.integrated_local) {
-            return Err("Abre un mundo local de un jugador.".into());
+            return Err(lang.text("Abre un mundo local de un jugador.","Open a local single-player world.").into());
         }
         let clip=match tool {
             Tool::Corner(id)=>{
-                let hit=host.raycast(64.).ok_or("Apunta directamente a un bloque a menos de 64 bloques.")?;
+                let hit=host.raycast(64.).ok_or(lang.text("Apunta directamente a un bloque a menos de 64 bloques.","Aim at a block within 64 blocks."))?;
                 let p=[hit.block_x,hit.block_y,hit.block_z];
                 let mut state=self.state();
-                let a=if id==0 {p} else {state.corners[0].ok_or("Marca la primera esquina con /flab pos1.")?};
+                let a=if id==0 {p} else {state.corners[0].ok_or(lang.text("Marca la primera esquina con /flab pos1.","Mark the first corner with /flab pos1."))?};
                 let (_,span)=blueprint::corners(a,p)?;
                 state.clear();
                 state.corners=[Some(a),(id==1).then_some(p)];
                 state.mode=Some(Mode::Selection);
                 state.scene=Some(Scene::selection(a,p));
-                let next=if id==0 {"Apunta a la esquina opuesta y usa /flab pos2."} else {"Usa /flab copy."};
-                return Ok(format!("Esquina {} · {p:?} · {}×{}×{} · {next}",id+1,span[0],span[1],span[2]));
+                let next=if id==0 {lang.text("Apunta a la esquina opuesta y usa /flab pos2.","Aim at the opposite corner and use /flab pos2.")}
+                    else {lang.text("Usa /flab copy.","Use /flab copy.")};
+                return Ok(format!("{} {} · {p:?} · {}×{}×{} · {next}",lang.text("Esquina","Corner"),id+1,span[0],span[1],span[2]));
             }
             Tool::Copy=>{
                 let [Some(a),Some(b)]=self.state().corners else {
-                    return Err("Marca dos esquinas con /flab pos1 y /flab pos2.".into());
+                    return Err(lang.text("Marca dos esquinas con /flab pos1 y /flab pos2.","Mark both corners with /flab pos1 and /flab pos2.").into());
                 };
                 self.state().capture=Some(clipboard::Capture::new(a,b)?);
-                return Ok("Copiando por partes. Conserva la zona cargada.".into());
+                return Ok(lang.text("Copiando por partes. Conserva la zona cargada.","Copying in batches. Keep the area loaded.").into());
             }
-            Tool::Paste=>self.state().clip.clone().ok_or("Copia o carga un plano primero.")?,
+            Tool::Paste=>self.state().clip.clone().ok_or(lang.text("Copia o carga un plano primero.","Copy or load a plan first."))?,
             Tool::Demo=>{
                 let mut state=self.state();
                 state.clear();
                 state.demo=true;
                 state.mode=Some(Mode::All);
-                return Ok("Arco de prueba. /flab paste recupera tu copia.".into());
+                return Ok(lang.text("Arco de prueba. /flab paste recupera tu copia.","Test arch. Use /flab paste to restore your copy.").into());
             }
             Tool::Save(n,overwrite)=>{
                 let (clip,pose)={
                     let state=self.state();
                     if state.demo || state.mode==Some(Mode::Selection) {
-                        return Err("Muestra primero tu plano con /flab copy o /flab paste.".into());
+                        return Err(lang.text("Muestra primero tu plano con /flab copy o /flab paste.","Show your plan with /flab copy or /flab paste first.").into());
                     }
-                    let clip=state.clip.clone().ok_or("Copia o importa un plano primero.")?;
-                    if state.scene.is_some_and(|s|s.dragging()){return Err("Suelta el control antes de guardar.".into());}
+                    let clip=state.clip.clone().ok_or(lang.text("Copia o importa un plano primero.","Copy or import a plan first."))?;
+                    if state.scene.is_some_and(|s|s.dragging()){return Err(lang.text("Suelta el control antes de guardar.","Release the control before saving.").into());}
                     let pose=state.scene.and_then(|s|s.pose()).unwrap_or_else(||scene::Pose::new([0;3],0,false).unwrap());
                     (clip,pose)
                 };
-                return clipboard::save(host,n,overwrite,&clip,pose);
+                return clipboard::save(host,n,overwrite,&clip,pose,lang);
             }
-            Tool::Slots=>return clipboard::slots(host),
+            Tool::Slots=>return clipboard::slots(host,lang),
             Tool::Load(n)=>Arc::new(clipboard::load(host,n,None)?),
             Tool::Import(n,lite)=>Arc::new(clipboard::load(host,n,Some(lite))?),
         };
@@ -256,11 +280,10 @@ impl FinterLab {
             Tool::Paste=>self.state().clip_name.clone(),
             Tool::Load(n)=>format!("slot-{n}.schem"),
             Tool::Import(n,lite)=>format!("{n}.{}",if lite {"litematic"}else{"schem"}),
-            _=>"Mi copia".to_owned(),
+            _=>lang.text("Mi copia","My copy").to_owned(),
         };
         let actors=clip.actors.len();
         let omitted=clip.omitted;
-        let lang=self.state().lang;
         let note=clip.cargo_notice(lang);
         let details=if note.is_empty(){String::new()}else{format!(" · {note}")};
         self.show_clip(clip,name);
@@ -281,7 +304,7 @@ impl FinterLab {
         match guide::mode(host) {
             Some(mod_api::GameMode::Survival)=>return self.start_guide(host,op),
             Some(mod_api::GameMode::Creative)=>{},
-            _=>return Err("Entra en supervivencia o creativo para usar el plano.".into()),
+            _=>return Err(self.state().lang.text("Entra en supervivencia o creativo para usar el plano.","Switch to survival or creative to use the plan.").into()),
         }
         let (prepared,clip,overlay)={
             let mut state=self.state();
@@ -365,17 +388,17 @@ impl Hooks for FinterLab {
             _=>None,
         };
         if let Some(message)=guide_action {
-            let _=host.chat_line(line(message.unwrap_or_else(|e|e)));
+            let _=host.chat_line(line(message.unwrap_or_else(|e|lang.diagnostic(e))));
             return Flow::Cancel;
         }
         let Some(action)=scene::parse(event.command) else {return Flow::Continue;};
         let message=if let Action::Request(op)=action {
             match self.request(host,op) {
                 Ok(())=>return Flow::Cancel,
-                Err(e)=>e,
+                Err(e)=>lang.diagnostic(e),
             }
         } else if let Action::Library(tool)=action {
-            self.library(host,tool).unwrap_or_else(|e|e)
+            self.library(host,tool).unwrap_or_else(|e|lang.diagnostic(e))
         } else {self.state().command(action)};
         let _=host.chat_line(line(message));
         Flow::Cancel
@@ -426,7 +449,8 @@ impl Hooks for FinterLab {
         };
         {
             if let Err(message)=self.request(host,operation) {
-                let _=host.chat_line(line(message));
+                let lang=self.state().lang;
+                let _=host.chat_line(line(lang.diagnostic(message)));
             }
         }
     }
@@ -442,11 +466,13 @@ impl Hooks for FinterLab {
             match job.step(host) {
                 Ok(None)=>self.state().capture=Some(job),
                 Ok(Some(c))=>{
-                    let msg=format!("Copia lista · {} bloques · {} entidades · {} omitidas.",c.count,c.actors.len(),c.omitted);
-                    self.show_clip(Arc::new(c),"Mi copia".into());
+                    let lang=self.state().lang;
+                    let msg=format!("{} · {} {} · {} {} · {} {}.",lang.text("Copia lista","Copy ready"),
+                        c.count,lang.text("bloques","blocks"),c.actors.len(),lang.text("entidades","entities"),c.omitted,lang.text("omitidas","skipped"));
+                    self.show_clip(Arc::new(c),lang.text("Mi copia","My copy").into());
                     let _=host.chat_line(line(msg));
                 }
-                Err(e)=>{let _=host.chat_line(line(e));}
+                Err(e)=>{let message=self.state().lang.diagnostic(e);let _=host.chat_line(line(message));}
             }
         }
     }
@@ -660,6 +686,17 @@ impl Hooks for FinterLab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn help_preserves_commands_and_describes_layer_reset_in_both_languages(){
+        for (lang,key) in [(Language::Spanish,"Inicio · Todas las capas"),(Language::English,"Home · All layers")]{
+            let mut state=State{lang,..Default::default()};
+            let help=state.command(Action::Help);
+            assert!(help.contains(key));
+            for cmd in ["/flab layer up|down|all","/flab error next|prev|auto","/flab import schem","/flab check"] {
+                assert!(help.contains(cmd));
+            }
+        }
+    }
     #[test]
     fn language_switch_keeps_progress_selected_error_and_coordinates() {
         let mut st=State{survival:true,lang:Language::English,..Default::default()};

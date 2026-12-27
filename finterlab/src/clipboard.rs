@@ -80,9 +80,9 @@ impl Capture {
             let pos=std::array::from_fn(|j|min[j]+rel[j]);
             if (i%4096==0 || (rel[0]==0 || pos[0].rem_euclid(16)==0) &&
                (rel[2]==0 || pos[2].rem_euclid(16)==0)) && !level.is_loaded(host,pos) {
-                return Err(format!("Zona sin cargar en {pos:?}."));
+                return Err(format!("Zona sin cargar · {pos:?}"));
             }
-            let state=level.block_state(host,pos).ok_or_else(||format!("Zona sin cargar en {pos:?}."))?;
+            let state=level.block_state(host,pos).ok_or_else(||format!("Zona sin cargar · {pos:?}"))?;
             let id=match cache.entry(state) {
                 std::collections::hash_map::Entry::Occupied(e)=>*e.get(),
                 std::collections::hash_map::Entry::Vacant(e)=>{
@@ -141,7 +141,7 @@ fn tilted(name:&str,p:Pose)->Result<String,String> {
                 pairs.push(format!("axis={}",["x","y","z"][p.mapped_axis(axis)]));
             }
             "waterlogged"|"persistent"|"distance"|"snowy"|"lit"|"powered"|"level"=>pairs.push(pair.to_string()),
-            _=>return Err(format!("Giro vertical incompatible con {block}. Usa /flab paste y gira en Y.")),
+            _=>return Err(format!("Giro vertical incompatible. Usa /flab paste y gira en Y. · {block}")),
         }
     }
     Ok(format!("{block}[{}]",pairs.join(",")))
@@ -208,7 +208,7 @@ pub fn oriented(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Blueprint,String>
 }
 
 fn path(name:&str)->Result<ConfigPath,String> {ConfigPath::new(name).map_err(|e|e.to_string())}
-pub fn slots(host:&dyn Host)->Result<String,String> {
+pub fn slots(host:&dyn Host,lang:crate::lang::Language)->Result<String,String> {
     let files=host.data_files();
     let mut used=Vec::new();
     for n in 1..=9 {
@@ -216,18 +216,19 @@ pub fn slots(host:&dyn Host)->Result<String,String> {
             used.push(n.to_string());
         }
     }
-    if used.is_empty(){Ok("9 ranuras libres. Usa /flab save 1.".into())}
-    else {Ok(format!("Ranuras ocupadas · {} · /flab load <1-9>",used.join(", ")))}
+    if used.is_empty(){Ok(lang.text("9 ranuras libres. Usa /flab save 1.","9 empty slots. Use /flab save 1.").into())}
+    else {Ok(format!("{} · {} · /flab load <1-9>",lang.text("Ranuras ocupadas","Used slots"),used.join(", ")))}
 }
 
-pub fn save(host:&dyn Host,n:u8,overwrite:bool,clip:&Blueprint,p:Pose)->Result<String,String> {
+pub fn save(host:&dyn Host,n:u8,overwrite:bool,clip:&Blueprint,p:Pose,lang:crate::lang::Language)->Result<String,String> {
     let dest=path(&format!("slot-{n}.schem"))?;
     let files=host.data_files();
     if !overwrite && files.stat(&dest).map_err(|e|e.to_string())?.is_some() {
-        return Err(format!("Ranura {n} ocupada. Para reemplazarla usa /flab overwrite {n}."));
+        return Err(format!("{} {n} {} /flab overwrite {n}.",lang.text("Ranura","Slot"),
+            lang.text("ocupada. Para reemplazarla usa","in use. To replace it use")));
     }
     write_schem(host,&dest,clip,p)?;
-    Ok(format!("Guardado · slot-{n}.schem · {} bloques · /flab load {n}",clip.count))
+    Ok(format!("{} · slot-{n}.schem · {} {} · /flab load {n}",lang.text("Guardado","Saved"),clip.count,lang.text("bloques","blocks")))
 }
 
 pub fn write_schem(host:&dyn Host,dest:&ConfigPath,clip:&Blueprint,p:Pose)->Result<(),String> {
@@ -249,7 +250,7 @@ pub fn read_plan(host:&dyn Host,name:&str,lite:bool)->Result<Blueprint,String> {
     let file=path(name)?;
     let files=host.data_files();
     let stat=files.stat(&file).map_err(|e|e.to_string())?
-        .ok_or_else(||format!("Falta horizon-mod-data/finterlab/{name}"))?;
+        .ok_or_else(||format!("Archivo ausente · horizon-mod-data/finterlab/{name}"))?;
     if stat.len>format::FILE_MAX as u64 {return Err("El archivo supera 16 MiB.".into());}
     let bytes=files.read(&file).map_err(|e|e.to_string())?;
     let current=host.server_data_version();

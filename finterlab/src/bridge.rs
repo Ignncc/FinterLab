@@ -24,6 +24,7 @@ static CAPTURE_SERIAL:Mutex<i64>=Mutex::new(0);
 const CHUNK:usize=12_000;
 const BUDGET:usize=4096;
 use crate::blueprint::MAX_PLAN;
+use crate::lang::Language;
 
 #[derive(PayloadCodec)]
 struct Packet {
@@ -95,30 +96,32 @@ fn dimension(host:&dyn ClientHost)->Option<String> {
 pub fn request(host:&mut dyn ClientHost, op:Operation, pose:Option<Pose>, serial:i64, clip:Option<&Blueprint>, overlay:bool)
     -> Result<(),String>
 {
-    let dimension=dimension(host).ok_or("Abre un mundo local de un jugador en creativo.")?;
+    let lang=crate::language(host);
+    let dimension=dimension(host).ok_or(lang.text("Abre un mundo local de un jugador en creativo.","Open a local single-player world in creative."))?;
     let code=match op {
         Operation::Check=>CHECK, Operation::Place=>PLACE,
         Operation::Undo=>UNDO, Operation::Redo=>REDO,
     };
     if matches!(op,Operation::Check|Operation::Place) && pose.is_none() {
-        return Err("Usa /flab all y espera a ver la vista completa.".into());
+        return Err(lang.text("Usa /flab all y espera a ver la vista completa.","Use /flab all and wait for the full preview.").into());
     }
     let data=pose.and(clip).map(|b|b.pack_limited(MAX_PLAN)).transpose()?.unwrap_or_default();
     let Pose{min:[x,y,z],turn,mirrored,..}=pose.unwrap_or_else(||Pose::new([0;3],0,false).unwrap());
     let packet=Packet{code,serial,dimension,x,y,z,turn:turn.into(),mirrored,overlay,data};
     if UPLOAD.lock().unwrap_or_else(|e|e.into_inner()).is_some(){
-        return Err("Ya se está enviando un plano.".into());
+        return Err(lang.text("Ya se está enviando un plano.","A plan is already being sent.").into());
     }
     if packet.data.len()<=CHUNK {return send(host,&packet);}
     let first=fragment(&packet,0);
     send(host,&first)?;
     *UPLOAD.lock().unwrap_or_else(|e|e.into_inner())=Some((packet,CHUNK));
-    let _=host.chat_line(crate::line("Enviando el plano por partes. Mantén el mundo abierto.".into()));
+    let _=host.chat_line(crate::line(lang.text("Enviando el plano por partes. Mantén el mundo abierto.",
+        "Sending the plan in batches. Keep the world open.").into()));
     Ok(())
 }
 fn send(host:&mut dyn ClientHost,p:&Packet)->Result<(),String>{
     let up=UP.lock().unwrap_or_else(|e|e.into_inner()).clone().ok_or("Canal no disponible.")?;
-    up.send(host,p).map(drop).map_err(|e|format!("No se pudo enviar el plano ({e:?})."))
+    up.send(host,p).map(drop).map_err(|e|format!("No se pudo enviar el plano · {e:?}"))
 }
 pub fn request_hanging(host:&mut dyn ClientHost,min:Pos,ids:&[u128])->Result<i64,String>{
     let dimension=dimension(host).ok_or("No hay mundo local.")?;
@@ -202,13 +205,15 @@ pub fn pump(host:&mut dyn ClientHost) {
     let pending=UPLOAD.lock().unwrap_or_else(|e|e.into_inner()).take();
     let Some((p,mut at))=pending else{return};
     if dimension(host).as_deref()!=Some(&p.dimension) {
-        let _=host.chat_line(crate::line("Transferencia cancelada al cambiar de dimensión.".into()));
+        let lang=crate::language(host);
+        let _=host.chat_line(crate::line(lang.text("Transferencia cancelada al cambiar de dimensión.","Transfer cancelled after changing dimensions.").into()));
         return;
     }
     for _ in 0..4 {
         if let Err(e)=send(host,&fragment(&p,at)) {
             // Never leave a half-sent plan blocking future requests.
-            let _=host.chat_line(crate::line(format!("{e} Vuelve a enviar el plano.")));
+            let lang=crate::language(host);
+            let _=host.chat_line(crate::line(format!("{} · {}",lang.diagnostic(e),lang.text("Vuelve a enviar el plano.","Send the plan again."))));
             return;
         }
         at+=CHUNK;
@@ -507,6 +512,11 @@ fn spawn_data(a:&Actor)->mod_api::Compound {
     }
     nbt
 }
+// The integrated server shares Horizon's loaded language table. Only look
+// up the locale when emitting feedback, never during block processing.
+fn server_language(host:&dyn ServerHost)->Language {
+    Language::from_code(host.translate("finterlab.language").as_deref())
+}
 fn validate(host:&dyn ServerHost,p:PlayerRef,dim:&str)->Result<LevelRef,&'static str>{
     if !permitted(p.is_singleplayer_owner(host),p.game_mode(host)==Some(GameMode::Creative),
         host.players().server_players().len()){
@@ -557,7 +567,11 @@ fn start(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:Packet)->Res
     task.overlay=packet.overlay && matches!(op,Operation::Place|Operation::Check);
     s.job=Some(Job{player:p,task,packet,paused:false});
     advance(s,host);
-    if s.job.is_some(){let _=p.tell(host,crate::line("Edición en curso. Espera el resultado antes de salir.".into()));}
+    if s.job.is_some(){
+        let lang=server_language(host);
+        let _=p.tell(host,crate::line(lang.text("Edición en curso. Espera el resultado antes de salir.",
+            "Edit in progress. Wait for the result before leaving.").into()));
+    }
     Ok(())
 }
 fn advance(s:&mut Session,host:&mut dyn ServerHost) {
@@ -565,7 +579,11 @@ fn advance(s:&mut Session,host:&mut dyn ServerHost) {
     let p=job.player;
     let level=job.task.level;
     if validate(host,p,&job.packet.dimension)!=Ok(level) {
-        if !job.paused {let _=p.tell(host,crate::line("Edición en pausa. Regresa al mundo en creativo sin otros jugadores.".into()));}
+        if !job.paused {
+            let lang=server_language(host);
+            let _=p.tell(host,crate::line(lang.text("Edición en pausa. Regresa al mundo en creativo sin otros jugadores.",
+                "Edit paused. Return to the world alone in creative.").into()));
+        }
         job.paused=true;return;
     }
     job.paused=false;
@@ -578,27 +596,31 @@ fn advance(s:&mut Session,host:&mut dyn ServerHost) {
     let result=job.task.step(&mut s.history,&mut w,Bounds{player,border,height:[min_y,max_y]},BUDGET);
     if matches!(result,Ok(None)){return;}
     let Job{task,mut packet,..}=s.job.take().unwrap();
+    let lang=server_language(host);
     let show=matches!(task.op,Operation::Check|Operation::Place);
     let message=match result {
         Ok(Some(Outcome{count,skipped}))=>{
             let verb=match task.op {
-                Operation::Place=>"Plano colocado · Ctrl+Z para deshacer",
-                Operation::Check=>"Zona lista · Enter para colocar",
-                Operation::Undo=>"Deshecho · Ctrl+Y para rehacer",
-                Operation::Redo=>"Rehecho · Ctrl+Z para deshacer",
+                Operation::Place=>lang.text("Plano colocado · Ctrl+Z para deshacer","Plan placed · Ctrl+Z to undo"),
+                Operation::Check=>lang.text("Zona lista · Enter para colocar","Area ready · Enter to place"),
+                Operation::Undo=>lang.text("Deshecho · Ctrl+Y para rehacer","Undone · Ctrl+Y to redo"),
+                Operation::Redo=>lang.text("Rehecho · Ctrl+Z para deshacer","Redone · Ctrl+Z to undo"),
             };
             packet.code=if task.op==Operation::Place {PLACED}else{READY};
-            let verb=if task.op==Operation::Place && count==0 && task.actor_count==0 {"Nada que colocar"}else{verb};
-            let mut msg=format!("{verb} · {count} bloques · {} sin cambios",skipped-task.outside);
-            if task.outside>0 {msg.push_str(&format!(" · {} fuera de altura, omitidos",task.outside));}
+            let verb=if task.op==Operation::Place && count==0 && task.actor_count==0 {lang.text("Nada que colocar","Nothing to place")}else{verb};
+            let mut msg=format!("{verb} · {count} {} · {} {}",lang.text("bloques","blocks"),skipped-task.outside,lang.text("sin cambios","unchanged"));
+            if task.outside>0 {msg.push_str(&format!(" · {} {}",task.outside,lang.text("fuera de altura, omitidos","outside build height, skipped")));}
             if task.overlay {
-                msg.push_str(&format!(" · Superponer · {} reemplazos · {} protegidos",task.replaced,task.protected));
+                msg.push_str(&format!(" · {} · {} {} · {} {}",lang.text("Superponer","Overlay"),task.replaced,
+                    lang.text("reemplazos","replaced"),task.protected,lang.text("protegidos","protected")));
             }
             if task.loaded+task.omitted>0 && task.op==Operation::Place {
-                msg.push_str(&format!(" · Datos de bloques · {} cargados · {} omitidos",task.loaded,task.omitted));
+                msg.push_str(&format!(" · {} · {} {} · {} {}",lang.text("Datos de bloques","Block data"),task.loaded,
+                    lang.text("cargados","loaded"),task.omitted,lang.text("omitidos","skipped")));
             }
             if task.actor_count+task.actor_skipped>0 {
-                msg.push_str(&format!(" · {} entidades · {} omitidas",task.actor_count,task.actor_skipped));
+                msg.push_str(&format!(" · {} {} · {} {}",task.actor_count,lang.text("entidades","entities"),
+                    task.actor_skipped,lang.text("omitidas","skipped")));
             }
             msg
         }
@@ -608,7 +630,7 @@ fn advance(s:&mut Session,host:&mut dyn ServerHost) {
                 for v in pos {packet.data.extend(v.to_le_bytes());}
                 format!(" {pos:?}")
             }).unwrap_or_default();
-            format!("{}{pos}",problem(e))
+            format!("{}{pos}",lang.diagnostic(problem(e).into()))
         }
         Ok(None)=>return,
     };
@@ -631,19 +653,34 @@ fn receive(packet:Packet,cx:&mut dyn IPayloadContext)->Result<(),String>{
     let Ok(p)=cx.player() else{return Ok(())};
     let Ok(host)=cx.server_host() else{return Ok(())};
     let level=match validate(host,p,&packet.dimension){
-        Ok(level)=>level,Err(e)=>{let _=p.tell(host,crate::line(e.into()));return Ok(());}
+        Ok(level)=>level,Err(e)=>{
+            let msg=server_language(host).diagnostic(e.into());
+            let _=p.tell(host,crate::line(msg));return Ok(());
+        }
     };
     if packet.code==HANGING {capture_hanging(host,level,p,packet);return Ok(());}
     let owner=p.uuid();
     let mut s=SESSION.lock().unwrap_or_else(|e|e.into_inner()).take()
         .filter(|s|s.owner==owner).unwrap_or_else(||Session{owner,history:Journal::default(),job:None,partial:None});
-    if let Err(e)=start(&mut s,host,p,packet){let _=p.tell(host,crate::line(e));}
+    if let Err(e)=start(&mut s,host,p,packet){
+        let msg=server_language(host).diagnostic(e);
+        let _=p.tell(host,crate::line(msg));
+    }
     *SESSION.lock().unwrap_or_else(|e|e.into_inner())=Some(s);
     Ok(())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn creative_errors_have_english_feedback(){
+        for failure in [Failure::Unavailable([0;3]),Failure::Contents([0;3]),Failure::Obstacle([0;3]),
+            Failure::Overlap([0;3]),Failure::Distance([0;3]),Failure::Reverted([0;3]),Failure::Incomplete([0;3]),
+            Failure::NoHistory,Failure::WrongLevel,Failure::Memory] {
+            let message=problem(failure);
+            assert_ne!(Language::English.diagnostic(message.into()),message);
+        }
+    }
     #[test]
     fn server_hanging_capture_only_transfers_relative_simple_data(){
         use mod_api::Tag;

@@ -223,7 +223,8 @@ impl Panel {
         self.folder=folder;
         self.entries=Arc::new(items);
         self.filter_files();
-        if more {self.notice=Some(("Se muestran las primeras 1024 entradas. Organízalas en subcarpetas.".into(),true));}
+        if more {self.notice=Some((self.lang.text("Se muestran las primeras 1024 entradas. Organízalas en subcarpetas.",
+            "Showing the first 1024 entries. Organize them in subfolders.").into(),true));}
         Ok(())
     }
 
@@ -335,7 +336,6 @@ impl Panel {
 
 impl FinterLab {
     fn snapshot(&self,host:&dyn ClientHost,ui:&mut Panel)->Result<(),String> {
-        ui.lang=crate::language(host);
         let bindings=crate::shortcuts::Bindings::read(host);
         ui.key_warning=bindings.warning(ui.lang).map(Arc::from);
         ui.all_layers_key=bindings.all_layers_label(ui.lang).map(Arc::from);
@@ -383,8 +383,8 @@ impl FinterLab {
         match button {
             Close=>return Ok(true),
             OpenFolder=>{
-                if !host.open_folder(ClientFolder::Data){return Err(format!("Abre la carpeta {ROOT}"));}
-                ui.notice=Some(("Añade tus archivos y pulsa Actualizar.".into(),false));
+                if !host.open_folder(ClientFolder::Data){return Err(format!("{} {ROOT}",ui.lang.text("Abre la carpeta","Open folder")));}
+                ui.notice=Some((ui.lang.text("Añade tus archivos y pulsa Actualizar.","Add files and press Refresh.").into(),false));
             }
             Refresh=>ui.scan(host,ui.folder.clone())?,
             Parent=>{
@@ -392,7 +392,7 @@ impl FinterLab {
                 ui.scan(host,parent)?;
             }
             Select(index)=>{
-                let entry=ui.entries.get(index).ok_or("Actualiza la lista.")?;
+                let entry=ui.entries.get(index).ok_or(ui.lang.text("Actualiza la lista.","Refresh the list."))?;
                 let path=child(&ui.folder,&entry.name)?;
                 if entry.kind==Kind::Folder {ui.scan(host,path.as_str().to_owned())?;}
                 else {
@@ -425,7 +425,7 @@ impl FinterLab {
             }
             Overlay=>{
                 let mut state=self.state();
-                if state.serial!=ui.serial || ui.live.is_none(){return Err("La vista cambió. Revisa el plano.".into());}
+                if state.serial!=ui.serial || ui.live.is_none(){return Err(ui.lang.text("La vista cambió. Revisa el plano.","The view changed. Check the plan.").into());}
                 let note=state.command(Action::Overlay(!ui.overlay));
                 ui.overlay=state.overlay();
                 ui.serial=state.serial;
@@ -437,7 +437,7 @@ impl FinterLab {
                     Rotate=>Action::Rotate(1),Flip=>Action::Flip(0),_=>Action::Clear,
                 };
                 let mut state=self.state();
-                if state.serial!=ui.serial || ui.live.is_none(){return Err("La vista cambió. Abre la biblioteca otra vez.".into());}
+                if state.serial!=ui.serial || ui.live.is_none(){return Err(ui.lang.text("La vista cambió. Abre la biblioteca otra vez.","The view changed. Reopen the library.").into());}
                 state.command(action);
                 return Ok(true);
             }
@@ -454,7 +454,7 @@ impl FinterLab {
             Confirm|Check|Undo|Redo=>{
                 if button==Confirm && (!confirmed || !ui.active || ui.live.is_none()) {return Ok(false);}
                 if matches!(button,Check|Confirm) && self.state().serial!=ui.serial {
-                    return Err("El plano cambió. Revisa la vista previa.".into());
+                    return Err(ui.lang.text("El plano cambió. Revisa la vista previa.","The plan changed. Check the preview.").into());
                 }
                 self.request(host,match button {
                     Check=>Operation::Check,Undo=>Operation::Undo,Redo=>Operation::Redo,_=>Operation::Place
@@ -477,23 +477,24 @@ impl FinterLab {
         };
         if !opening && !visible {return;}
         if opening {
+            let lang=crate::language(host);
             if !host.client_session().client_server().is_some_and(|s|s.integrated_local){
                 self.desk().open=0;
-                let _=host.chat_line(crate::line("Abre un mundo local de un jugador.".into()));
+                let _=host.chat_line(crate::line(lang.text("Abre un mundo local de un jugador.","Open a local single-player world.").into()));
                 return;
             }
             if !host.mod_screen_open(ID) {
                 let done={let mut d=self.desk();d.open=d.open.saturating_sub(1);d.open==0};
-                if done {let _=host.chat_line(crate::line("Cierra el menú actual y pulsa F8.".into()));}
+                if done {let _=host.chat_line(crate::line(lang.text("Cierra el menú actual y pulsa F8.","Close the current menu and press F8.").into()));}
                 return;
             }
-            let mut ui=Panel::default();
+            let mut ui=Panel{lang,..Panel::default()};
             let folder=self.desk().folder.clone();
             if let Err(e)=ui.scan(host,folder.clone()) {
                 if !folder.is_empty(){let _=ui.scan(host,String::new());}
-                ui.notice=Some((e,true));
+                ui.notice=Some((lang.diagnostic(e),true));
             }
-            if let Err(e)=self.snapshot(host,&mut ui){ui.notice=Some((e,true));}
+            if let Err(e)=self.snapshot(host,&mut ui){ui.notice=Some((lang.diagnostic(e),true));}
             ui.active=ui.live.is_some() && (ui.current.is_some() || ui.survival);
             let mut d=self.desk();d.open=0;d.panel=Some(ui);
             return;
@@ -508,7 +509,7 @@ impl FinterLab {
         match self.run_button(host,&mut ui,button) {
             Ok(true)=>{host.mod_screen_close(ID);return;}
             Ok(false)=>{},
-            Err(e)=>ui.notice=Some((e,true)),
+            Err(e)=>ui.notice=Some((ui.lang.diagnostic(e),true)),
         }
         let mut d=self.desk();d.folder=ui.folder.clone();d.panel=Some(ui);
     }
