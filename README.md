@@ -1,8 +1,15 @@
-# FinterLab 0.9.7-beta.1 — Rendering & Performance Update
+# FinterLab 0.9.7-beta.2 — Gizmo & Placement Update
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, instala solo [finterlab-0.9.7-beta.1.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.7-beta.1/finterlab-0.9.7-beta.1.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+Con Horizon cerrado, instala solo [finterlab-0.9.7-beta.2.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.7-beta.2/finterlab-0.9.7-beta.2.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+
+## Novedades de 0.9.7-beta.2
+
+- **V** muestra las flechas y **R** los anillos. Su tamaño en pantalla se ajusta a la cámara y al FOV. En **F8 → Render 3D → Tamaño del gizmo** elige entre 60 y 140 %. El ajuste incluye la zona de selección y conserva el pivote, los pasos de un bloque y los giros de 90°.
+- Al colocar un plano en creativo, el holograma muestra los bloques pendientes. **Comprobando** cuenta los destinos revisados. **Colocando** muestra porcentaje y escrituras verificadas sobre el total que requiere cambios. Los bloques idénticos, protegidos u omitidos por altura quedan excluidos. Los planos pequeños pueden terminar antes del primer fotograma.
+- `/flab status` consulta el progreso. **`/flab cancel`** interrumpe el envío o solicita revertir lo colocado. Durante la restauración se oculta el holograma. Tras un error o cancelación vuelve la vista editable. Si ya se han creado entidades, espera el resultado y usa **Ctrl+Z** al terminar.
+- Mantén la zona cargada, en creativo, a solas y con el mundo abierto hasta recibir el resultado del servidor. Un cierre forzado puede dejar cambios parciales. Si un bloque cambió durante la restauración, revisa el aviso y la zona indicada. La guía de supervivencia sigue siendo manual.
 
 ## Novedades de 0.9.7-beta.1
 
@@ -164,7 +171,7 @@ La copia guarda los materiales en una paleta. Las variantes con el mismo modelo 
 3. Busca por nombre o filtra por formato. La rueda pasa de página sobre la lista. Haz clic en una carpeta para entrar o usa **<** junto al nombre para subir un nivel.
 4. Selecciona un archivo para ver la miniatura, el tamaño y la cantidad de bloques. Usa las flechas laterales o la rueda sobre la miniatura para verla desde ocho ángulos. Esto solo mueve la cámara de la ficha.
 5. Pulsa **Ver en mundo** para activar el holograma. Arrastra una flecha con el botón central para moverlo. Con **F8 → Plano actual → Anillos**, un clic central sobre el aro resaltado gira 90°.
-6. Vuelve a **Plano actual** para **Comprobar**. Una vez que te guste la posición, elige **Colocar...** y luego **Confirmar**. Puedes cancelar con Esc. El menú también incluye **Deshacer** y **Rehacer**.
+6. Vuelve a **Plano actual** para **Comprobar**. Una vez que te guste la posición, elige **Colocar...** y luego **Confirmar**. Esc cierra la confirmación previa. Durante la operación usa `/flab cancel`. El menú también incluye **Deshacer** y **Rehacer**.
 
 ### Guardar tu propio plano
 
@@ -210,6 +217,7 @@ Para importar mediante esos comandos, coloca una copia del archivo con el nombre
 | `/flab all` · `/flab ghost` · `/flab solid` | Vista completa, translúcida u opaca. |
 | `/flab gizmo` · `/flab box` · `/flab faces` | Ejes, bordes o caras. Vuelve a la vista completa antes de colocar. |
 | `/flab status` · `/flab help` | Diagnóstico de la vista y ayuda. |
+| `/flab cancel` | Solicita cancelar la colocación de un plano en creativo. Espera el resultado en el chat. |
 
 ## Visibilidad y límites del experimento
 

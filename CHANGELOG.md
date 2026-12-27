@@ -2,6 +2,13 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.7-beta.2 — Gizmo & Placement Update
+
+- Flechas, anillos, etiquetas y detección del cursor ajustados a la cámara activa y al FOV. Tamaño configurable desde F8 entre 60 y 140 %.
+- Holograma temporal de colocación en creativo. Se retiran por tandas las celdas excluidas y las que confirma el servidor. La caché actualiza las superficies expuestas y conserva el recorte de la vista sólida.
+- Indicador por fase con porcentaje, recuentos y avisos de error. `/flab status` muestra el progreso y `/flab cancel` solicita una restauración por tandas antes de crear entidades.
+- [Resultados automatizados, limitaciones y cuestionario de beta.2](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.7-beta.2).
+
 ## 0.9.7-beta.1 — Rendering & Performance Update
 
 - Validación posterior del usuario en Minecraft: 15 pruebas superadas sin errores detectados. Con un plano de 300.000 bloques midió 9–12 FPS en la versión anterior y 55–60 FPS en beta.1.

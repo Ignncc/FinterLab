@@ -45,7 +45,9 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   completa 6,603 → 6,801 ms. Misma geometría. En 293 tandas de 1.024 o
   menos, 0,195 ms de mediana por parche y visita, cero secciones rehechas
   tras calentar la caché. CPU nativa sintética, sin medición en Minecraft.
-- Pendiente: validación de paquete con Actions, publicar solo prerelease
+- `6b37002` guarda las pruebas y el banco de colocación. Actualizados los
+  manifiestos, Cargo.lock, ambos README y CHANGELOG para 0.9.7-beta.2.
+  Pendiente: validación de paquete con Actions, publicar solo prerelease
   y comprobar beta.2 dentro del juego.
 
 ## 0.9.7-beta.1 · beta publicada y probada
