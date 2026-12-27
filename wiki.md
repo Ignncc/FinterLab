@@ -12,6 +12,8 @@ Para retomar una tarea, lee hasta la tabla y abre los archivos de la fila corres
 
 En Linux, `cargo build --release --manifest-path ci/plan/Cargo.toml` y `python3 tools/verify_plans.py` prueban Alpha y un plano de 300.000 bloques. El comprobador simula ocho orientaciones, historial y progreso; después vuelve a importar y compara la segunda exportación Sponge. También exige el rechazo de cuatro entradas dañadas. El tiempo y el máximo de memoria de los procesos nativos incluyen las simulaciones. Para medir FPS, GPU y memoria del mod hace falta Horizon.
 
+Con el mismo comprobador, `python3 tools/guide_sample.py > FinterLab-prueba-23.schem` genera un ejercicio original de 5 × 3 × 2. Usa una ruta de salida nueva. El suelo lleva diez piedras. La construcción requiere además cinco troncos de roble, cuatro vidrios, una puerta de roble, tres velas rojas y dos losas de roble. Sin girar el plano, el tronco horizontal está en la posición relativa (0, 1, 1) y las velas en (1, 1, 1). Si ese tronco está vertical y solo hay una vela, con el resto terminado deberían aparecer 21/23 y dos errores. En la lista quedarían dos velas.
+
 ## Dónde hacer cada cambio
 
 | Tarea | Punto de entrada | Qué comprobar |
@@ -41,13 +43,13 @@ Para comprobarlo, gira el plano, fija una capa, coloca un bloque, sal y vuelve a
 
 El [verificador][estados] separa faltantes, sobrantes, bloque equivocado y estado equivocado. También [revisa por chunks][chunks] y [ordena posiciones por distancia][cercanos].
 
-En 0.8.2, `Guide::walk` prioriza los conflictos por distancia a la cámara entre las posiciones revisadas de la vista activa. `Reorient` muestra la orientación esperada. Queda mostrar también la encontrada, por ejemplo «eje X esperado · eje Z encontrado». Si se añade detección de sobrantes, conservar la cobertura de las regiones para evitar marcar terreno entre zonas separadas.
+`Guide::walk` prioriza los conflictos por distancia a la cámara entre las posiciones revisadas de la vista activa. `Reorient` muestra la orientación esperada y, desde 0.9.4, la encontrada al leer el bloque. En 0.9.5 `Guide::navigate` recorre un índice de un bit por celda en la capa activa o el plano entero. La selección manual se vuelve a comprobar dentro del presupuesto del ciclo. Para detectar sobrantes queda conservar la cobertura de las regiones y distinguir el aire intencional de los huecos entre ellas.
 
 ### 3. Afinar la lista de materiales
 
 Litematica [separa totales, faltantes, errores y existencias][cantidades] y [convierte una maceta con planta en dos objetos][maceta]. En 0.8.2, `Pending` separa posiciones completas y parciales. `Guide::rows` agrupa los ingredientes y descuenta la losa o maceta ya colocada. Una pieza que solo hay que reorientar cuenta como error y se considera reutilizable.
 
-Al abrir F8, `layer_materials` recorre las marcas de la capa elegida en memoria. El botón de alcance alterna entre ese recuento y el global sin volver a leer el mundo. Queda mejorar las cantidades parciales de nieve y velas.
+Al abrir F8, `layer_materials` recorre las marcas de la capa elegida en memoria. El botón de alcance alterna entre ese recuento y el global sin volver a leer el mundo. Desde 0.9.4 las cantidades parciales de nieve, velas, pepinos de mar, pétalos y hojarasca se descuentan por unidad.
 
 ## Compatibilidad 0.9.2
 
