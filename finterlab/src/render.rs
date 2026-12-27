@@ -132,6 +132,7 @@ fn world_face(t:&[f32;12],local:usize)->usize {
 }
 
 fn local_hidden(world_mask:u8,t:&[f32;12])->u8 {
+    if world_mask==0 {return 0;}
     let mut hidden=0;
     for local in 0..6 {
         if world_mask & (1<<world_face(t,local))!=0 {hidden|=1<<local;}
@@ -198,6 +199,15 @@ pub fn model_paths()->Vec<String> {
     for base in ["nether_brick","crimson","warped","bamboo"] {
         for part in ["post","side"] {paths.insert(format!("minecraft:block/{base}_fence_{part}"));}
     }
+    for base in ["oak","spruce","birch","jungle","acacia","dark_oak","cherry","mangrove","pale_oak",
+        "bamboo","crimson","warped","iron"] {
+        for half in ["bottom","top"] {for hinge in ["left","right"] {for open in ["","_open"] {
+            paths.insert(format!("minecraft:block/{base}_door_{half}_{hinge}{open}"));
+        }}}
+        for suffix in ["bottom","top","open"] {
+            paths.insert(format!("minecraft:block/{base}_trapdoor_{suffix}"));
+        }
+    }
     // Small decorations and plants from the installed resource pack.
     for id in "short_grass fern vine azalea_leaves flowering_azalea_leaves moss_block honeycomb_block pumpkin crafting_table bookshelf furnace ladder lantern soul_lantern flower_pot potted_red_tulip potted_poppy potted_fern potted_dandelion red_tulip poppy cornflower dandelion oxeye_daisy polished_calcite polished_calcite_bricks cinnabar_bricks pearlescent_froglight".split_whitespace(){
         paths.insert(format!("minecraft:block/{id}"));
@@ -225,7 +235,7 @@ pub struct Prepared {
     details:Vec<(ModelRef,Vec<ModelInstance>)>,
     detailed_blocks:usize,
     detail_instances:usize,
-    actors:Vec<V>,
+    actors:Vec<(V,Option<usize>)>,
     sampled:usize,
 }
 
@@ -237,6 +247,12 @@ impl Prepared {
 
 fn model_name(name:&str)->Option<String> {
     let id=name.split('[').next()?.strip_prefix("minecraft:")?;
+    if id.ends_with("_door") {
+        let half=if name.contains("half=upper") {"top"}else{"bottom"};
+        let hinge=if name.contains("hinge=right") {"right"}else{"left"};
+        let open=if name.contains("open=true") {"_open"}else{""};
+        return Some(format!("minecraft:block/{id}_{half}_{hinge}{open}"));
+    }
     if id.ends_with("_slab") && name.contains("type=double") {
         let base=id.strip_suffix("_slab")?;
         let full=match base {
@@ -262,7 +278,8 @@ fn orient_model(copy:&mut ModelInstance,name:&str) {
     if name.contains("axis=x") || name.contains("axis=z") {horizontal(copy,name.contains("axis=x"));}
     let stair=name.contains("_stairs[");
     let trapdoor=name.contains("_trapdoor[");
-    if !stair && !trapdoor {return;}
+    let door=name.contains("_door[");
+    if !stair && !trapdoor && !door {return;}
     // Standalone stairs ascend east. Trapdoor open models face north.
     let top=stair && name.contains("half=top");
     if top {
@@ -271,6 +288,9 @@ fn orient_model(copy:&mut ModelInstance,name:&str) {
     let mut turns=if name.contains("facing=north") {3} else if name.contains("facing=west"){2}
         else if name.contains("facing=south"){1} else {0};
     if trapdoor {turns=(turns+1)%4;}
+    if door && name.contains("open=true") {
+        turns=(turns+if name.contains("hinge=right"){3}else{1})%4;
+    }
     if stair && (name.contains("shape=inner") || name.contains("shape=outer")) {
         if name.contains("_left") {turns=(turns+3)%4;}
         if top {turns=(turns+1)%4;}
@@ -331,13 +351,16 @@ fn pane_parts(copy:ModelInstance,groups:[usize;4])->[(usize,ModelInstance);4] {
 }
 
 fn occluded(clip:&crate::blueprint::Blueprint,full:&[bool],at:Pos)->u8 {
+    hidden_by_neighbours(clip,full,at,None)
+}
+fn hidden_by_neighbours(clip:&crate::blueprint::Blueprint,full:&[bool],at:Pos,glass:Option<usize>)->u8 {
     let mut mask=0;
     for (face,axis) in [1,1,2,2,0,0].into_iter().enumerate() {
         let mut q=at;
         q[axis]+=if face%2==0 {-1} else {1};
         if (0..clip.span[axis]).contains(&q[axis]) {
             let id=clip.data[crate::blueprint::index(clip.span,q)] as usize;
-            if id>0 && full[id-1] {mask|=1<<face;}
+            if id>0 && (full[id-1] || glass==Some(id)) {mask|=1<<face;}
         }
     }
     mask
@@ -348,7 +371,10 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
     use mod_api::{HostBlockStates,Identifier};
     let mut out=Prepared{pose,error:None,approximate:0,interior:0,batches:Vec::new(),details:Vec::new(),detailed_blocks:0,detail_instances:0,actors:vec![],sampled:0};
     let oriented;
-    let clip=if let Some(view)=guide {view.clip.as_ref()} else {
+    let clip=if let Some(view)=guide {view.clip.as_ref()} else if pose.turn==0 && !pose.mirrored {
+        // File imports and world copies already carry canonical states.
+        source
+    }else{
         oriented=match crate::clipboard::oriented(host,source,pose) {
             Ok(clip)=>clip,
             Err(e)=>{out.error=Some(e);return out;}
@@ -359,6 +385,7 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
     let assets=host.render_assets();
     let lookup=|path:&str|Identifier::parse(path).map(|id|assets.model(&id).ok()).unwrap_or(None);
     let mut full=Vec::new();
+    let mut glass=Vec::new();
     let mut styles=Vec::new();
     let mut groups=std::collections::HashMap::new();
     let mut detail_groups=std::collections::HashMap::new();
@@ -396,9 +423,20 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
             index
         });
         styles.push((proxy,approx,color,group,primary_turn,details));
-        full.push(proxy || state.and_then(|s|facts.is_solid_render(s)).unwrap_or(false));
+        full.push(state.and_then(|s|facts.is_solid_render(s)).unwrap_or(false));
+        glass.push(!proxy && (name=="minecraft:glass" || name=="minecraft:tinted_glass" || name.ends_with("_stained_glass")));
     }
-    if guide.is_none() {out.actors=clip.actors.iter().map(|a|a.pos).collect();}
+    if guide.is_none() {
+        use crate::blueprint::Decoration;
+        out.actors=clip.actors.iter().take(128).map(|a|{
+            let face=match &a.detail {
+                Some(Decoration::Painting{facing,..})=>Some([3,4,2,5][usize::from(*facing)]),
+                Some(Decoration::Frame{facing,..})=>Some(usize::from(*facing)),
+                _=>None,
+            };
+            (a.pos,face)
+        }).collect();
+    }
     // A view has a shared 16384 instance budget. Deterministic reservoir
     // sampling covers all faces and materials, even the last rows of a plan.
     let mut visible=0usize;
@@ -411,7 +449,9 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
         if styles[m].1 {out.approximate+=1;}
         // A neighbour may disappear as the player builds. Keep all faces
         // available in the guide, including the top of an isolated slice.
-        let mask=if full[m] && guide.is_none(){occluded(clip,&full,pos)}else{0};
+        let mask=if guide.is_some(){0}
+            else if glass[m]{hidden_by_neighbours(clip,&full,pos,Some(m+1))}
+            else if full[m]{occluded(clip,&full,pos)}else{0};
         if mask==0x3f {out.interior+=1;continue;}
         visible+=1;
         let slot=sample_slot(visible);
@@ -455,7 +495,6 @@ fn sample_slot(n:usize)->usize {
 }
 
 const CONFLICT_LIMIT:usize=96;
-#[cfg(test)]
 const CONFLICT_LINES:usize=24;
 
 #[derive(Default)]
@@ -478,6 +517,12 @@ impl Conflicts {
     }
     fn draw(&self,lines:&mut Vec<WorldLine>) {
         for &(_,pos) in &self.nearest {guide_conflict(pos,lines);}
+    }
+    fn limit(&mut self,lines:usize) {
+        while self.nearest.len()>lines/CONFLICT_LINES {
+            self.nearest.pop();
+            self.hidden+=1;
+        }
     }
 }
 
@@ -545,6 +590,7 @@ fn blueprint(draw:&mut dyn WorldDrawContext,scene:&Scene,view:&Prepared,mode:Mod
         if draw.draw_model_instances(*handle,batch).is_ok() {r.copies+=batch.len();}
         else {r.incompatible=true;}
     }
+    conflicts.limit(usage.line_capacity.saturating_sub(usage.lines) as usize);
     conflicts.draw(lines);
     r.conflicts_hidden=conflicts.hidden;
     // Other mods share the same view. Never displace a primary block or
@@ -678,6 +724,21 @@ fn guide_conflict(pos:Pos,lines:&mut Vec<WorldLine>) {
     }
 }
 
+fn entity_marker(p:V,face:Option<usize>,lines:&mut Vec<WorldLine>) {
+    let mut stroke=|a,b|lines.push(WorldLine::new(a,b,0xffffcd68,2.4,DEPTH));
+    if let Some(face)=face {
+        let normal=[1,1,2,2,0,0][face];
+        let corners=arrow_base(p,normal,0.39);
+        for i in 0..4 {stroke(corners[i],corners[(i+1)%4]);}
+        stroke(p,shift(p,normal,if face%2==0 {-0.32}else{0.32}));
+    }else{
+        for axis in 0..3 {
+            let (a,b)=if axis==1 {(0.,0.85)}else{(-0.22,0.22)};
+            stroke(shift(p,axis,a),shift(p,axis,b));
+        }
+    }
+}
+
 pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>, eye:V, view:Option<&Prepared>, scratch:&mut Vec<ModelInstance>,guide:Option<&View>,opacity:Opacity)->Report {
     let mut report=Report::default();
     let mut lines=Vec::new();
@@ -687,12 +748,9 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
     }
     let mut quads=Vec::new();
     if let Some(view)=view {
-        for point in view.actors.iter().take(128) {
+        for &(point,face) in &view.actors {
             let p:V=std::array::from_fn(|i|scene.min[i]+point[i]);
-            for axis in 0..3 {
-                let (a,b)=if axis==1 {(0.,0.85)}else{(-0.22,0.22)};
-                lines.push(WorldLine::new(shift(p,axis,a),shift(p,axis,b),0xffffcd68,2.4,DEPTH));
-            }
+            entity_marker(p,face,&mut lines);
         }
     }
     if mode.faces() { surfaces(scene,&mut quads); }
@@ -706,6 +764,14 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
         else {report.faces_error=true;}
     }
     if !lines.is_empty() {
+        // A shared budget can shrink after another mod draws. Preserve the
+        // controls (appended last), even if decoration lines have to go.
+        let usage=draw.usage();
+        let free=usage.line_capacity.saturating_sub(usage.lines) as usize;
+        if lines.len()>free {
+            lines.drain(..lines.len()-free);
+            report.lines_error=true;
+        }
         if draw.lines(&lines).is_ok() {report.lines=lines.len();}
         else {report.lines_error=true;}
     }
@@ -906,11 +972,42 @@ mod tests {
         assert_eq!(model_name("minecraft:oak_slab[type=top,waterlogged=false]").unwrap(),"minecraft:block/oak_slab_top");
         assert!(model_name("custom:oak_planks").is_none());
         let models=model_paths();
-        assert!(models.len()<600);
+        assert!(models.contains(&"minecraft:block/oak_door_top_right_open".to_string()));
         for name in ["minecraft:block/gray_carpet","minecraft:block/oak_stairs_inner","minecraft:block/spruce_trapdoor_open","minecraft:block/glass_pane_post"] {assert!(models.iter().any(|s|s==name));}
         assert_eq!(model_name("minecraft:oak_slab[type=double]").unwrap(),"minecraft:block/oak_planks");
         assert_eq!(model_name("minecraft:oak_stairs[shape=outer_left]").unwrap(),"minecraft:block/oak_stairs_outer");
         for id in MODELS {assert!(models.iter().any(|s|s==id));}
+    }
+
+    #[test]
+    fn doors_and_hanging_markers_track_their_facing() {
+        for (turn,dir) in ["east","south","west","north"].iter().enumerate(){
+            for (hinge,delta) in [("left",1),("right",3)]{
+                let state=format!("minecraft:oak_door[facing={dir},half=upper,hinge={hinge},open=true]");
+                assert_eq!(model_name(&state),Some(format!("minecraft:block/oak_door_top_{hinge}_open")));
+                let mut door=ModelInstance::at([0.;3],0xffffffff);
+                orient_model(&mut door,&state);
+                assert_eq!(world_face(&door.transform,5),[5,3,4,2][(turn+delta)%4]);
+            }
+        }
+        for face in 0..6 {
+            let mut lines=Vec::new();
+            entity_marker([0.;3],Some(face),&mut lines);
+            assert_eq!(lines.len(),5);
+            let normal=FACE_NORMAL[face].map(f64::from);
+            assert_eq!(lines[4].to,normal.map(|x|0.32*x));
+            assert!(lines[..4].iter().all(|l|crate::scene::dot(l.from,normal)==0.));
+        }
+    }
+
+    #[test]
+    fn glass_only_hides_faces_against_matching_glass_or_opaque_neighbours(){
+        let c=crate::blueprint::Blueprint::new([4,1,1],
+            ["minecraft:stone","minecraft:glass","minecraft:red_stained_glass"].map(str::to_owned).to_vec(),
+            vec![1,2,2,3]).unwrap();
+        assert_eq!(hidden_by_neighbours(&c,&[true,false,false],[1,0,0],Some(2)),0x30);
+        assert_eq!(hidden_by_neighbours(&c,&[true,false,false],[2,0,0],Some(2)),0x10);
+        assert_eq!(hidden_by_neighbours(&c,&[true,false,false],[3,0,0],Some(3)),0);
     }
 
     #[test]
@@ -970,6 +1067,9 @@ mod tests {
         assert_eq!(conflicts.hidden,120-CONFLICT_LIMIT);
         // All 10 nearby conflicts win the budget over distant ones.
         assert_eq!(lines.iter().filter(|l|l.from[0]<15. && l.to[0]<15.).count(),10*CONFLICT_LINES);
+        conflicts.limit(2*CONFLICT_LINES+1);
+        assert_eq!(conflicts.hidden,118);
+        assert!(conflicts.nearest.iter().all(|(_,p)|p[0]<2));
     }
 
     #[test]
