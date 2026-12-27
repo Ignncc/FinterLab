@@ -36,3 +36,15 @@ El *greedy meshing* requeriría reconstruir UV, repetición en el atlas, tintes 
 ## Reproducir medidas
 
 Ejecutar `rustc --edition=2024 --cfg test -O tools/render_bench.rs -o /tmp/opencode/render_bench` en Codespaces y luego `/tmp/opencode/render_bench`, o consultar el paso **Measure CPU section preparation and camera movement** en Actions. Se usan siete reconstrucciones por escenario y 64 desplazamientos por reconstrucción. `cold_us` incluye las visitas necesarias para preparar todas las secciones sin frustum; `pan_ns` y `p95_ns` usan la rejilla caliente y la proyección activa. `cache_B` suma la capacidad de los vectores de la rejilla en la arquitectura del ejecutable. Excluye asignador, plano, paleta, lotes de instancias y memoria del motor. El benchmark sintetiza cubos; los resultados del cliente requieren probar el `.hmod` en el juego.
+
+### Elección del tamaño
+
+Visita mediana en microsegundos y capacidad de caché en bytes, [Actions 52172320250](https://github.com/Ignncc/FinterLab/actions/runs/52172320250/job/161330078339):
+
+| Escenario | Lado 8 | Lado 16 | Lado 32 |
+| --- | ---: | ---: | ---: |
+| 100 × 30 × 100 macizo | 32,29 / 287.840 | 77,40 / 349.984 | 128,37 / 339.424 |
+| Mismo volumen, una piedra cada 97 celdas | 43,50 / 397.664 | 23,10 / 349.984 | 20,03 / 339.424 |
+| 128³ macizo | 149,94 / 1.270.272 | 117,02 / 1.425.408 | 127,05 / 2.072.064 |
+
+Se conserva el lado 16: en el volumen disperso reduce el coste de las cabeceras frente a 8, y en 128³ consiguió el menor tiempo de visita con una caché menor que la de 32. Un tamaño adaptativo exigiría más casos de edificios reales y pruebas dentro del cliente.

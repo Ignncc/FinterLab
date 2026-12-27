@@ -4,6 +4,25 @@ Repositorio `Ignncc/FinterLab`, rama `beta/0.9.7-rendering`. Base publicada:
 `0173ea9` (0.9.6-beta.4, Actions 52137911911, correcta). SDK fijado:
 Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
 
+## Estado actual · beta publicada
+
+- [Prerelease `v0.9.7-beta.1`](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.7-beta.1)
+  sobre **`e693552`**, último cambio del mod. Los commits posteriores son
+  documentación. [Descarga directa](https://github.com/Ignncc/FinterLab/releases/download/v0.9.7-beta.1/finterlab-0.9.7-beta.1.hmod)
+  verificada sin autenticación, idéntica byte a byte al archivo de Actions.
+  GitHub confirma `isPrerelease=true`, `isDraft=false`, los cuatro adjuntos
+  y la etiqueta en el commit compilado. No hay entrega estable autorizada.
+- **Siguiente paso:** probar en Minecraft siguiendo el [cuestionario](docs/0.9.7-beta.1.md).
+  Faltan F5 real, transparencias, profundidad, interacción, capas, materiales,
+  persistencia, recarga de mundo, FPS, RAM/VRAM y tiempos de CPU/GPU en el
+  cliente. Las pruebas de Rust cubren algoritmos y ciclos de estado simulados.
+  Ante una regresión, registrar plano, perspectiva, ajustes y `/flab status`.
+- **Decisiones:** conservar 16³, con recorte por caja y caché de CPU. El
+  presupuesto compartido de Horizon puede dejar vistas parciales. Siguen
+  las aproximaciones cuando falta un modelo. Se descartaron la fusión de
+  caras con UV incompatibles y la oclusión por software sin una fuente
+  fiable de visibilidad. Ver [arquitectura y mediciones](docs/rendering.md).
+
 ## Recuperación · 27 de diciembre de 2026
 
 - Último commit recuperado `1e51e13`: `lib.rs`, `panel.rs`, `shelf.rs`,
@@ -17,15 +36,15 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   0.9.7. Se recuperaron también cambios pendientes en `sections.rs` (compactar
   interiores), `.github/workflows/wasm.yml` y `tools/render_bench.rs` (CPU).
   Manifiestos aún en 0.9.6-beta.4 al recuperar. Sin resultados previos
-  verificables para esta rama. El enlace ignorado del SDK apunta a un
-  directorio temporal ausente; restaurar la revisión exacta para probar en Codespaces.
+  verificables para esta rama. El enlace ignorado del SDK apuntaba a un
+  directorio temporal ausente al recuperar el entorno.
 
 ## Revisión técnica y primera validación
 
 - Restaurado el SDK en Codespaces desde `codeload.github.com/horizon-rust/horizon/tar.gz/c666da0ce8ba97d5542e9d321d40f9df10455e29`
   (extraer en `/tmp/opencode/horizon/` para el enlace existente). Rust 1.101.0:
-  164 pruebas recuperadas correctas. El banco original pasó; ampliar con planos dispersos,
-  un cubo mayor y prueba de edición sobre interior comprimido.
+  164 pruebas recuperadas correctas. El banco original pasó y se amplió con planos
+  dispersos, un cubo mayor y prueba de edición sobre interior comprimido.
 - `camera_read.rs` usa matrices por columnas, proyección Z invertida y efectos de cámara.
   `host/draw.rs`, `world_geometry.rs` y `native_custom_geometry.rs`: 16.384 instancias
   visibles compartidas; se paga el envío WASM aun si Horizon luego recorta. Alpha
@@ -49,8 +68,6 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
 - Se corrigió la conversión de `Identifier::parse` (`Result`) y la expectativa
   del test con la cámara dentro de una capa (se conservan ambas tapas).
   167 casos pasaron en la primera ejecución y el restante pasó tras el ajuste.
-  Siguiente: diferir por completo las secciones fuera de cámara sin perder
-  la contabilidad de la vista previa creativa; verificar limpieza de recursos.
 
 ## Recorte antes de construir
 
@@ -60,10 +77,10 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   todas las secciones visibles, a partir del total validado en el plano.
 - 31 pruebas de secciones y renderer correctas en Codespaces. Banco ampliado:
   calienta la caché completa sin recorte y activa la proyección al medir el
-  movimiento. Última tarea antes de empaquetar: comprobar ocho ciclos de
-  importación, caché, borrado y liberación del estado al descargar el mundo.
+  movimiento. Se añadieron ocho ciclos de importación, caché, borrado
+  y liberación del estado al descargar el mundo.
 
-## Candidata para Actions
+## Compilación y verificación de la beta
 
 - `07a02b2`: cacheado diferido y prueba de ocho ciclos correcta. Actualizados
   ambos README, CHANGELOG, `Cargo.toml`, `Cargo.lock` y `horizon-mod.toml`.
@@ -81,9 +98,13 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   verificador de planos con ocho poses, historial simulado, Survival y
   reexportación Sponge sin cambios al descomprimir. Son archivos de datos
   opcionales, ajenos a la compilación del mod.
-- Pendiente: comprobar los dos trabajos de Actions, auditar el artefacto
-  descargado, guardar métricas y publicar únicamente como prerelease.
-  No hay pruebas dentro del juego ni medidas de GPU/FPS en este entorno.
+- Actions **correcta**: `build` (WASM de 17.783.743 bytes, 56 pruebas de
+  escena y 170 de biblioteca, comprobación del SDK y `ci/check.py`) y
+  `plan-checker` (87 pruebas, 300.000 bloques, entradas dañadas, medidas
+  CPU y verificador WASI). Los conjuntos se solapan. Comparados los 18
+  fuentes Rust, documentación, idiomas y hashes del `.hmod` descargado
+  con el commit compilado. 4.313.747 bytes, SHA-256
+  `008f2a826e10faa7e2c528eb6d3ff72c9547ab5fe57a7e504e51ad29bcc448a1`.
 
 ## Reanudar
 
@@ -92,7 +113,8 @@ git status -sb
 git log -5 --oneline
 gh run list --branch beta/0.9.7-rendering --limit 3
 gh run view 52172320250
-gh release list --limit 3
+gh release view v0.9.7-beta.1
+git diff v0.9.7-beta.1..HEAD -- finterlab/ ci/ .github/ tools/
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo test --locked --manifest-path finterlab/Cargo.toml --lib
 rustc --edition=2024 --cfg test -O tools/render_bench.rs -o /tmp/opencode/render_bench
