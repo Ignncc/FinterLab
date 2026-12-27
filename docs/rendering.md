@@ -9,6 +9,20 @@
 5. La máscara estática consulta los seis vecinos directamente en el plano, también al cruzar un límite de sección. Un vecino opaco completo cubre la cara; un vidrio completo solo cubre otro de la misma entrada. Las formas parciales se conservan y Horizon aplica la máscara únicamente a caras etiquetadas con `cull`. En sólido, para cubos opacos que ya llevan máscara, primero se comprueban direcciones comunes a la sección y después los casos que cruzan el ojo. Una pieza sin máscara sigue siendo candidata para instanciación por GPU.
 6. `render::stage_frame` agrupa solo los modelos activos; reserva antes los bloques principales que sus detalles. Cuando coinciden cámara, origen, capa, opacidad y presupuestos, se pueden volver a enviar los lotes preparados. En la guía holográfica se actualiza el color incluso al pasar de «sin verificar» a «faltante». `/flab status` cuenta las entregas aceptadas por la API, que puede recortar copias adicionales.
 
+## Controles proyectados en beta.2
+
+La profundidad `d` es la componente Z negada del pivote en el espacio de la cámara. El radio de los anillos en bloques es `0,36 × d × (tamaño / 100) / |projection[5]|`. En perspectiva, `|projection[5]|` es la cotangente de la mitad del campo de visión vertical (`FOV / 2`). Al 100 %, un aro frontal ocupa aproximadamente el 36 % de la altura de la vista. Los anillos inclinados conservan su perspectiva. La medida es continua, sin escalones por distancia. Con una proyección inválida o el pivote a 0,05 bloques o menos de profundidad se suelta el control.
+
+La misma escala ajusta flechas, puntas, marcas, etiquetas y el rayo de selección en torno al pivote. `WorldLine` expresa el grosor en píxeles: 3 para el aro y 5 para resaltar. El arrastre guarda la distancia inicial sobre el eje en bloques y calcula el desplazamiento en esas unidades. El giro mantiene el pivote al iniciar el arrastre. Los controles usan `WorldDepth::ThroughWalls`; solo se captura el botón central sobre un control activo.
+
+## Colocación progresiva en beta.2
+
+1. Tras validar una vista editable se inmoviliza la pose. El cliente usa una copia de los ajustes con recorte de cámara, caras internas, pruebas de caras posteriores del modo sólido y alfa 128/255. Conserva el sesgo de profundidad hacia la cámara. El modo del jugador se mantiene en memoria y en la configuración de Horizon.
+2. El servidor integrado comprueba propietario, modo creativo, jugadores, dimensión y destinos. En la revisión previa se excluyen los bloques idénticos, protegidos y fuera de altura. El número de escrituras necesarias se conoce al terminar esta fase. La barra cambia entonces de **Comprobando** a **Colocando**. Un bloque cuenta al confirmar su estado tras la escritura y comprobar sus datos. Una omisión de contenido o entidad se comunica en el resumen.
+3. El canal tipado `finterlab:arch` v9 transmite fase, secuencia, contadores e índices de origen por tanda. Una escritura simple cuesta cuatro unidades de un presupuesto de 4.096 por paso; el contenido de los bloques cuesta más. Hasta 4.096 exclusiones caben en un mensaje al cliente. El cliente valida dimensión, operación, pose, orden, límites e índices antes de aplicar el lote. Si Horizon rechaza el envío por cola llena, el servidor conserva un único mensaje y lo reintenta en un ciclo posterior.
+4. Se marca un bit por celda retirada. La rejilla de 16³ actualiza esa celda y sus vecinos aún presentes, incluso al cruzar secciones. Una sección diferida consulta la máscara al prepararse. Se invalida el lote de instancias visible al cambiar la geometría y se reutilizan sus vectores. Las vistas normales y Survival disponen de rutas de clasificación separadas para evitar consultas a la máscara temporal.
+5. El éxito libera la vista y conserva la copia y el historial. `/flab cancel` descarta una transferencia parcial o revierte escrituras por tandas, siempre que no se hayan creado entidades. Durante la restauración se oculta el holograma. Una cancelación o un error descarta la rejilla modificada y permite reconstruir la vista editable. Si el estado actual difiere del último escrito se conserva el cambio ajeno y se notifica una restauración incompleta. La transacción reside en memoria: salir del mundo durante la operación puede dejar cambios parciales.
+
 ## Invalidación y recursos
 
 | Cambio | Trabajo |
@@ -27,6 +41,7 @@
 Fuentes de la revisión fijada:
 
 - [Cámara activa y efectos](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-client/src/game/native_hooks/camera_read.rs#L21-L55) y [envío por vista](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-client/src/world_geometry.rs#L166-L221).
+- [Grosor de líneas](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/client/world_draw.rs#L15-L34) y [envío, capacidad y errores del canal](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/payload.rs#L120-L184). La aceptación local de un mensaje solo confirma que se encoló.
 - [Instancias y presupuesto](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/host/draw.rs#L918-L947) y [rutas de dibujo](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-client/src/game/modding/native_custom_geometry.rs#L350-L397). Alfa inferior a 255 fuerza translucidez. Una máscara no nula saca la copia de la ruta rápida. Horizon resuelve profundidad, texturas, corte de alfa y orden de transparencias según el material.
 - [Modelos y grupos retenidos](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/host/services.rs#L650-L751). Los grupos también consumen presupuesto por vista, requieren capacidad reservada y no evitan actualizar máscaras, origen y color. La beta guarda plantillas y lotes CPU; no crea buffers GPU persistentes propios.
 - [Identidad del estado](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/block/block_state.rs#L4-L21) y [opacidad](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/block/block_states.rs#L515-L519). El ordinal local de un `BlockState` no sirve como `BlockStateId` global para `block_state_model`. Se conservan los modelos registrados, las partes conectadas y la representación alternativa si falta un recurso.
@@ -48,3 +63,15 @@ Visita mediana en microsegundos y capacidad de caché en bytes, [Actions 5217232
 | 128³ macizo | 149,94 / 1.270.272 | 117,02 / 1.425.408 | 127,05 / 2.072.064 |
 
 Se conserva el lado 16: en el volumen disperso reduce el coste de las cabeceras frente a 8, y en 128³ consiguió el menor tiempo de visita con una caché menor que la de 32. Un tamaño adaptativo exigiría más casos de edificios reales y pruebas dentro del cliente.
+
+### Comparación en Codespaces · beta.1 y beta.2
+
+Mismo compilador y opciones, cinco ejecuciones por versión alternadas en el mismo entorno, fuentes de `v0.9.7-beta.1` y `00e6013`. Medianas de las preparaciones y visitas de cada ejecución; vista sólida frontal:
+
+| Escenario | Preparación beta.1 → beta.2 | Visita con movimiento beta.1 → beta.2 | Instancias en ambas |
+| --- | ---: | ---: | ---: |
+| 24³ | 0,299 → 0,311 ms | 15,75 → 15,30 µs | 576 |
+| 100 × 30 × 100 | 6,603 → 6,801 ms | 106,82 → 105,35 µs | 3.000 |
+| 128³ | 52,301 → 55,966 ms | 153,05 → 150,24 µs | 16.384 |
+
+La preparación en frío de estos volúmenes tardó algo más. Con la rejilla ya preparada, las medianas de visita fueron similares. El banco de colocación aplica 293 tandas al plano de 300.000 bloques. `patch_visit_ns` incluye marcar la máscara, calcular posiciones locales, parchear y seleccionar geometría. La mediana fue 194,62 µs y la mediana de los p95 fue 290,08 µs. Se verificó el recuento pendiente en cada tanda y cero reconstrucciones completas de sección con esa cámara. La máscara ocupa 37.504 bytes, además del vector reutilizable de coordenadas y de la caché normal. Quedan fuera el canal, el servidor, el dibujo de modelos, WASM y los tiempos de GPU.

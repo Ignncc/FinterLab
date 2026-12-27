@@ -1,7 +1,7 @@
 # FinterLab · continuidad de 0.9.7-beta.2
 
-Repositorio `Ignncc/FinterLab`, rama `beta/0.9.7-rendering`. Base publicada:
-`0173ea9` (0.9.6-beta.4, Actions 52137911911, correcta). SDK fijado:
+Repositorio `Ignncc/FinterLab`, rama `beta/0.9.7-rendering`. Base de beta.2:
+`e693552` (0.9.7-beta.1, Actions 52172320250, correcta). SDK fijado:
 Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
 
 ## 0.9.7-beta.2 · Gizmo & Placement Update
@@ -47,7 +47,13 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   tras calentar la caché. CPU nativa sintética, sin medición en Minecraft.
 - `6b37002` guarda las pruebas y el banco de colocación. Actualizados los
   manifiestos, Cargo.lock, ambos README y CHANGELOG para 0.9.7-beta.2.
-  Pendiente: validación de paquete con Actions, publicar solo prerelease
+- Candidata `00e60130d04a2b1435490f64fd3bce4bde7d3a28` enviada a
+  [Actions 52180341524](https://github.com/Ignncc/FinterLab/actions/runs/52180341524).
+  El verificador de la candidata recorrió los tres `.schem` de prueba en
+  ocho poses, incluido historial y Survival, y conservó el contenido Sponge
+  descomprimido al reexportar. [Método y mediciones](docs/rendering.md).
+  [Notas y 15 comprobaciones manuales](docs/0.9.7-beta.2.md).
+  Pendiente: verificar ambos trabajos y el artefacto, publicar la prerelease
   y comprobar beta.2 dentro del juego.
 
 ## 0.9.7-beta.1 · beta publicada y probada
@@ -155,9 +161,9 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
 git status -sb
 git log -5 --oneline
 gh run list --branch beta/0.9.7-rendering --limit 3
-gh run view 52172320250
-gh release view v0.9.7-beta.1
-git diff v0.9.7-beta.1..HEAD -- finterlab/ ci/ .github/ tools/
+gh run view 52180341524
+gh release view v0.9.7-beta.2
+git diff 00e6013..HEAD -- finterlab/ ci/ .github/ tools/
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo test --locked --manifest-path finterlab/Cargo.toml --lib
 rustc --edition=2024 --cfg test -O tools/render_bench.rs -o /tmp/opencode/render_bench
