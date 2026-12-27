@@ -2,7 +2,7 @@ name: FinterLab · WASM c666da0
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'beta/**']
     paths: ['.github/workflows/wasm.yml', 'finterlab/**', 'ci/**']
 permissions:
   contents: read
