@@ -584,7 +584,7 @@ impl Hooks for FinterLab {
         };
         let Some(mode)=mode else {return};
         let camera=host.camera();
-        let Some(ray)=camera.as_ref().and_then(|cam|Ray::from_view(event.view.camera,&cam.view)) else {
+        let Some((cam,ray))=camera.as_ref().and_then(|cam|Ray::from_view(event.view.camera,&cam.view).map(|r|(cam,r))) else {
             let mut state=self.state();
             if let Some(s)=state.scene.as_mut(){s.release();}
             state.keys.suspend();
@@ -600,9 +600,13 @@ impl Hooks for FinterLab {
                 Some(c)=>Scene::for_clip(ray,c.span),None=>Scene::in_front(ray)
             });
             let before=scene.pose();
+            if mode.axes(){scene.project_handles(ray.eye,&cam.view,&cam.projection);}
             if !interactive {scene.release();}
             else if let Mode::Rings(only)=mode {scene.track_rings(ray,only);}
-            else {scene.track(ray);}
+            else {
+                scene.track(ray);
+                if scene.dragging(){scene.project_handles(ray.eye,&cam.view,&cam.projection);}
+            }
             let snapshot=*scene;
             if before!=snapshot.pose() {state.invalidate();state.report=Report::default();}
             let guide=state.guide.as_ref().map(|g|g.render_view(state.rendering.solid));

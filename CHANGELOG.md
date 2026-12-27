@@ -4,6 +4,8 @@ Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus ar
 
 ## 0.9.7-beta.1 — Rendering & Performance Update
 
+- Validación posterior del usuario en Minecraft: 15 pruebas superadas sin errores detectados. Con un plano de 300.000 bloques midió 9–12 FPS en la versión anterior y 55–60 FPS en beta.1.
+
 - Vista sólida inicial y alternativa holográfica. Ajustes persistentes en F8 en español e inglés; controles independientes de caras internas, recorte por cámara e intensidad del holograma.
 - Caché de superficies por secciones de 16³, creación progresiva según la cámara, máscaras locales y preservación de formas parciales. Se reutilizan las superficies al trasladar o girar el plano si la clasificación de materiales se conserva.
 - Lotes por modelo, reutilización de buffers y de entregas idénticas. El diagnóstico muestra instancias, lotes, lados enmascarados y secciones.

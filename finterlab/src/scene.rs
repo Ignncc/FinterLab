@@ -199,6 +199,11 @@ pub(crate) fn dot(a: V, b: V) -> f64 { a[0]*b[0]+a[1]*b[1]+a[2]*b[2] }
 #[derive(Debug, Clone, Copy)]
 pub struct Ray { pub eye: V, pub dir: V }
 impl Ray {
+    // Express only the picking ray in units of the drawn handles. Distances
+    // used to translate the actual selection remain in world blocks.
+    pub fn handle_space(self,pivot:V,scale:f64)->Self {
+        Self{eye:minus(self.eye,pivot).map(|x|x/scale),dir:self.dir}
+    }
     pub fn new(eye: V, forward: V) -> Option<Self> {
         let length = dot(forward,forward).sqrt();
         if !length.is_finite() || length < 1e-7 || !eye.iter().all(|v| v.is_finite()) {
@@ -234,7 +239,7 @@ impl Ray {
             let depth = dot(delta,self.dir);
             if depth <= 0.25 { continue; }
             let miss = (dot(delta,delta)-depth*depth).max(0.0).sqrt();
-            let tolerance = (depth*0.016).clamp(0.08,0.23) + if s>TIP-0.45 {0.09} else {0.0};
+            let tolerance = if s>TIP-0.45 {0.22} else {0.13};
             if miss <= tolerance && miss < least {
                 best = Some(Hit { axis, along:s });
                 least = miss;
@@ -252,6 +257,7 @@ pub struct Drag { hit: Hit, pivot: V }
 pub struct Scene {
     pub min: V, turn: u8, mirrored: bool, span:Pos, hover: Option<Hit>, drag: Option<Drag>,
     ring_hover:Option<RingHit>, pub spin:Option<Spin>,
+    pub handle_scale:f64,
 }
 
 impl Scene {
@@ -267,12 +273,12 @@ impl Scene {
         let base=ray.eye[1].floor()-1.0+(y.max(0.0)*6.0).round();
         let min=[mid_x-if wide_x {2.0} else {1.0},base,mid_z-if wide_x {1.0} else {2.0}];
         let turn=if wide_x { if z>=0. {0} else {2} } else if x<0. {1} else {3};
-        Self{ min, turn, mirrored:false, span:EXTENTS, hover:None, drag:None, ring_hover:None, spin:None }
+        Self{ min, turn, mirrored:false, span:EXTENTS, hover:None, drag:None, ring_hover:None, spin:None,handle_scale:1. }
     }
 
     fn from_box(min:Pos,span:Pos)->Self {
         Self{min:min.map(f64::from),turn:0,mirrored:false,span,
-             hover:None,drag:None,ring_hover:None,spin:None}
+             hover:None,drag:None,ring_hover:None,spin:None,handle_scale:1.}
     }
     pub fn from_pose(pose:Pose)->Self {
         let mut scene=Self::from_box(pose.min,pose.span);
@@ -297,6 +303,19 @@ impl Scene {
     pub fn pivot(&self) -> V {
         let extent=self.size();
         std::array::from_fn(|i| self.min[i]+extent[i]*0.5)
+    }
+
+    pub fn handle_pivot(&self)->V {self.spin.map_or_else(||self.pivot(),|s|s.pivot)}
+    pub fn project_handles(&mut self,eye:V,view:&[f32;16],projection:&[f32;16]) {
+        // Vertical NDC radius 0.36 = 18% of viewport height. Camera-space
+        // depth (not radial distance) avoids growing near the screen edges.
+        let delta=minus(self.handle_pivot(),eye);
+        let depth=-(0..3).map(|a|delta[a]*f64::from(view[4*a+2])).sum::<f64>()-f64::from(view[14]);
+        let focal=f64::from(projection[5]).abs();
+        self.handle_scale=if depth.is_finite() && depth>0.05 && focal.is_finite() && focal>1e-6 {
+            depth*0.36/(focal*gizmo::RADIUS)
+        }else{0.};
+        if self.handle_scale==0. {self.release();}
     }
 
     pub fn axis(&self) -> Option<usize> {
@@ -331,14 +350,17 @@ impl Scene {
         self.release()
     }
     pub fn track_rings(&mut self,ray:Ray,only:Option<usize>) {
+        if self.handle_scale==0. {return;}
+        let ray=ray.handle_space(self.handle_pivot(),self.handle_scale);
         if let Some(spin)=self.spin.as_mut() {
-            if let Some(pose)=spin.track(ray) {self.set_pose(pose);}
+            if let Some(pose)=spin.track_local(ray) {self.set_pose(pose);}
         } else {
             self.hover=None;
-            self.ring_hover=gizmo::pick(ray,self.pivot(),only);
+            self.ring_hover=gizmo::pick(ray,[0.;3],only);
         }
     }
     pub fn track(&mut self, ray: Ray) {
+        if self.handle_scale==0. {return;}
         self.ring_hover=None;
         if let Some(Drag{hit,pivot})=self.drag {
             if let Some(s)=ray.projected(pivot,hit.axis) {
@@ -348,7 +370,8 @@ impl Scene {
                 }
             }
         } else {
-            self.hover=ray.pick(self.pivot());
+            self.hover=ray.handle_space(self.pivot(),self.handle_scale).pick([0.;3])
+                .map(|hit|Hit{axis:hit.axis,along:hit.along*self.handle_scale});
         }
     }
 

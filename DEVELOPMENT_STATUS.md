@@ -1,10 +1,30 @@
-# FinterLab · continuidad de 0.9.7-beta.1
+# FinterLab · continuidad de 0.9.7-beta.2
 
 Repositorio `Ignncc/FinterLab`, rama `beta/0.9.7-rendering`. Base publicada:
 `0173ea9` (0.9.6-beta.4, Actions 52137911911, correcta). SDK fijado:
 Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
 
-## Estado actual · beta publicada
+## 0.9.7-beta.2 · Gizmo & Placement Update
+
+- Rama recuperada limpia `beta/0.9.7-rendering`, sincronizada en `eca0b09`.
+  Se conserva el renderer de `e693552`, la Nightly y la API indicadas arriba.
+- **Resultado comunicado por el usuario para beta.1:** 15 pruebas manuales
+  superadas sin fallos detectados en Minecraft. Plano de 300.000 bloques:
+  antes 9–12 FPS, con beta.1 55–60 FPS. Es una medición del usuario en su
+  equipo, no una medición de beta.2 ni del banco sintético.
+- Escala visual implementada en `scene.rs`, `gizmo.rs`, `render.rs`, `lib.rs`:
+  diámetro frontal de los aros 36 % de la altura de pantalla, grosor en
+  píxeles según `WorldLine` del SDK. Detección con rayo normalizado; el
+  arrastre sigue en bloques. 45 pruebas existentes de escena, gizmo y
+  renderer correctas y una nueva prueba a 2–512 bloques, FOV 35/70/105°,
+  ambos sentidos y precisión de traslación y giro. Sin prueba en Minecraft.
+- En curso: confirmaciones de la tarea
+  creativa del servidor por lotes, holograma temporal y HUD. Conservar los
+  límites de Horizon, la guía de Survival y el historial transaccional.
+- Pendiente: pruebas automatizadas, validación de paquete con Actions, publicar
+  solo prerelease, y pruebas de beta.2 dentro del juego.
+
+## 0.9.7-beta.1 · beta publicada y probada
 
 - [Prerelease `v0.9.7-beta.1`](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.7-beta.1)
   sobre **`e693552`**, último cambio del mod. Los commits posteriores son
@@ -12,11 +32,8 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   verificada sin autenticación, idéntica byte a byte al archivo de Actions.
   GitHub confirma `isPrerelease=true`, `isDraft=false`, los cuatro adjuntos
   y la etiqueta en el commit compilado. No hay entrega estable autorizada.
-- **Siguiente paso:** probar en Minecraft siguiendo el [cuestionario](docs/0.9.7-beta.1.md).
-  Faltan F5 real, transparencias, profundidad, interacción, capas, materiales,
-  persistencia, recarga de mundo, FPS, RAM/VRAM y tiempos de CPU/GPU en el
-  cliente. Las pruebas de Rust cubren algoritmos y ciclos de estado simulados.
-  Ante una regresión, registrar plano, perspectiva, ajustes y `/flab status`.
+- [Cuestionario de beta.1](docs/0.9.7-beta.1.md). No se comunicaron cifras
+  de RAM, VRAM ni tiempos separados de CPU y GPU.
 - **Decisiones:** conservar 16³, con recorte por caja y caché de CPU. El
   presupuesto compartido de Horizon puede dejar vistas parciales. Siguen
   las aproximaciones cuando falta un modelo. Se descartaron la fusión de

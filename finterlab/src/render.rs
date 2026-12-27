@@ -743,14 +743,15 @@ fn arrow_base(center:V,axis:usize,r:f64)->[V;4] {
 
 fn arrows(scene:&Scene,lines:&mut Vec<WorldLine>,quads:&mut Vec<WorldQuad>) {
     let origin=scene.pivot();
+    let scale=scene.handle_scale;
     for axis in 0..3 {
         let selected=scene.axis()==Some(axis);
         let color=if selected {0xffffdb63} else {AXIS_COLORS[axis]};
-        let neck=shift(origin,axis,TIP-0.42);
-        let tip=shift(origin,axis,TIP);
+        let neck=shift(origin,axis,(TIP-0.42)*scale);
+        let tip=shift(origin,axis,TIP*scale);
         lines.push(WorldLine::new(origin,neck,color,if selected{6.0}else{4.0},HANDLES));
-        let base=arrow_base(neck,axis,if selected {0.17}else{0.13});
-        let end=arrow_base(tip,axis,0.009);
+        let base=arrow_base(neck,axis,scale*if selected {0.17}else{0.13});
+        let end=arrow_base(tip,axis,0.009*scale);
         quads.push(WorldQuad::new(base,color,HANDLES));
         for a in 0..4 {
             let b=(a+1)%4;
@@ -761,7 +762,8 @@ fn arrows(scene:&Scene,lines:&mut Vec<WorldLine>,quads:&mut Vec<WorldQuad>) {
 
 const HIGHLIGHT:u32=0xffffd56a;
 fn rings(scene:&Scene,only:Option<usize>,lines:&mut Vec<WorldLine>) {
-    let pivot=scene.spin.map_or_else(||scene.pivot(),|s|s.pivot);
+    let pivot=scene.handle_pivot();
+    let radius=RADIUS*scene.handle_scale;
     let focus=scene.axis();
     // Draw the selected axis last at intersections. Endpoints are shared
     // and each ring is a single closed sequence of line segments.
@@ -770,9 +772,9 @@ fn rings(scene:&Scene,only:Option<usize>,lines:&mut Vec<WorldLine>) {
             if only.is_some_and(|a|a!=axis) || active!=(focus==Some(axis)) {continue;}
             let color=if active {HIGHLIGHT} else {AXIS_COLORS[axis]};
             let width=if active {5.0} else {3.0};
-            let mut start=gizmo::vertex(pivot,axis,0);
+            let mut start=gizmo::vertex(pivot,axis,0,radius);
             for k in 1..=SEGMENTS {
-                let end=gizmo::vertex(pivot,axis,k);
+                let end=gizmo::vertex(pivot,axis,k,radius);
                 let front=match scene.spin {
                     Some(_) if !active=>0x50000000|(color&0x00ffffff),
                     _=>color,
@@ -782,15 +784,15 @@ fn rings(scene:&Scene,only:Option<usize>,lines:&mut Vec<WorldLine>) {
             }
             for q in 0..4 {
                 let angle=f64::from(q)*std::f64::consts::FRAC_PI_2;
-                let a=gizmo::point(pivot,axis,angle,RADIUS-0.11);
-                let b=gizmo::point(pivot,axis,angle,RADIUS+0.11);
+                let a=gizmo::point(pivot,axis,angle,radius-0.11*scene.handle_scale);
+                let b=gizmo::point(pivot,axis,angle,radius+0.11*scene.handle_scale);
                 lines.push(WorldLine::new(a,b,color,width,HANDLES));
             }
         }
     }
     if let Some(s)=scene.spin {
-        let start=gizmo::point(pivot,s.hit.axis,s.hit.angle,RADIUS);
-        let cursor=gizmo::point(pivot,s.hit.axis,s.angle,RADIUS);
+        let start=gizmo::point(pivot,s.hit.axis,s.hit.angle,radius);
+        let cursor=gizmo::point(pivot,s.hit.axis,s.angle,radius);
         lines.push(WorldLine::new(pivot,start,0xaaffffff,2.,HANDLES));
         if s.moved {lines.push(WorldLine::new(pivot,cursor,HIGHLIGHT,3.,HANDLES));}
     }
@@ -874,8 +876,11 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
             if solid {for line in &mut lines[start..] {line.depth=HANDLES;}}
         }
     }
-    if let Mode::Rings(only)=mode {rings(scene,only,lines);}
-    else if mode.axes() {arrows(scene,lines,quads);}
+    let handles=mode.axes() && scene.handle_scale>0.;
+    if handles {
+        if let Mode::Rings(only)=mode {rings(scene,only,lines);}
+        else {arrows(scene,lines,quads);}
+    }
     if !quads.is_empty() {
         if draw.quads(quads).is_ok() {report.quads=quads.len();}
         else {report.faces_error=true;}
@@ -892,16 +897,15 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
         if draw.lines(lines).is_ok() {report.lines=lines.len();}
         else {report.lines_error=true;}
     }
-    if mode.axes() {
+    if handles {
         for axis in 0..3 {
             let color=if scene.axis()==Some(axis) {HIGHLIGHT} else {AXIS_COLORS[axis]};
             let label=if let Mode::Rings(only)=mode {
                 if only.is_some_and(|a|a!=axis) {continue;}
-                let pivot=scene.spin.map_or_else(||scene.pivot(),|s|s.pivot);
-                gizmo::point(pivot,axis,std::f64::consts::FRAC_PI_4,RADIUS+0.27)
-            } else {shift(scene.pivot(),axis,TIP+0.23)};
+                gizmo::point(scene.handle_pivot(),axis,std::f64::consts::FRAC_PI_4,(RADIUS+0.27)*scene.handle_scale)
+            } else {shift(scene.pivot(),axis,(TIP+0.23)*scene.handle_scale)};
             let text=WorldText::new(label,AXES[axis],color,HANDLES)
-                .scale(0.95).background();
+                .scale((1.3*scene.handle_scale) as f32).background();
             report.text_error|=draw.text(&text).is_err();
         }
     }
@@ -947,6 +951,56 @@ mod tests {
         stage_frame(view,clip,camera,&mut r,&mut vec![],guide,Opacity::default(),
             mod_api::WorldDrawUsage::new(0,4096,0,4096,16384-available,16384));
         r
+    }
+
+    #[test]
+    fn projected_controls_match_hit_regions_and_preserve_world_units(){
+        for (distance,sign) in [(2.,1.),(9.,1.),(13.,1.),(13.,-1.),(256.,-1.),(512.,1.)] {
+            for degrees in [35f32,70.,105.] {
+                let focal=1./(degrees.to_radians()*0.5).tan();
+                let mut projection=[0.;16];
+                projection[5]=focal;
+                let mut matrix=[0.;16];
+                matrix[10]=sign as f32;
+                let mut scene=fixture();
+                let pose=scene.pose().unwrap();
+                let pivot=scene.pivot();
+                let eye=shift(pivot,2,sign*distance);
+                scene.project_handles(eye,&matrix,&projection);
+                let scale=scene.handle_scale;
+                let mut lines=vec![];
+                let mut quads=vec![];
+                arrows(&scene,&mut lines,&mut quads);
+                let projected=|p:V|(p[0]-pivot[0]).hypot(p[1]-pivot[1])*f64::from(focal)/distance;
+                assert!((projected(quads[1].corners[2])-0.30).abs()<0.001);
+                assert_eq!(lines[0].width,4.);
+                lines.clear();
+                rings(&scene,Some(2),&mut lines);
+                assert!(lines[..SEGMENTS].iter().all(|l|(projected(l.from)-0.36).abs()<1e-6
+                    && l.width==3. && l.depth==HANDLES));
+                let aim=|p|Ray::new(eye,crate::scene::minus(p,eye)).unwrap();
+                scene.track_rings(aim(shift(pivot,0,(RADIUS+0.3)*scale)),Some(2));
+                assert!(!scene.press());
+                scene.track_rings(aim(lines[9].from),Some(2));
+                assert!(scene.press());
+                scene.track_rings(aim(lines[9+SEGMENTS/4].from),Some(2));
+                scene.finish();
+                assert_eq!(scene.pose(),Some(pose.rotated(2,1)));
+                let mut scene=Scene::from_pose(pose);
+                scene.project_handles(eye,&matrix,&projection);
+                let target=shift(pivot,0,TIP*scale);
+                scene.track(aim(shift(target,1,0.4*scale)));
+                assert!(!scene.press());
+                scene.track(aim(target));
+                assert!(scene.press());
+                scene.track(aim(shift(target,0,1.)));
+                scene.finish();
+                assert_eq!(scene.min,shift(pose.min.map(f64::from),0,1.));
+                scene.project_handles(shift(pivot,2,-sign*distance),&matrix,&projection);
+                assert_eq!(scene.handle_scale,0.);
+                assert!(!scene.press());
+            }
+        }
     }
 
     #[test]
