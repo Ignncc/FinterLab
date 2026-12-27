@@ -608,6 +608,42 @@ mod tests {
         assert_eq!(w.data.len(),20000);
     }
     #[test]
+    fn changed_cart_skipped_by_undo_is_not_duplicated_on_redo(){
+        use crate::blueprint::{Decoration,Stack};
+        #[derive(Default)]
+        struct Carts {next:u128,live:BTreeMap<u128,Actor>}
+        impl World<u8> for Carts {
+            fn read(&self,_:Pos)->Option<u8>{Some(0)}
+            fn air(&self,v:u8)->bool{v==0}
+            fn set(&mut self,_:Pos,_:u8)->bool{panic!("entity-only test")}
+            fn spawn(&mut self,a:&Actor)->Option<u128>{
+                self.next+=1;
+                self.live.insert(self.next,a.clone());
+                Some(self.next)
+            }
+            fn remove_actor(&mut self,id:u128,a:&Actor)->bool{
+                if self.live.get(&id)!=Some(a){return false;}
+                self.live.remove(&id).is_some()
+            }
+        }
+        let cart=|x|Actor{kind:"minecraft:hopper_minecart".into(),pos:[x,1.,0.],rot:[0.;2],flags:0,
+            dye:None,pose:None,detail:Some(Decoration::Minecart{name:None,
+                items:vec![Stack{slot:4,id:"minecraft:stone".into(),count:3}]})};
+        let mut w=Carts::default();
+        let mut h=Journal::default();
+        let mut place=Task::new(&h,Operation::Place,1,vec![],vec![cart(1.),cart(2.)]).unwrap();
+        assert!(place.step(&mut h,&mut w,B,500).unwrap().is_some());
+        let mut changed=cart(1.);
+        if let Some(Decoration::Minecart{items,..})=&mut changed.detail {items[0].count=2;}
+        w.live.insert(1,changed.clone());
+        let mut undo=Task::new(&h,Operation::Undo,1,vec![],vec![]).unwrap();
+        assert!(undo.step(&mut h,&mut w,B,500).unwrap().is_some());
+        assert_eq!((undo.actor_count,undo.actor_skipped),(1,1));
+        assert_eq!(w.live.get(&1),Some(&changed));
+        h.replay(&mut w,B,1,Operation::Redo).unwrap();
+        assert_eq!(w.live,BTreeMap::from([(1,changed),(3,cart(2.))]));
+    }
+    #[test]
     fn history_only_removes_created_entities_and_rebinds_on_redo(){
         struct Entities(u128,BTreeMap<u128,Actor>);
         impl World<u8> for Entities {

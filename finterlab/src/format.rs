@@ -388,7 +388,8 @@ fn decoration(id:&str,data:&Fields,offset:[f64;3])->Option<Decoration> {
                     Some(m.get("id")?.text().ok()?.to_owned())
                 }
             };
-            Some(Decoration::Frame{anchor:anchor()?,facing:byte("Facing")?,rotation:byte("ItemRotation").unwrap_or(0),item})
+            let rotation=if data.contains_key("ItemRotation"){byte("ItemRotation")?}else{0};
+            Some(Decoration::Frame{anchor:anchor()?,facing:byte("Facing")?,rotation,item})
         }
         "minecraft:hopper_minecart"|"minecraft:chest_minecart"=>{
             // A cart is atomic: never replace unsupported loot with an empty cart.
@@ -766,7 +767,7 @@ pub fn decode_with(input:&[u8],lite:bool,resolve:&mut Resolver<'_>)->Result<Blue
         if !gz.into_inner().is_empty(){return Err(BAD);}
         &buf[..]
     } else {input};
-    let mut reader=Reader{rest,budget:262144};
+    let mut reader=Reader{rest,budget:crate::blueprint::MAX_RECORDS};
     if reader.byte()?!=10 {return Err(BAD);}
     reader.text()?;
     let root=reader.read(10,0)?;

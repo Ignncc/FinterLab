@@ -160,7 +160,8 @@ fn hanging_detail(kind:&str,nbt:&Compound,min:Pos)->Option<crate::blueprint::Dec
                 }
                 _=>return None,
             };
-            Some(Decoration::Frame{anchor,facing:byte("Facing")?,rotation:byte("ItemRotation").unwrap_or(0),item})
+            let rotation=if nbt.contains_key(&"ItemRotation".into()){byte("ItemRotation")?}else{0};
+            Some(Decoration::Frame{anchor,facing:byte("Facing")?,rotation,item})
         }
         _=>None,
     }
@@ -217,7 +218,9 @@ pub fn pump(host:&mut dyn ClientHost) {
 }
 fn assemble(partial:&mut Option<(Packet,usize)>,mut p:Packet)->Result<Option<Packet>,&'static str>{
     const BAD:&str="Transferencia interrumpida. Vuelve a enviar el plano.";
-    if p.code!=FRAGMENT{*partial=None;return Ok(Some(p));}
+    // A rejected or interrupted transfer must not leave a resumable prefix.
+    let previous=partial.take();
+    if p.code!=FRAGMENT{return Ok(Some(p));}
     if p.data.len()<=9 || p.data.len()>CHUNK+9 {return Err(BAD);}
     p.code=p.data[0].into();
     if !matches!(p.code,CHECK|PLACE){return Err(BAD);}
@@ -225,20 +228,20 @@ fn assemble(partial:&mut Option<(Packet,usize)>,mut p:Packet)->Result<Option<Pac
     let total=u32::from_le_bytes(p.data[5..9].try_into().unwrap()) as usize;
     let payload=std::mem::take(&mut p.data);
     let mut whole=if at==0 {p} else {
-        let (last,declared)=partial.take().ok_or(BAD)?;
+        let (last,declared)=previous.ok_or(BAD)?;
         if p.serial!=last.serial || p.dimension!=last.dimension || p.pose()!=last.pose() ||
             last.overlay!=p.overlay || last.code!=p.code || last.data.len()!=at || declared!=total {return Err(BAD);}
         last
     };
-    if at==0 {
-        if total<=CHUNK || total>MAX_PLAN || total>isize::MAX as usize{return Err(BAD);}
-        *partial=None;
-    }
+    if at==0 && !(CHUNK+1..=MAX_PLAN).contains(&total){return Err(BAD);}
     let end=at.checked_add(payload.len()-9).ok_or(BAD)?;
     if end>total || (end<total && payload.len()!=CHUNK+9) {return Err(BAD);}
-    whole.data.try_reserve(payload.len()-9).map_err(|_|BAD)?;
+    if end>whole.data.capacity() {
+        let target=whole.data.capacity().saturating_mul(2).max(end).min(total);
+        whole.data.try_reserve_exact(target-whole.data.len()).map_err(|_|BAD)?;
+    }
     whole.data.extend(&payload[9..]);
-    if end==total { *partial=None;Ok(Some(whole)) }
+    if end==total {Ok(Some(whole))}
     else {*partial=Some((whole,total));Ok(None)}
 }
 pub fn logout(id:u128) {
@@ -658,6 +661,9 @@ mod tests {
         data.insert("Item".into(),Tag::Compound(item.clone()));
         let frame=hanging_detail("minecraft:glow_item_frame",&data,min).unwrap();
         assert_eq!(frame,crate::blueprint::Decoration::Frame{anchor:[1,1,2],facing:3,rotation:7,item:Some("minecraft:stone".into())});
+        data.insert("ItemRotation".into(),Tag::Byte(-1));
+        assert!(hanging_detail("minecraft:item_frame",&data,min).is_none());
+        data.remove(&"ItemRotation".into());
         item.insert("components".into(),Tag::Int(1));
         data.insert("Item".into(),Tag::Compound(item));
         assert!(hanging_detail("minecraft:item_frame",&data,min).is_none());
@@ -746,6 +752,14 @@ mod tests {
         let c=Blueprint::new([100,20,10],vec!["minecraft:stone".into()],vec![1;20000]).unwrap();
         let mut p=Packet{code:PLACE,serial:5,dimension:"minecraft:overworld".into(),x:0,y:0,z:0,turn:0,mirrored:false,overlay:false,data:c.pack()};
         let mut pending=None;
+        let mut oversized=fragment(&p,0);
+        oversized.data[5..9].copy_from_slice(&((MAX_PLAN+1) as u32).to_le_bytes());
+        assert!(assemble(&mut pending,oversized).is_err());
+        assert!(assemble(&mut pending,fragment(&p,0)).unwrap().is_none());
+        let mut short=fragment(&p,CHUNK);
+        short.data.truncate(9);
+        assert!(assemble(&mut pending,short).is_err());
+        assert!(pending.is_none());
         assert!(assemble(&mut pending,fragment(&p,CHUNK)).is_err());
         assert!(assemble(&mut pending,fragment(&p,0)).unwrap().is_none());
         let mut wrong=fragment(&p,CHUNK);

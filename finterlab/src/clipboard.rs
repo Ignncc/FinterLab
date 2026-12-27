@@ -33,6 +33,9 @@ pub struct Capture {
 impl Capture {
     pub fn new(a:Pos,b:Pos)->Result<Self,String>{
         let (min,span)=blueprint::corners(a,b)?;
+        if blueprint::volume(span)?>blueprint::MAX_PLAN/size_of::<blueprint::Cell>() {
+            return Err("La selección supera los 64 MiB de celdas. Divídela en partes.".into());
+        }
         Ok(Self{min,span,cache:HashMap::new(),palette:vec![],data:vec![],
             actors:vec![],omitted:0,hanging:vec![],scanned:false,waiting:None})
     }
@@ -40,8 +43,8 @@ impl Capture {
         let Some((request,n,_))=self.waiting else{return};
         if request!=serial{return;}
         self.waiting=None;
-        let Ok(actors)=Blueprint::unpack_actors(&mut data) else {self.omitted+=n;return};
-        if !data.is_empty() || actors.len()>n {self.omitted+=n;return;}
+        let Ok(actors)=Blueprint::unpack_actors(&mut data,n) else {self.omitted+=n;return};
+        if !data.is_empty() {self.omitted+=n;return;}
         let before=self.actors.len();
         self.actors.extend(actors.into_iter().filter(|a|a.anchor().is_some() && a.valid(self.span)));
         self.omitted+=n-(self.actors.len()-before);
@@ -103,6 +106,7 @@ impl Capture {
             if !(0..3).all(|i|(low[i]..high[i]).contains(&world[i])) {continue;}
             let Some(kind)=e.kind(host).map(|k|k.id(host)) else {continue};
             if kind=="minecraft:player" {continue;}
+            if self.actors.len()+self.hanging.len()>=blueprint::MAX_RECORDS {self.omitted+=1;continue;}
             if creative && matches!(kind.as_str(),"minecraft:painting"|"minecraft:item_frame"|"minecraft:glow_item_frame") {
                 if let Some(id)=e.known_uuid(host){self.hanging.push(id);}else{self.omitted+=1;}
                 continue;
@@ -288,6 +292,31 @@ fn state_nbt(name:&str)->Option<mod_api::Compound>{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn capture_bounds_replies_and_ignores_stale_or_duplicate_serials(){
+        assert!(Capture::new([0;3],[4095,2,4095]).is_err());
+        let mut c=Capture::new([0;3],[2;3]).unwrap();
+        let frame=blueprint::Actor{kind:"minecraft:item_frame".into(),pos:[0.5;3],rot:[0.;2],
+            flags:0,dye:None,pose:None,detail:Some(blueprint::Decoration::Frame{
+                anchor:[0;3],facing:2,rotation:1,item:None})};
+        let mut outside=frame.clone();
+        outside.shift([4,0,0]);
+        let mut data=Vec::new();
+        Blueprint::pack_actors(&mut data,&[frame.clone(),outside]);
+        c.waiting=Some((7,2,100));
+        c.receive(6,&data);
+        assert!(c.waiting.is_some());
+        c.receive(7,&data);
+        c.receive(7,&data);
+        assert_eq!(c.actors,[frame]);
+        assert_eq!(c.omitted,1);
+        c.waiting=Some((8,1,100));
+        c.receive(8,&data);
+        c.waiting=Some((9,2,100));
+        data.push(0);
+        c.receive(9,&data);
+        assert_eq!((c.actors.len(),c.omitted),(1,4));
+    }
     #[test]
     fn tilt_preserves_logs_and_refuses_unrepresentable_states() {
         let p=Pose::new([0;3],0,false).unwrap().rotated(0,1);

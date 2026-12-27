@@ -5,6 +5,9 @@ use std::collections::HashMap;
 
 pub const NAME:usize=512;
 pub const MAX_PLAN:usize=64*1024*1024;
+// A short wire record can expand into a much larger Actor or Cargo value.
+// Use the importer's existing NBT node ceiling for these collections too.
+pub const MAX_RECORDS:usize=262_144;
 pub const LIMIT:&str="Dimensiones no válidas o memoria insuficiente para el plano.";
 pub type Error=&'static str;
 pub type Cell=u16;
@@ -419,6 +422,7 @@ impl Blueprint {
     #[cfg(test)]
     pub fn pack(&self)->Vec<u8> {self.pack_limited(MAX_PLAN).unwrap()}
     pub fn pack_limited(&self,limit:usize)->Result<Vec<u8>,Error> {
+        if self.actors.len()>MAX_RECORDS || self.cargo.len()>MAX_RECORDS {return Err(LIMIT);}
         let mut size=Size(self.data.len().saturating_mul(size_of::<Cell>()));
         self.write_header(&mut size);
         if size.0>limit {return Err("El plano supera el límite de transferencia o guardado.");}
@@ -509,15 +513,17 @@ impl Blueprint {
             if n>NAME {return Err(BAD);}
             palette.push(std::str::from_utf8(take(&mut bytes,n)?).map_err(|_|BAD)?.to_owned());
         }
-        let actors=Self::unpack_actors(&mut bytes)?;
+        let actors=Self::unpack_actors(&mut bytes,MAX_RECORDS)?;
         Self::unpack_contents(bytes,span,len,palette,actors)
     }
-    pub fn unpack_actors(input:&mut &[u8])->Result<Vec<Actor>,Error>{
+    pub fn unpack_actors(input:&mut &[u8],limit:usize)->Result<Vec<Actor>,Error>{
         const BAD:&str="Datos de entidades no válidos.";
         let mut bytes=*input;
         macro_rules! num {($t:ty)=>{<$t>::from_le_bytes(take(&mut bytes,size_of::<$t>())?.try_into().unwrap())}}
         let mut actors=Vec::new();
-        for _ in 0..num!(u32) {
+        let count=num!(u32) as usize;
+        if count>limit || count>bytes.len()/35 {return Err(BAD);}
+        for _ in 0..count {
             let n=num!(u8) as usize;
             let kind=std::str::from_utf8(take(&mut bytes,n)?).map_err(|_|BAD)?.to_owned();
             let pos=[num!(f64),num!(f64),num!(f64)];
@@ -566,7 +572,7 @@ impl Blueprint {
         macro_rules! num {($t:ty)=>{<$t>::from_le_bytes(take(&mut bytes,size_of::<$t>())?.try_into().unwrap())}}
         let mut cargo=CargoMap::new();
         let n=num!(u32) as usize;
-        if n>len/2{return Err(BAD);}
+        if n>MAX_RECORDS || n>len/2 || n>bytes.len().saturating_sub(len)/6{return Err(BAD);}
         for _ in 0..n {
             let pos=num!(u32) as usize;
             let mut count=num!(u8);
