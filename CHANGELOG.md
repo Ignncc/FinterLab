@@ -2,10 +2,18 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.6-beta.4 · Todas las capas
+
+- Inicio configurable para volver a la guía completa en supervivencia. El botón existente de F8 y el HUD reflejan la tecla. Los conflictos registrados desactivan el atajo y muestran un aviso.
+- Traducción al inglés de la ayuda, biblioteca, captura, recuperación, importación, edición en creativo, Controles y ajuste de intensidad.
+- Validación de paletas sin entradas utilizables y avisos distintos para una región excesiva y un conjunto demasiado disperso. Se comprueba el tamaño del archivo de recuperación antes y después de leer.
+- Regresiones de progreso, reanudación, conflictos, regiones y celdas omitidas. La investigación sobre el aire explícito se recoge en `wiki.md`. La guía sigue sin marcar terreno sobrante.
+
 ## 0.9.6-beta.3 · Regiones de Litematica
 
 - Comprobación de la estructura de la paleta y de la longitud de `BlockStates` antes de reservar memoria para la vista conjunta. Las regiones incompletas descartadas dejan de desplazar las válidas o aumentar el volumen calculado.
 - Pruebas con coordenadas extremas, tamaños negativos, regiones incompletas y regiones válidas separadas por 40 millones de bloques. Se mantienen los límites de volumen. Al reimportar, revisa el origen si se omitieron regiones.
+- El usuario confirmó que las diez pruebas manuales de beta.3 en Horizon pasaron sin errores.
 
 ## 0.9.6-beta.2 · Guía bilingüe
 

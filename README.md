@@ -1,8 +1,16 @@
-# FinterLab 0.9.6-beta.3 · Interfaz e importación
+# FinterLab 0.9.6-beta.4 · Todas las capas
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, instala solo `finterlab-0.9.6-beta.3.hmod` desde [Releases](https://github.com/Ignncc/FinterLab/releases). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+Con Horizon cerrado, instala solo `finterlab-0.9.6-beta.4.hmod` desde [Releases](https://github.com/Ignncc/FinterLab/releases). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+
+## Novedades de 0.9.6-beta.4
+
+- Con una guía fijada en supervivencia, pulsa **Inicio (Home)** para mostrar todas las capas. También puedes usar **F8 → Plano actual → Todas las capas** o `/flab layer all`. Se conserva la posición, el progreso global, los errores y los materiales pendientes. La selección manual de error vuelve a automática. El atajo no coloca bloques.
+- Para cambiar o quitar la tecla, abre **Opciones → Controles → FinterLab → Todas las capas**. El HUD y F8 muestran la asignación si cabe. Evita F8, Re Pág, Av Pág y las combinaciones que ya estén en uso. Si hay conflicto con otro atajo registrado para jugar, FinterLab avisa y desactiva el atajo de vista completa. El botón y el comando siguen disponibles.
+- La ayuda, biblioteca, recuperación, errores de importación y mensajes de creativo tienen traducción al inglés. Se incluyen etiquetas de Controles y del ajuste de intensidad. Los nombres de archivo, identificadores y detalles técnicos del juego se conservan. Fuera del español y el inglés, Horizon puede usar inglés para sus etiquetas y mensajes del servidor integrado.
+- Litematica distingue una región con datos incompletos de una que declara más de 64 MiB de celdas. En este último caso se rechaza el plano completo. Si las regiones válidas quedan demasiado separadas, se informa por separado. Conserva el original y divide el plano en archivos menores.
+- Antes de leer una guía guardada se comprueban el tipo de archivo y su tamaño (máximo 64 MiB). Si la longitud cambia durante la lectura, se cancela la recuperación. Haz una copia de `resume/` antes de cambiar de versión.
 
 ## Novedades de 0.9.6-beta.3
 
@@ -11,14 +19,14 @@ Con Horizon cerrado, instala solo `finterlab-0.9.6-beta.3.hmod` desde [Releases]
 
 ## Novedades de 0.9.6-beta.2
 
-- La barra superior (HUD), las pistas de construcción, los avisos de importación y los comandos de guía, capas, errores y estado siguen el idioma aplicado de Horizon. El inglés se usa para `en`, `en_US` y otras variantes inglesas. El resto usa español. Los identificadores de bloques se conservan. Parte del chat, la ayuda general, las etiquetas de Controles y algunos errores técnicos siguen en español.
+- La barra superior (HUD), las pistas de construcción, los avisos de importación y los comandos de guía, capas, errores y estado siguen el idioma aplicado de Horizon. El inglés se usa para `en`, `en_US` y otras variantes inglesas. El resto usa español. Los identificadores de bloques se conservan.
 - Al volver al mundo, la barra recoge la tecla configurada para **Mover**. En la guía, el recuento de errores se muestra como texto y las coordenadas tienen prioridad al recortar una pista. Si ni siquiera caben las tres coordenadas, consulta `/flab status`.
 - [Plano de práctica de 23 bloques](https://github.com/Ignncc/FinterLab/releases/download/v0.9.6-beta.1/FinterLab-prueba-23.schem): guárdalo en `horizon-mod-data/finterlab/` y ábrelo en supervivencia. Sin girar el plano, deja vertical el tronco horizontal y coloca solo una vela roja. Si el resto está terminado, espera 21/23, dos errores y dos velas pendientes. Corrige el eje del tronco a X y añade las dos velas para llegar a 23/23.
 
 ## Novedades de 0.9.6-beta.1
 
 - **F8 → Biblioteca → A–Z** alterna entre nombre, mayor tamaño, menor tamaño y tipo. Las carpetas van primero. El tamaño corresponde al archivo en disco. La selección sigue al archivo cuando cambias el orden. El filtro y el orden se calculan al cambiar la lista o escribir, sin repetir la búsqueda por fotograma.
-- Si dos acciones de FinterLab comparten un atajo, aparece un aviso en F8. Cambia la asignación en **Opciones → Controles → FinterLab**. La comprobación incluye el Enter numérico alternativo y F8 reservado. No detecta conflictos con otros mods.
+- Si dos acciones de FinterLab comparten un atajo, aparece un aviso en F8. Cambia la asignación en **Opciones → Controles → FinterLab**. La comprobación incluye el Enter numérico alternativo y F8 reservado. Desde beta.4, **Todas las capas** también comprueba los atajos registrados de Horizon y otros mods.
 - Al abrir F8 se consulta el idioma aplicado en Horizon. Las pestañas, los controles de materiales y la confirmación de colocación aparecen en inglés si el juego está en inglés y en español en los demás idiomas.
 
 ## Novedades de 0.9.5-beta.1
@@ -61,7 +69,7 @@ Con Horizon cerrado, instala solo `finterlab-0.9.6-beta.3.hmod` desde [Releases]
 2. Ajusta el plano con **V** para mover y **R** para girar. Usa el botón central sobre una flecha o un aro y suéltalo antes de continuar.
 3. Pulsa **Enter** o **F8 → Plano actual → Fijar guía**. Empiezas con todas las capas visibles dentro de la altura del mundo. Coloca tú los bloques. La guía solo lee el mundo y el inventario.
 4. Un bloque correcto desaparece del holograma. Si lo rompes, vuelve a aparecer. Un material o una orientación incorrectos tienen pequeñas esquinas rojas. El fantasma conserva el material esperado y aumenta su opacidad en los conflictos. El terreno sólido puede ocultar partes del fantasma bajo tierra. La barra superior prioriza los errores cercanos a la cámara en la vista activa. Si no hay errores señala un bloque pendiente. «Reorienta» indica cómo debe quedar la pieza y «Completa» indica una losa doble a medio colocar. El juego actualiza por tandas la capa visible y el resto del plano.
-5. **Re Pág** o **Enter** empieza en la capa inferior y luego sube por capas. **Av Pág** desde la vista completa empieza en la superior y luego baja. F8 permite subir, bajar y mostrar todas las capas. También puedes usar `/flab guide`, `/flab layer up`, `/flab layer down`, `/flab layer all` y `/flab status`.
+5. **Re Pág** o **Enter** empieza en la capa inferior y luego sube por capas. **Av Pág** desde la vista completa empieza en la superior y luego baja. **Inicio** vuelve a todas las capas. F8 permite las tres acciones. También puedes usar `/flab guide`, `/flab layer up`, `/flab layer down`, `/flab layer all` y `/flab status`.
 6. Abre **F8 → Plano actual → Materiales** para ver el icono del inventario de cada objeto, cuánto queda por colocar, cuánto llevas en el inventario principal y cuánto te falta conseguir. Si estás mirando una capa, la lista arranca en esa altura. Alterna entre **Y** y **Plano** para cambiar el recuento sin mover el holograma. La rueda cambia de página. Un signo de interrogación indica un objeto sin icono disponible. Cierra y vuelve a abrir F8 para actualizar la lista.
 7. **V** o **R** libera el plano para ajustarlo. Pulsa **Enter** para volver a verificar el lugar. **Ocultar** o `/flab clear` retira la guía. Si cambias de modo con la guía fijada, se oculta por seguridad. La guía fijada se guarda automáticamente por carpeta del mundo y dimensión. Al volver a supervivencia recupera su posición, giro, reflejo y capa, y vuelve a leer el terreno. /flab resume permite recuperar manualmente la guía. Ocultar o liberar el plano en supervivencia elimina ese punto de reanudación. Cambiar a creativo conserva la última guía guardada sin habilitar colocación automática.
 
@@ -84,7 +92,7 @@ Abre una copia o carga un archivo con **F8 → Biblioteca → Ver en mundo**. Si
 | **Ctrl+Y** | Rehace lo que deshiciste. Los atajos usan el historial de `/flab undo` y `/flab redo`. |
 | **F8** | Abre la biblioteca y los controles del plano actual. |
 
-R y V conservan la posición, el giro y los reflejos. Suelta el ratón antes de cambiar de herramienta. Mantener pulsada una tecla no repite la acción. Escribir en el chat o en un menú deja los atajos del mundo en pausa. Puedes cambiar los cinco atajos en **Opciones → Controles → FinterLab**. Usa teclas del teclado distintas entre sí y evita F8, que abre la biblioteca.
+R y V conservan la posición, el giro y los reflejos. Suelta el ratón antes de cambiar de herramienta. Mantener pulsada una tecla no repite la acción. Escribir en el chat o en un menú deja los atajos del mundo en pausa. Puedes cambiar los cinco atajos de creativo y el de todas las capas en **Opciones → Controles → FinterLab**. Usa teclas del teclado distintas entre sí y evita F8, que abre la biblioteca.
 
 **Enter coloca sin una segunda confirmación** y hace las mismas comprobaciones que `/flab place`. Para revisar el destino antes de colocar, usa `/flab check`. Con Superponer desactivado una obstrucción marca el primer conflicto y conserva la vista. Para revertir la colocación usa `/flab undo`. La opción de colocar desde la biblioteca mantiene su confirmación.
 
