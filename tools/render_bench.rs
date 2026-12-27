@@ -25,7 +25,7 @@ fn measure(span:Pos,side:i32,solid:bool,eye:[f64;3],sparse:bool) {
         for (i,id) in cells.iter_mut().enumerate() {*id=u16::from(i%97==0);}
     }
     let clip=Blueprint::new(span,vec!["minecraft:stone".into()],cells).unwrap();
-    let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,faces:true};
+    let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,hidden:&[],faces:true};
     let map=Mapping::new(Pose::new([0;3],0,false).unwrap().with_span(span),false);
     let cam=camera(eye,solid);
     let mut builds=vec![];

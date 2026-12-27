@@ -6,6 +6,7 @@ mod format;
 mod bridge;
 mod gizmo;
 mod placement;
+mod progress;
 mod scene;
 mod render;
 mod sections;
@@ -44,6 +45,7 @@ fn help(lang:Language)->String {
         "/flab guide · /flab layer up|down|all · /flab resume",
         lang.text("Errores · /flab error next|prev|auto","Errors · /flab error next|prev|auto"),
         lang.text("Creativo · Ctrl+Z · Deshacer   Ctrl+Y · Rehacer","Creative · Ctrl+Z · Undo   Ctrl+Y · Redo"),
+        lang.text("/flab cancel · Cancelar la colocación en curso","/flab cancel · Cancel active placement"),
         "/flab pos1 · pos2 · copy · paste · demo",
         "/flab save 1 · load 1 · slots · overwrite 1 (1-9)",
         "/flab import schem 1 · import litematic 1",
@@ -69,6 +71,7 @@ struct State {
     lang:Language,
     survival:bool,
     guide:Option<survival::Guide>,
+    build:Option<progress::Build>,
     keys:shortcuts::Keyboard,
     capture:Option<clipboard::Capture>,
     scratch:render::Scratch,
@@ -88,6 +91,22 @@ struct State {
     serial: i64,
 }
 impl State {
+    fn busy(&self)->&'static str {
+        self.lang.text("Colocación en curso. Espera o usa /flab cancel.",
+                       "Placement in progress. Wait or use /flab cancel.")
+    }
+    fn stop_build(&mut self){
+        if self.build.take().is_some(){
+            if let Some(view)=&mut self.preview {view.restore_preview();}
+            self.report=Report::default();
+        }
+    }
+    fn progress(&mut self,data:&[u8]){
+        let (Some(build),Some(clip))=(&mut self.build,&self.clip) else{return;};
+        if build.receive(data,clip,self.lang) && let Some(view)=&mut self.preview {
+            view.retire(clip,&build.hidden,&build.changed);
+        }
+    }
     fn apply_rendering(&mut self,settings:render::Settings,explicit_mode:bool){
         if explicit_mode && self.guide.is_none() && matches!(self.mode,Some(Mode::Ghost|Mode::Solid)) {
             self.mode=Some(if settings.solid {Mode::Solid}else{Mode::Ghost});
@@ -107,6 +126,7 @@ impl State {
     }
     fn clear(&mut self) {
         self.invalidate();
+        self.build=None;
         self.keys.suspend();
         self.overlay_disabled=false;
         self.capture=None;
@@ -126,6 +146,7 @@ impl State {
     }
 
     fn prepare(&mut self,op:Operation)->Result<(Option<scene::Pose>,i64),String> {
+        if self.build.is_some(){return Err(self.busy().into());}
         if self.survival || self.guide.is_some(){return Err(self.lang.text("La guía es solo visual.","The guide is visual only.").into());}
         let pose=if matches!(op,Operation::Place|Operation::Check) {
             if let Some(e)=self.preview.as_ref().and_then(|v|v.error.clone()) {return Err(e);}
@@ -224,6 +245,7 @@ impl State {
     }
 
     fn mouse(&mut self,button:i32,pressed:bool,playing:bool)->bool {
+        if self.build.is_some(){return false;}
         if button!=MIDDLE || !self.mode.is_some_and(Mode::axes) {return false;}
         let Some(scene)=self.scene.as_mut() else {return false;};
         if !playing {scene.release();return false;}
@@ -321,6 +343,10 @@ impl FinterLab {
     }
 
     fn request(&self,host:&mut dyn ClientHost,op:Operation)->Result<(),String>{
+        {
+            let st=self.state();
+            if st.build.is_some(){return Err(st.busy().into());}
+        }
         match guide::mode(host) {
             Some(mod_api::GameMode::Survival)=>return self.start_guide(host,op),
             Some(mod_api::GameMode::Creative)=>{},
@@ -331,7 +357,30 @@ impl FinterLab {
             (state.prepare(op),state.active().cloned(),state.overlay())
         };
         let (pose,id)=prepared?;
-        bridge::request(host,op,pose,id,clip.as_deref(),overlay)
+        if op==Operation::Place && let Some(c)=&clip {
+            let mut state=self.state();
+            state.build=Some(progress::Build::new(c.data.len(),c.count,state.lang)?);
+            if let Some(scene)=&mut state.scene {scene.release();}
+            state.blocked=None;
+        }
+        let result=bridge::request(host,op,pose,id,clip.as_deref(),overlay);
+        if result.is_err(){self.state().stop_build();}
+        result
+    }
+    fn cancel_build(&self,host:&mut dyn ClientHost)->Result<String,String>{
+        let (pose,serial,lang)={
+            let state=self.state();
+            let lang=state.lang;
+            let Some(build)=&state.build else{return Err(lang.text("Sin colocación activa.","No active placement.").into());};
+            if build.cancel_sent {return Ok(lang.text("Cancelación solicitada.","Cancellation requested.").into());}
+            let pose=state.scene.and_then(|s|s.pose()).ok_or_else(||state.busy())?;
+            (pose,state.serial,lang)
+        };
+        bridge::cancel(host,pose,serial)?;
+        let mut state=self.state();
+        if state.serial==serial && let Some(build)=&mut state.build {build.cancel_sent=true;}
+        Ok(lang.text("Cancelación solicitada. Espera la respuesta del servidor.",
+            "Cancellation requested. Wait for the server response.").into())
     }
     fn state(&self)->MutexGuard<'_,State> {
         self.inner.lock().unwrap_or_else(|p|p.into_inner())
@@ -373,7 +422,7 @@ impl Hooks for FinterLab {
     }
 
     fn register_client_commands(&self,_:&mut dyn ClientHost,event:&mut RegisterClientCommandsEvent<'_>) {
-        for word in ["flab","flab gui","flab library","flab menu","flab guide","flab resume",
+        for word in ["flab","flab gui","flab library","flab menu","flab guide","flab resume","flab cancel",
             "flab error next","flab error prev","flab error auto","flab layer up","flab layer down","flab layer all"] {
             event.commands.push(Command::new(word));
         }
@@ -394,6 +443,24 @@ impl Hooks for FinterLab {
         if matches!(event.command.trim(),"flab"|"flab gui"|"flab library"|"flab menu") {
             // Closing chat can finish after this callback.
             self.desk().open=5;
+            return Flow::Cancel;
+        }
+        let active={
+            let st=self.state();
+            st.build.as_ref().map(|b|(b.label.clone(),st.busy()))
+        };
+        if event.command.trim()=="flab cancel" {
+            let text=self.cancel_build(host).unwrap_or_else(|e|lang.diagnostic(e));
+            let _=host.chat_line(line(text));
+            return Flow::Cancel;
+        }
+        if let Some((status,busy))=active && event.command.split_whitespace().next()==Some("flab") {
+            let msg=match event.command.trim(){
+                "flab status"=>format!("{status} · /flab cancel"),
+                "flab help"=>help(lang),
+                _=>busy.into(),
+            };
+            let _=host.chat_line(line(msg));
             return Flow::Cancel;
         }
         let guide_action=match event.command.trim() {
@@ -444,6 +511,7 @@ impl Hooks for FinterLab {
         }
         let operation={
             let mut state=self.state();
+            if state.build.is_some(){return;}
             let Some(action)=state.keys.press(event.key,event.action,event.modifiers,true) else {
                 if state.guide.is_some() && let Some(step)=state.keys.page_step(event.key,event.modifiers) {
                     let _=state.layer(step);
@@ -480,7 +548,10 @@ impl Hooks for FinterLab {
         self.tick_resume(host);
         self.tick_guide(host);
         self.tick_library(host);
-        bridge::pump(host);
+        if let Some(serial)=bridge::pump(host){
+            let mut state=self.state();
+            if state.serial==serial {state.stop_build();}
+        }
         let pending=self.state().capture.take();
         if let Some(mut job)=pending {
             match job.step(host) {
@@ -580,7 +651,7 @@ impl Hooks for FinterLab {
             }
             if !playing {state.keys.suspend();}
             state.keys.armed=playing;
-            state.mode
+            if state.build.is_some(){Some(Mode::Ghost)}else{state.mode}
         };
         let Some(mode)=mode else {return};
         let camera=host.camera();
@@ -593,7 +664,7 @@ impl Hooks for FinterLab {
         };
         let interactive=mode.axes() && playing;
         // No host calls while the state mutex is held.
-        let (scene,palette,frames,blocked,clip,mut cache,serial,mut scratch,guide,settings)={
+        let (scene,palette,frames,blocked,clip,mut cache,serial,mut scratch,guide,settings,hidden)={
             let mut state=self.state();
             let clip=state.active().cloned();
             let scene=state.scene.get_or_insert_with(||match &clip {
@@ -610,7 +681,10 @@ impl Hooks for FinterLab {
             let snapshot=*scene;
             if before!=snapshot.pose() {state.invalidate();state.report=Report::default();}
             let guide=state.guide.as_ref().map(|g|g.render_view(state.rendering.solid));
-            (snapshot,state.palette,state.report.frames,state.blocked,clip,state.preview.take(),state.serial,std::mem::take(&mut state.scratch),guide,state.rendering)
+            let hidden=state.build.as_ref().map(|b|b.hidden.clone());
+            let mut settings=state.rendering;
+            if hidden.is_some(){settings.opacity=render::Opacity::default();}
+            (snapshot,state.palette,state.report.frames,state.blocked,clip,state.preview.take(),state.serial,std::mem::take(&mut state.scratch),guide,settings,hidden)
         };
         let source=guide.as_ref().map(|g|g.clip.as_ref()).or(clip.as_deref());
         let view=if let Some(source)=source.filter(|_|mode.models()) {
@@ -622,7 +696,8 @@ impl Hooks for FinterLab {
         } else {None};
         let frustum=camera.filter(|c|settings.frustum && c.position==event.view.camera)
             .and_then(|c|sections::Frustum::new(&c.view,&c.projection));
-        let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette,blocked,ray.eye,frustum,view,&mut scratch,guide.as_ref(),settings);
+        let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette,blocked,ray.eye,frustum,view,&mut scratch,guide.as_ref(),settings,
+            hidden.as_ref().map_or(&[],|v|v.as_slice()));
         next.frames=frames.saturating_add(1);
         let mut state=self.state();
         if state.serial==serial {
@@ -634,16 +709,26 @@ impl Hooks for FinterLab {
     }
 
     fn render_gui_post(&self,host:&dyn ClientHost,event:&mut RenderGuiPostEvent<'_>) {
-        let (mode,scene,report,expected,second,hints,actors,omitted,overlay,lang,hud)={
+        let (mode,scene,report,expected,second,hints,actors,omitted,overlay,lang,hud,progress)={
             let state=self.state();
             let Some(mode)=state.mode else {return};
             let hud=state.guide.as_ref().map(|g|guide::Hud::new(g,state.report,state.lang,state.keys.guide_hints.clone()));
             (mode,state.scene,state.report,state.expected(),state.corners[1].is_some(),state.keys.hints.clone(),
-                state.active().map_or(0,|c|c.actors.len()),state.active().map_or(0,|c|c.omitted),state.overlay(),state.lang,hud)
+                state.active().map_or(0,|c|c.actors.len()),state.active().map_or(0,|c|c.omitted),state.overlay(),state.lang,hud,
+                state.build.as_ref().map(|b|(b.label.clone(),b.counts)))
         };
         if !host.playing() || host.mod_screen()==Some(shelf::ID) {return;}
         let draw=&mut *event.draw;
         let [width,_]=draw.size();
+        if let Some((label,counts))=progress {
+            let color=if matches!(counts.stage,progress::Stage::Reverting|progress::Stage::Paused){0xffff9975}else{0xffbeadff};
+            let w=(draw.text_width(&label)+14.).min(width);
+            let x=((width-w)*0.5).floor();
+            draw.fill([x,6.,w,18.],0xde171526);
+            draw.text(&label,[x+7.,10.],color,true);
+            draw.fill([x,22.,w*counts.done as f32/counts.total.max(1) as f32,2.],color);
+            return;
+        }
         if let Some(hud)=hud {hud.draw(draw,width);return;}
         let reduced=||format!("{} · {expected} {}",lang.text("Vista reducida","Partial preview"),lang.text("bloques","blocks"));
         let entities=||format!("{actors} ent. · {omitted} {}",lang.text("omitidas","skipped"));

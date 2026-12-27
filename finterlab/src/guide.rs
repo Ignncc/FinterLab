@@ -28,6 +28,7 @@ impl State {
         if self.survival==enabled {return;}
         self.survival=enabled;
         self.keys.suspend();
+        if self.build.is_some(){return;}
         // Never let Enter on a pinned guide become a real placement on a
         // mode change. The clipboard remains available through /flab paste.
         if self.guide.is_some() {self.clear();}else{self.invalidate();}

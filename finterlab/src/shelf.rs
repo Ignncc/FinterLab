@@ -390,6 +390,10 @@ impl FinterLab {
     fn run_button(&self,host:&mut dyn ClientHost,ui:&mut Panel,button:Click)->Result<bool,String> {
         use Click::*;
         let confirmed=std::mem::take(&mut ui.confirm);
+        if !matches!(button,Close|RenderMode|Faces|Frustum|Strength(_)) {
+            let state=self.state();
+            if state.build.is_some(){return Err(state.busy().into());}
+        }
         match button {
             Close=>return Ok(true),
             RenderMode|Faces|Frustum|Strength(_) if ui.graphics=>{

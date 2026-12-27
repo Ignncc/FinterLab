@@ -23,9 +23,14 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   el rollback existente antes de crear entidades y una transformación
   inversa en `scene.rs`. 23 pruebas del motor de colocación correctas:
   incluyen cancelación, cambios ajenos y escritura sin efecto.
-- En curso: transmitir al cliente los índices retirados por lote, mantener
-  el recorte durante el holograma, HUD y `/flab cancel`. Conservar los
-  límites de Horizon, la guía de Survival y el historial transaccional.
+- `e36f826` guarda la transacción. Integración en `bridge.rs`, `progress.rs`,
+  `lib.rs`, `render.rs` y `sections.rs`: canal tipado v9, informes por tanda,
+  máscara de un bit por celda, HUD y `/flab cancel`. El color temporal
+  se separa de las pruebas de visibilidad del modo sólido. `guide.rs` y
+  `shelf.rs` impiden reemplazar la operación activa. Pasan 173 pruebas de
+  biblioteca en Codespaces tras la integración inicial.
+- En curso: pruebas integradas de confirmaciones, rotación, caras expuestas,
+  liberación y cancelación; comparación del banco de CPU de beta.1.
 - Pendiente: pruebas automatizadas, validación de paquete con Actions, publicar
   solo prerelease, y pruebas de beta.2 dentro del juego.
 

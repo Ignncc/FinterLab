@@ -14,6 +14,9 @@ const UNDO:i32=3;
 const REDO:i32=4;
 const PLACED:i32=10;
 const READY:i32=11;
+const PROGRESS:i32=12;
+const CANCEL:i32=13;
+const CANCEL_DENIED:i32=14;
 const OBSTACLE:i32=20;
 const FRAGMENT:i32=30;
 const HANGING:i32=40;
@@ -32,6 +35,13 @@ struct Packet {
     x:i32, y:i32, z:i32, turn:i32, mirrored:bool, overlay:bool, data:Vec<u8>,
 }
 impl Packet {
+    fn reply(&self,code:i32)->Self {
+        Self{code,serial:self.serial,dimension:self.dimension.clone(),x:self.x,y:self.y,z:self.z,
+            turn:self.turn,mirrored:self.mirrored,overlay:self.overlay,data:vec![]}
+    }
+    fn matches(&self,other:&Self)->bool {
+        self.serial==other.serial && self.dimension==other.dimension && self.pose()==other.pose()
+    }
     fn pose(&self)->Option<Pose> { Pose::new([self.x,self.y,self.z],self.turn,self.mirrored) }
     fn op(&self)->Option<Operation> {
         match self.code {
@@ -47,6 +57,10 @@ struct Job {
     task:Task<BlockState,LevelRef,Compound>,
     packet:Packet,
     paused:bool,
+    pose:Pose,
+    retired:Vec<u32>,
+    sequence:u32,
+    cancelling:bool,
 }
 struct Session {owner:u128,history:Journal,job:Option<Job>,partial:Option<(Packet,usize)>}
 static SESSION:Mutex<Option<Session>>=Mutex::new(None);
@@ -55,7 +69,7 @@ static UP:Mutex<Option<ToServer<Packet>>>=Mutex::new(None);
 static DOWN:Mutex<Option<ToClient<Packet>>>=Mutex::new(None);
 
 pub fn register(r:&mut dyn Registrar, state:Arc<Mutex<State>>) {
-    let (up,down)=r.payload_handlers().registrar("8").optional().play_bidirectional_typed(
+    let (up,down)=r.payload_handlers().registrar("9").optional().play_bidirectional_typed(
         PayloadId("finterlab:arch".into()), receive,
         move |packet:Packet,cx:&mut dyn IPayloadContext|{
             let Ok(host)=cx.client_host() else {return Ok(());};
@@ -72,10 +86,16 @@ pub fn register(r:&mut dyn Registrar, state:Arc<Mutex<State>>) {
                 return Ok(());
             }
             match packet.code {
+                PROGRESS=>view.progress(&packet.data),
+                CANCEL_DENIED=>{
+                    if let Some(build)=&mut view.build {build.cancel_sent=false;}
+                }
                 PLACED=>view.clear(),
                 READY=>view.blocked=None,
-                OBSTACLE if packet.data.len()==12=>{
-                    view.blocked=Some(std::array::from_fn(|i|i32::from_le_bytes(
+                OBSTACLE=>{
+                    view.stop_build();
+                    stop_upload(packet.serial);
+                    view.blocked=(packet.data.len()==12).then(||std::array::from_fn(|i|i32::from_le_bytes(
                         packet.data[i*4..i*4+4].try_into().unwrap())));
                 }
                 _=>{},
@@ -192,6 +212,19 @@ fn capture_hanging(host:&mut dyn ServerHost,level:LevelRef,p:PlayerRef,mut packe
     if let Some(token)=down {let _=token.send(host,p,&packet);}
 }
 pub fn reset_upload(){*UPLOAD.lock().unwrap_or_else(|e|e.into_inner())=None;}
+fn stop_upload(serial:i64) {
+    let mut slot=UPLOAD.lock().unwrap_or_else(|e|e.into_inner());
+    if slot.as_ref().is_some_and(|(p,_)|p.serial==serial){*slot=None;}
+}
+
+pub fn cancel(host:&mut dyn ClientHost,pose:Pose,serial:i64)->Result<(),String>{
+    let dimension=dimension(host).ok_or("No hay un mundo activo.")?;
+    let [x,y,z]=pose.min;
+    send(host,&Packet{code:CANCEL,serial,dimension,x,y,z,turn:pose.turn.into(),
+        mirrored:pose.mirrored,overlay:false,data:vec![]})?;
+    stop_upload(serial);
+    Ok(())
+}
 fn fragment(p:&Packet,at:usize)->Packet {
     let mut data=Vec::with_capacity(CHUNK+9);
     data.push(p.code as u8);
@@ -201,25 +234,26 @@ fn fragment(p:&Packet,at:usize)->Packet {
     Packet{code:FRAGMENT,serial:p.serial,dimension:p.dimension.clone(),x:p.x,y:p.y,z:p.z,
         turn:p.turn,mirrored:p.mirrored,overlay:p.overlay,data}
 }
-pub fn pump(host:&mut dyn ClientHost) {
+pub fn pump(host:&mut dyn ClientHost)->Option<i64> {
     let pending=UPLOAD.lock().unwrap_or_else(|e|e.into_inner()).take();
-    let Some((p,mut at))=pending else{return};
+    let (p,mut at)=pending?;
     if dimension(host).as_deref()!=Some(&p.dimension) {
         let lang=crate::language(host);
         let _=host.chat_line(crate::line(lang.text("Transferencia cancelada al cambiar de dimensión.","Transfer cancelled after changing dimensions.").into()));
-        return;
+        return Some(p.serial);
     }
     for _ in 0..4 {
         if let Err(e)=send(host,&fragment(&p,at)) {
             // Never leave a half-sent plan blocking future requests.
             let lang=crate::language(host);
             let _=host.chat_line(crate::line(format!("{} · {}",lang.diagnostic(e),lang.text("Vuelve a enviar el plano.","Send the plan again."))));
-            return;
+            return Some(p.serial);
         }
         at+=CHUNK;
-        if at>=p.data.len(){return;}
+        if at>=p.data.len(){return None;}
     }
     *UPLOAD.lock().unwrap_or_else(|e|e.into_inner())=Some((p,at));
+    None
 }
 fn assemble(partial:&mut Option<(Packet,usize)>,mut p:Packet)->Result<Option<Packet>,&'static str>{
     const BAD:&str="Transferencia interrumpida. Vuelve a enviar el plano.";
@@ -545,7 +579,7 @@ fn start(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:Packet)->Res
     if s.job.is_some(){return Err("Hay una edición en curso. Espera a que termine.".into());}
     let Some(mut packet)=assemble(&mut s.partial,packet)? else{return Ok(())};
     let op=packet.op().ok_or("Acción desconocida.")?;
-    let pose=packet.pose().ok_or("Posición o giro no válido.")?;
+    let mut pose=packet.pose().ok_or("Posición o giro no válido.")?;
     let mut actors=Vec::new();
     let mut blocks=Vec::new();
     let mut cargo=Default::default();
@@ -555,6 +589,7 @@ fn start(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:Packet)->Res
             for (pos,m) in pose.cells(){blocks.push((pos,states[m].ok_or("Falta un bloque del arco.")?));}
         }else{
             let clip=Blueprint::unpack(&packet.data)?;
+            pose=pose.with_span(clip.span);
             packet.data=vec![];
             let states=clipboard::resolve(host,&clip,pose)?;
             blocks.try_reserve_exact(clip.count).map_err(|_|"Sin memoria para la construcción.")?;
@@ -566,7 +601,7 @@ fn start(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:Packet)->Res
     let mut task=Task::new(&s.history,op,level,blocks,actors).map_err(problem)?;
     task.cargo=cargo;
     task.overlay=packet.overlay && matches!(op,Operation::Place|Operation::Check);
-    s.job=Some(Job{player:p,task,packet,paused:false});
+    s.job=Some(Job{player:p,task,packet,paused:false,pose,retired:vec![],sequence:0,cancelling:false});
     advance(s,host);
     if s.job.is_some(){
         let lang=server_language(host);
@@ -575,17 +610,61 @@ fn start(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:Packet)->Res
     }
     Ok(())
 }
+fn notify(host:&mut dyn ServerHost,p:PlayerRef,packet:&Packet) {
+    let down=DOWN.lock().unwrap_or_else(|e|e.into_inner()).clone();
+    if let Some(token)=down {let _=token.send(host,p,packet);}
+}
+fn send_progress(job:&mut Job,host:&mut dyn ServerHost){
+    if job.task.op!=Operation::Place{return;}
+    let counts=crate::progress::Counts::server(job.task.progress(),job.paused,job.cancelling);
+    let mut response=job.packet.reply(PROGRESS);
+    const PER_MESSAGE:usize=(CHUNK-13)/4;
+    let mut at=0;
+    loop {
+        let end=(at+PER_MESSAGE).min(job.retired.len());
+        job.sequence+=1;
+        response.data=counts.encode(job.sequence,&job.retired[at..end]);
+        notify(host,job.player,&response);
+        if end==job.retired.len(){break;}
+        at=end;
+    }
+    job.retired.clear();
+}
+
+fn cancel_job(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:&Packet){
+    let lang=server_language(host);
+    if s.partial.as_ref().is_some_and(|(part,_)|part.code==PLACE && part.matches(packet)){
+        s.partial=None;
+        notify(host,p,&packet.reply(OBSTACLE));
+        let _=p.tell(host,crate::line(lang.text("Transferencia cancelada.","Transfer cancelled.").into()));
+        return;
+    }
+    if let Some(job)=s.job.as_mut().filter(|j|j.packet.matches(packet)) {
+        if job.task.cancel(){
+            job.cancelling=true;
+            advance(s,host);
+            return;
+        }
+        let _=p.tell(host,crate::line(lang.text("La edición está finalizando. Espera el resultado y usa Ctrl+Z si se completa.",
+            "The edit is finishing. Wait for the result and use Ctrl+Z if it succeeds.").into()));
+        notify(host,p,&packet.reply(CANCEL_DENIED));
+    } else {
+        notify(host,p,&packet.reply(OBSTACLE));
+    }
+}
 fn advance(s:&mut Session,host:&mut dyn ServerHost) {
     let Some(job)=s.job.as_mut() else{return};
     let p=job.player;
     let level=job.task.level;
     if validate(host,p,&job.packet.dimension)!=Ok(level) {
         if !job.paused {
+            job.paused=true;
+            send_progress(job,host);
             let lang=server_language(host);
             let _=p.tell(host,crate::line(lang.text("Edición en pausa. Regresa al mundo en creativo sin otros jugadores.",
                 "Edit paused. Return to the world alone in creative.").into()));
         }
-        job.paused=true;return;
+        return;
     }
     job.paused=false;
     let Some(player)=p.entity().bounding_box(host) else{return};
@@ -594,8 +673,16 @@ fn advance(s:&mut Session,host:&mut dyn ServerHost) {
     let Some(max_y)=min_y.checked_add(height).filter(|&max|max>min_y) else{return};
     let air=["minecraft:air","minecraft:cave_air","minecraft:void_air"].map(|n|host.block_state_id(n));
     let mut w=Level{host,level,dimension:&job.packet.dimension,air,has_data:Default::default(),loaded:Default::default()};
-    let result=job.task.step(&mut s.history,&mut w,Bounds{player,border,height:[min_y,max_y]},BUDGET);
-    if matches!(result,Ok(None)){return;}
+    let pose=job.pose;
+    let result=job.task.step_reporting(&mut s.history,&mut w,Bounds{player,border,height:[min_y,max_y]},BUDGET,|pos|{
+        if let Some(local)=pose.source_cell(pos){
+            job.retired.push(crate::blueprint::index(pose.span,local) as u32);
+        }
+    });
+    if matches!(result,Ok(None)){
+        send_progress(job,host);
+        return;
+    }
     let Job{task,mut packet,..}=s.job.take().unwrap();
     let lang=server_language(host);
     let show=matches!(task.op,Operation::Check|Operation::Place);
@@ -636,10 +723,7 @@ fn advance(s:&mut Session,host:&mut dyn ServerHost) {
         Ok(None)=>return,
     };
     let _=p.tell(host,crate::line(message));
-    if show {
-        let down=DOWN.lock().unwrap_or_else(|e|e.into_inner()).clone();
-        if let Some(token)=down {let _=token.send(host,p,&packet);}
-    }
+    if show {notify(host,p,&packet);}
 }
 pub fn tick(host:&mut dyn ServerHost){
     let mut s={
@@ -655,6 +739,8 @@ fn receive(packet:Packet,cx:&mut dyn IPayloadContext)->Result<(),String>{
     let Ok(host)=cx.server_host() else{return Ok(())};
     let level=match validate(host,p,&packet.dimension){
         Ok(level)=>level,Err(e)=>{
+            if packet.code==CANCEL {notify(host,p,&packet.reply(CANCEL_DENIED));}
+            else if matches!(packet.code,PLACE|FRAGMENT) {notify(host,p,&packet.reply(OBSTACLE));}
             let msg=server_language(host).diagnostic(e.into());
             let _=p.tell(host,crate::line(msg));return Ok(());
         }
@@ -663,7 +749,11 @@ fn receive(packet:Packet,cx:&mut dyn IPayloadContext)->Result<(),String>{
     let owner=p.uuid();
     let mut s=SESSION.lock().unwrap_or_else(|e|e.into_inner()).take()
         .filter(|s|s.owner==owner).unwrap_or_else(||Session{owner,history:Journal::default(),job:None,partial:None});
-    if let Err(e)=start(&mut s,host,p,packet){
+    let failure=matches!(packet.code,PLACE|FRAGMENT).then(||packet.reply(OBSTACLE));
+    if packet.code==CANCEL {
+        cancel_job(&mut s,host,p,&packet);
+    } else if let Err(e)=start(&mut s,host,p,packet){
+        if let Some(reply)=failure {notify(host,p,&reply);}
         let msg=server_language(host).diagnostic(e);
         let _=p.tell(host,crate::line(msg));
     }

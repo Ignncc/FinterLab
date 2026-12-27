@@ -80,6 +80,7 @@ pub struct Geometry<'a> {
     pub clip:&'a Blueprint,
     pub shapes:&'a [Shape],
     pub guide:Option<&'a View>,
+    pub hidden:&'a [u64],
     pub faces:bool,
 }
 impl Geometry<'_> {
@@ -90,7 +91,8 @@ impl Geometry<'_> {
         }
     }
     fn present(&self,i:usize)->bool {
-        self.clip.data[i]!=0 && !self.guide.is_some_and(|v|matches!(v.marks[i],Mark::Done|Mark::Outside))
+        self.clip.data[i]!=0 && !self.hidden.get(i/64).is_some_and(|word|word&(1<<(i%64))!=0)
+            && !self.guide.is_some_and(|v|matches!(v.marks[i],Mark::Done|Mark::Outside))
     }
     fn code(&self,p:Pos,i:usize,layer:bool)->u8 {
         if !self.present(i){return SKIP;}
@@ -230,6 +232,9 @@ impl Grid {
                     let a=AXIS[face];
                     q[a]+=if face%2==0 {-1}else{1};
                     if !(0..geo.clip.span[a]).contains(&q[a]){continue;}
+                    // All retirements are applied before the patch. Interior
+                    // neighbours in this batch clear themselves exactly once.
+                    if !geo.hidden.is_empty() && !geo.present(index(geo.clip.span,q)){continue;}
                 }
                 let mut tile=std::array::from_fn(|i|q[i]/self.step[i]);
                 if self.layer.is_some(){tile[1]=0;}
@@ -249,7 +254,7 @@ impl Grid {
         let mut work=0;
         let mut candidates=0;
         let mut deferred=false;
-        let immutable=geo.guide.is_none() && self.layer.is_none();
+        let immutable=geo.guide.is_none() && geo.hidden.is_empty() && self.layer.is_none();
         for (j,s) in self.sections.iter().enumerate(){
             if s.ready && s.count==0 {stats.interior+=s.interior;continue;}
             let (min,max)=s.bounds(map,delta);
@@ -354,7 +359,7 @@ mod tests {
     #[test]
     fn perspective_switch_and_fast_pan_use_extracted_eye_and_projection(){
         let clip=stone([16;3]);
-        let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,faces:true};
+        let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,hidden:&[],faces:true};
         let mut grid=Grid::new(clip.span,None,SIDE);
         let map=Mapping::new(pose(clip.span),false);
         for (n,(z,yaw,visible)) in [(30.,0.,true),(34.,0.,true),(-10.,180.,true),
@@ -376,7 +381,7 @@ mod tests {
     #[test]
     fn deferred_sections_cost_no_mesh_and_visible_work_starts_near_the_camera(){
         let clip=stone([16,16,512]);
-        let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,faces:true};
+        let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,hidden:&[],faces:true};
         let map=Mapping::new(pose(clip.span),false);
         let mut grid=Grid::new(clip.span,None,SIDE);
         let mut cam=Camera{eye:[8.,8.,530.],solid:true,frustum:Some(project(180.,70.)),..camera()};
@@ -399,7 +404,7 @@ mod tests {
     #[test]
     fn all_48_transforms_preserve_cells_and_cull_directions_without_rebuild(){
         let clip=stone([19,5,3]);
-        let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,faces:true};
+        let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,hidden:&[],faces:true};
         let mut grid=Grid::new(clip.span,None,SIDE);
         for mirrored in [false,true] {for turn in 0..24 {
             let p=Pose{turn,mirrored,..pose(clip.span)};
@@ -427,7 +432,7 @@ mod tests {
         for mark in [Mark::Missing,Mark::Done,Mark::Wrong,Mark::Missing] {
             guide.scan(|p,_|if p==[16,1,1]{mark}else{Mark::Missing});
             guide.scan(|p,_|if p==[16,1,1]{mark}else{Mark::Missing});
-            let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:Some(&guide.view),faces:true};
+            let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:Some(&guide.view),hidden:&[],faces:true};
             for g in [&mut full,&mut slice] {
                 g.patch(&geo,&[[16,1,1]]);
                 let layer=g.layer().is_some();
@@ -452,7 +457,7 @@ mod tests {
         let at=[16;3];
         for mark in [Mark::Unknown,Mark::Done,Mark::Wrong,Mark::Missing] {
             Arc::make_mut(&mut guide.view.marks)[index(clip.span,at)]=mark;
-            let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:Some(&guide.view),faces:true};
+            let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:Some(&guide.view),hidden:&[],faces:true};
             grid.patch(&geo,&[at]);
             let collect=|g:&mut Grid|{
                 let mut cells=vec![];
@@ -481,7 +486,7 @@ mod tests {
         let clip=Blueprint::new([6,1,1],["stone","glass","red_stained_glass","oak_slab"]
             .map(|n|format!("minecraft:{n}")).to_vec(),vec![1,2,2,3,4,1]).unwrap();
         for faces in [true,false] {
-            let geo=Geometry{clip:&clip,shapes:&[Shape::Full,Shape::Glass,Shape::Glass,Shape::Other],guide:None,faces};
+            let geo=Geometry{clip:&clip,shapes:&[Shape::Full,Shape::Glass,Shape::Glass,Shape::Other],guide:None,hidden:&[],faces};
             let mut grid=Grid::new(clip.span,None,SIDE);
             let mut masks=vec![];
             grid.visit(&geo,Mapping::new(pose(clip.span),false),camera(),16384,|_,_,m|masks.push(m));
@@ -491,7 +496,7 @@ mod tests {
     #[test]
     fn large_plan_progresses_then_reuses_surfaces_without_an_instance_limit_of_its_own(){
         let clip=stone([100,40,100]);
-        let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,faces:true};
+        let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,hidden:&[],faces:true};
         for _ in 0..3 {
             let mut grid=Grid::new(clip.span,None,SIDE);
             let map=Mapping::new(pose(clip.span),false);

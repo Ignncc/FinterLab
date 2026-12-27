@@ -304,7 +304,7 @@ struct Style { primary:Part, details:Vec<Part>, approximate:bool }
 
 #[derive(Clone,Copy,PartialEq)]
 struct FrameKey {
-    camera:Camera, layer:Option<i32>, remaining:usize, lines:usize, opacity:Opacity,
+    camera:Camera, layer:Option<i32>, remaining:usize, lines:usize, opacity:Opacity, placing:bool,
 }
 
 #[derive(Default)]
@@ -366,8 +366,20 @@ impl Prepared {
     pub fn patch(&mut self,guide:&View,changed:&[Pos]){
         if changed.is_empty() || self.error.is_some(){return;}
         self.frame.last=None;
-        let geo=Geometry{clip:&guide.clip,shapes:&self.shapes,guide:Some(guide),faces:self.faces};
+        let geo=Geometry{clip:&guide.clip,shapes:&self.shapes,guide:Some(guide),hidden:&[],faces:self.faces};
         for g in [&mut self.grid,&mut self.slice].into_iter().flatten(){g.patch(&geo,changed);}
+    }
+    pub fn retire(&mut self,clip:&Blueprint,hidden:&[u64],changed:&[Pos]){
+        if changed.is_empty() || self.error.is_some(){return;}
+        self.frame.last=None;
+        if let Some(grid)=&mut self.grid {
+            let geo=Geometry{clip,shapes:&self.shapes,guide:None,hidden,faces:self.faces};
+            grid.patch(&geo,changed);
+        }
+    }
+    pub fn restore_preview(&mut self){
+        self.frame.reset();
+        self.grid=None;
     }
 }
 
@@ -484,7 +496,7 @@ fn occluded(clip:&crate::blueprint::Blueprint,full:&[bool],at:Pos)->u8 {
 fn hidden_by_neighbours(clip:&Blueprint,full:&[bool],at:Pos,glass:Option<usize>)->u8 {
     let shapes:Vec<_>=full.iter().enumerate().map(|(i,&opaque)|if opaque {Shape::Full}
         else if glass==Some(i+1){Shape::Glass}else{Shape::Other}).collect();
-    Geometry{clip,shapes:&shapes,guide:None,faces:true}.test_mask(at)
+    Geometry{clip,shapes:&shapes,guide:None,hidden:&[],faces:true}.test_mask(at)
 }
 
 pub fn prepare(host:&dyn mod_api::ClientHost,clip:&Blueprint,pose:crate::scene::Pose,
@@ -643,10 +655,10 @@ pub struct Scratch {
 }
 
 fn blueprint(draw:&mut dyn WorldDrawContext,view:&mut Prepared,clip:&Blueprint,camera:Camera,r:&mut Report,
-             scratch:&mut Scratch,guide:Option<&View>,opacity:Opacity) {
+             scratch:&mut Scratch,guide:Option<&View>,opacity:Opacity,hidden:&[u64]) {
     if view.error.is_some(){r.incompatible=true;return;}
     let usage=draw.usage();
-    stage_frame(view,clip,camera,r,&mut scratch.picks,guide,opacity,usage);
+    stage_frame(view,clip,camera,r,&mut scratch.picks,guide,opacity,usage,hidden);
     view.frame.conflicts.draw(&mut scratch.lines);
     // Even identical frames must be submitted again: Horizon owns the
     // transient draw list and resets it for each view.
@@ -658,19 +670,20 @@ fn blueprint(draw:&mut dyn WorldDrawContext,view:&mut Prepared,clip:&Blueprint,c
 }
 
 fn stage_frame(view:&mut Prepared,clip:&Blueprint,camera:Camera,r:&mut Report,
-               picks:&mut Vec<(Pos,usize,u8)>,guide:Option<&View>,opacity:Opacity,usage:mod_api::WorldDrawUsage) {
+               picks:&mut Vec<(Pos,usize,u8)>,guide:Option<&View>,opacity:Opacity,usage:mod_api::WorldDrawUsage,hidden:&[u64]) {
     let remaining=usage.instances_capacity.saturating_sub(usage.instances_used) as usize;
     let layer=guide.and_then(|g|g.layer).filter(|_|clip.span[1]>1);
     let lines=(usage.line_capacity.saturating_sub(usage.lines) as usize)
         .saturating_sub(if guide.is_some(){12}else{0});
-    let key=FrameKey{camera,layer,remaining,lines,opacity};
+    let placing=!hidden.is_empty();
+    let key=FrameKey{camera,layer,remaining,lines,opacity,placing};
     let frame=&mut view.frame;
     if let Some((old,report))=frame.last && old==key {*r=report;return;}
     frame.reset();
     let slot=if layer.is_some(){&mut view.slice}else{&mut view.grid};
     if slot.as_ref().is_some_and(|grid|grid.layer()!=layer){*slot=None;}
     let grid=slot.get_or_insert_with(||Grid::new(clip.span,layer,SIDE));
-    let geo=Geometry{clip,shapes:&view.shapes,guide,faces:view.faces};
+    let geo=Geometry{clip,shapes:&view.shapes,guide,hidden,faces:view.faces};
     picks.clear();
     let stats=grid.visit(&geo,view.map,camera,remaining,|p,i,mask|picks.push((p,i,mask)));
     r.pending=stats.pending;
@@ -685,7 +698,8 @@ fn stage_frame(view:&mut Prepared,clip:&Blueprint,camera:Camera,r:&mut Report,
         let style=&view.styles[usize::from(clip.data[i])-1];
         let mark=guide.map(|g|g.marks[i]);
         let at=origin(pos,camera.min,camera.eye,mark,Some(&mut frame.conflicts));
-        let color=color_for(style.primary.model.color,camera.solid,mark,opacity);
+        // Keep the solid visibility tests while blending pending surfaces.
+        let color=color_for(style.primary.model.color,camera.solid && !placing,mark,opacity);
         frame.push(&style.primary,at,mask,color,r);
         r.approximate+=usize::from(style.approximate || style.details.len()>spare);
         if style.details.len()<=spare {
@@ -845,14 +859,16 @@ fn entity_marker(p:V,face:Option<usize>,lines:&mut Vec<WorldLine>) {
 
 pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>,
                   eye:V,frustum:Option<Frustum>,mut view:Option<(&mut Prepared,&Blueprint)>, scratch:&mut Scratch,
-                  guide:Option<&View>,settings:Settings)->Report {
+                  guide:Option<&View>,settings:Settings,hidden:&[u64])->Report {
     let mut report=Report::default();
     scratch.lines.clear();
     scratch.quads.clear();
-    let solid=settings.solid_for(mode,guide.is_some());
+    let placing=!hidden.is_empty();
+    let solid=!placing && settings.solid_for(mode,guide.is_some());
     if mode.models() {
         if let Some((v,clip))=view.as_mut() {
-            blueprint(draw,v,clip,Camera{eye,min:scene.min,frustum,solid},&mut report,scratch,guide,settings.opacity);
+            let camera=Camera{eye,min:scene.min,frustum,solid:solid || placing};
+            blueprint(draw,v,clip,camera,&mut report,scratch,guide,settings.opacity,hidden);
         }else {arch(draw,scene,palette,solid,eye,&mut report,settings,&mut scratch.demo);}
     }
     let (lines,quads)=(&mut scratch.lines,&mut scratch.quads);
@@ -949,7 +965,7 @@ mod tests {
     fn frame(view:&mut Prepared,clip:&Blueprint,guide:Option<&View>,camera:Camera,available:u32)->Report {
         let mut r=Report::default();
         stage_frame(view,clip,camera,&mut r,&mut vec![],guide,Opacity::default(),
-            mod_api::WorldDrawUsage::new(0,4096,0,4096,16384-available,16384));
+            mod_api::WorldDrawUsage::new(0,4096,0,4096,16384-available,16384),&[]);
         r
     }
 
@@ -1017,7 +1033,7 @@ mod tests {
         let mut r=Report::default();
         let mut picks=vec![];
         stage_frame(&mut view,&clip,camera,&mut r,&mut picks,None,Opacity::default(),
-            mod_api::WorldDrawUsage::new(0,4096,0,4096,0,16384));
+            mod_api::WorldDrawUsage::new(0,4096,0,4096,0,16384),&[]);
         assert!(picks.is_empty());
         assert_eq!(r.masked,solid.masked);
         camera.eye[2]=-30.;
@@ -1085,7 +1101,7 @@ mod tests {
             let mut scratch=Scratch::default();
             let mut report=Report::default();
             stage_frame(&mut view,&clip,cam,&mut report,&mut scratch.picks,None,Opacity::default(),
-                mod_api::WorldDrawUsage::new(0,4096,0,4096,0,16384));
+                mod_api::WorldDrawUsage::new(0,4096,0,4096,0,16384),&[]);
             assert_eq!(report.accounted(),32768);
             assert!(view.frame.reserved>0 && scratch.picks.capacity()>0);
             lab.show_clip(clip,"stone.schem".into());
