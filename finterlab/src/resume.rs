@@ -1,7 +1,7 @@
 //! Client-side persistence for pinned survival guides. Creative placement and
 //! history do not pass through this module.
 use crate::{FinterLab,State,clipboard,guide,scene::{Mode,Scene},survival::{self,Guide},resume_data::{self,Snapshot,WorldKey}};
-use mod_api::{ClientHost,GameMode,ConfigPath};
+use mod_api::{ClientHost,GameMode,ConfigPath,ConfigEntryKind};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -27,11 +27,21 @@ fn restored(lang:crate::lang::Language)->String {
     lang.text("Guía recuperada · Comprobando bloques del mundo.","Guide restored · Checking world blocks.").into()
 }
 
+fn read_checkpoint(kind:ConfigEntryKind,len:u64,read:impl FnOnce()->Result<Vec<u8>,String>)->Result<Vec<u8>,String>{
+    if kind!=ConfigEntryKind::File || len==0 {return Err("Archivo de recuperación no válido.".into());}
+    if len>resume_data::MAX as u64 {return Err("La guía guardada supera 64 MiB.".into());}
+    let bytes=read()?;
+    // The file can change between stat and read. Never trust a changed
+    // payload for restore or the ownership check before deletion.
+    if bytes.len() as u64!=len {return Err("La guía guardada cambió durante la lectura.".into());}
+    Ok(bytes)
+}
+
 fn saved(host:&dyn ClientHost,key:&WorldKey)->Result<Option<Vec<u8>>,String>{
     let path=path(key)?;
     let fs=host.data_files();
-    if fs.stat(&path).map_err(|e|e.to_string())?.is_none(){return Ok(None);}
-    let bytes=fs.read(&path).map_err(|e|e.to_string())?;
+    let Some(stat)=fs.stat(&path).map_err(|e|e.to_string())? else {return Ok(None)};
+    let bytes=read_checkpoint(stat.kind,stat.len,||fs.read(&path).map_err(|e|e.to_string()))?;
     if resume_data::owner(&bytes)?!=*key {return Err("El archivo de guardado corresponde a otro mundo.".into());}
     Ok(Some(bytes))
 }
@@ -174,6 +184,18 @@ mod tests {
     use super::*;
     use crate::{blueprint::Blueprint,scene::Pose};
     #[test]
+    fn recovery_checks_size_before_read_and_detects_changes(){
+        use ConfigEntryKind::{File,Folder};
+        let max=resume_data::MAX as u64;
+        for (kind,size) in [(Folder,1),(File,0),(File,max+1),(File,u64::MAX)]{
+            assert!(read_checkpoint(kind,size,||panic!("invalid file must not be read")).is_err());
+        }
+        assert_eq!(read_checkpoint(File,max,||Err("read".into())).unwrap_err(),"read");
+        assert!(read_checkpoint(File,1,||Ok(vec![1,2])).is_err());
+        assert!(read_checkpoint(File,2,||Ok(vec![1])).is_err());
+        assert_eq!(read_checkpoint(File,2,||Ok(vec![1,2])).unwrap(),[1,2]);
+    }
+    #[test]
     fn saved_scene_recreates_pose_and_layer_but_never_edit_history() {
         let source=Arc::new(Blueprint::new([3,2,1],vec!["minecraft:stone".into()],vec![1;6]).unwrap());
         let pose=Pose::new([17,64,-25],1,true).unwrap().with_span(source.span);
@@ -190,6 +212,14 @@ mod tests {
         state.guide=Some(guide);
         let checkpoint=state.checkpoint().unwrap();
         assert_eq!(checkpoint.pose,pose);assert_eq!(checkpoint.layer,Some(1));
+        let key=WorldKey::new("Test","minecraft:overworld").unwrap();
+        let bytes=resume_data::encode(&key,&checkpoint).unwrap();
+        state.shortcut(crate::shortcuts::Shortcut::AllLayers);
+        let all=state.checkpoint().unwrap();
+        let updated=resume_data::relayer(&key,&all,&bytes).unwrap();
+        let restored=resume_data::decode(&key,&updated).unwrap();
+        assert_eq!((restored.pose,restored.layer),(pose,None));
+        assert!(restored.source.unwrap().same_blocks(checkpoint.source.as_ref().unwrap()));
         assert!(state.prepare(crate::scene::Operation::Place).is_err());
         state.clear();
         assert!(state.checkpoint().is_none());

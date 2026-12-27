@@ -9,6 +9,8 @@ const BAD:&str="Archivo NBT incompleto o incompatible.";
 const EXTRA:&str="Datos especiales de bloque incompatibles. Revisa el plano original.";
 const MISMATCH:&str="Los datos de bloque no coinciden con las posiciones del plano.";
 const LARGE:&str="Archivo demasiado grande o complejo para FinterLab.";
+const REGION_LIMIT:&str="Una región de Litematica excede el límite de 64 MiB de celdas. Divide el plano.";
+const REGION_BOUNDS:&str="Regiones demasiado separadas para la memoria del plano.";
 type Result<T>=std::result::Result<T,&'static str>;
 type Fields=BTreeMap<String,Tag>;
 
@@ -597,12 +599,15 @@ struct LiteGrid<'a> {
 }
 fn lite_grid(r:&Fields)->Result<LiteGrid<'_>>{
     let signed=xyz(get(r,"Size")?.map()?)?;
-    let [x,y,z]=signed;
-    let span=[x.checked_abs().ok_or(BAD)?,y.checked_abs().ok_or(BAD)?,z.checked_abs().ok_or(BAD)?];
-    let count=import_volume(span)?;
+    if signed.contains(&0){return Err(BAD);}
     let Tag::List(entries)=get(r,"BlockStatePalette")? else {return Err(BAD)};
     let Tag::Longs(words)=get(r,"BlockStates")? else {return Err(BAD)};
-    if entries.is_empty(){return Err(BAD);}
+    // Reject a structurally unusable palette before it can expand the bounds.
+    // Individual unsupported states still follow the per-cell omission policy.
+    if !entries.iter().any(|entry|lite_state(entry).is_ok_and(|name|valid_state(&name))) {return Err(BAD);}
+    let [x,y,z]=signed;
+    let span=[x.checked_abs().ok_or(REGION_LIMIT)?,y.checked_abs().ok_or(REGION_LIMIT)?,z.checked_abs().ok_or(REGION_LIMIT)?];
+    let count=import_volume(span).map_err(|_|REGION_LIMIT)?;
     let bits=((usize::BITS-(entries.len()-1).leading_zeros()) as usize).max(2);
     if words.len()!=count.checked_mul(bits).ok_or(BAD)?.div_ceil(64){return Err(BAD);}
     Ok(LiteGrid{signed,span,count,entries,words,bits})
@@ -668,21 +673,26 @@ fn lite_resolved(m:&Fields,resolve:&mut Resolver<'_>)->Result<Blueprint> {
     let mut skipped_regions=0;
     for value in regions.values(){
         let Ok(r)=value.map() else {skipped_regions+=1;continue};
-        let Ok(grid)=lite_grid(r) else {skipped_regions+=1;continue};
-        let (signed,span)=(grid.signed,grid.span);
         let Ok(origin)=get(r,"Position").and_then(Tag::map).and_then(xyz) else {skipped_regions+=1;continue};
+        // A valid but oversized region is not a corrupt one. Refuse the
+        // whole import rather than silently dropping part of the build.
+        let grid=match lite_grid(r) {
+            Ok(grid)=>grid,
+            Err(BAD)=>{skipped_regions+=1;continue;}
+            Err(e)=>return Err(e),
+        };
+        let (signed,span)=(grid.signed,grid.span);
         let origin=origin.map(i64::from);
         let low: [i64;3]=std::array::from_fn(|i|origin[i]+i64::from(signed[i].min(0))+i64::from(signed[i]<0));
         for i in 0..3{min[i]=min[i].min(low[i]);max[i]=max[i].max(low[i]+i64::from(span[i]));}
         parts.push((r,low,grid));
     }
     if parts.is_empty(){return Err(BAD);}
-    let span=[i32::try_from(max[0]-min[0]).map_err(|_|LARGE)?,
-        i32::try_from(max[1]-min[1]).map_err(|_|LARGE)?,i32::try_from(max[2]-min[2]).map_err(|_|LARGE)?];
-    let n=volume(span)?;
+    let span=[i32::try_from(max[0]-min[0]).map_err(|_|REGION_BOUNDS)?,
+        i32::try_from(max[1]-min[1]).map_err(|_|REGION_BOUNDS)?,i32::try_from(max[2]-min[2]).map_err(|_|REGION_BOUNDS)?];
     // A tiny sparse file can imply a huge dense bounding box. Bound that
     // allocation to the existing expanded-NBT memory budget.
-    if n>DECODED/size_of::<Cell>() {return Err("Regiones demasiado separadas para la memoria del plano.");}
+    let n=import_volume(span).map_err(|_|REGION_BOUNDS)?;
     let mut data=Vec::<Cell>::new();data.try_reserve_exact(n).map_err(|_|LARGE)?;data.resize(n,0);
     let mut palette=Vec::<String>::new();
     let mut lookup=HashMap::<String,Cell>::new();
@@ -1136,6 +1146,7 @@ mod tests {
             (i32::MAX,"BlockStates",Tag::Longs(vec![0,0])),
             (-45,"BlockStatePalette",Tag::List(vec![])),
             (100,"BlockStatePalette",Tag::Num(1)),
+            (40_000_000,"BlockStatePalette",Tag::List(vec![Tag::Map(Fields::new())])),
         ].into_iter().enumerate(){
             let mut invalid=lite_part([x,0,0],[1;3],&["stone"],&[0]);
             invalid.insert(key.into(),value);
@@ -1150,13 +1161,24 @@ mod tests {
         parts.insert("left".into(),Tag::Map(lite_part([5,0,0],[-2,1,1],&["glass"],&[0,0])));
         parts.insert("right".into(),Tag::Map(lite_part([7,0,0],[1;3],&["stone"],&[0])));
         let clip=litematic(&root).unwrap();
-        assert_eq!(clip.skipped_regions,5);
+        assert_eq!(clip.skipped_regions,6);
         assert_eq!(clip.span,[4,1,1]);
         assert_eq!(clip.data,[1,1,0,2]);
         assert_eq!(clip.palette,["minecraft:glass","minecraft:stone"]);
         assert!(clip.same_blocks(&decode(&encode(&clip,5023).unwrap(),false).unwrap()));
     }
 
+    #[test]
+    fn oversized_lite_regions_are_not_silently_discarded(){
+        for size in [[33_554_433,1,1],[i32::MIN,1,1],[60_000_000,60_000_000,60_000_000]] {
+            let large=lite_part([0;3],size,&["stone"],&[0]);
+            let small=lite_part([0;3],[1;3],&["glass"],&[0]);
+            let root=Fields::from([("Regions".into(),Tag::Map(Fields::from([
+                ("A".into(),Tag::Map(small)),("B".into(),Tag::Map(large))
+            ])))]);
+            assert_eq!(lite_resolved(&root,&mut |_,_|panic!("must stop before resolving states")),Err(REGION_LIMIT));
+        }
+    }
     #[test]
     fn multiple_lite_regions_first_solid_wins_and_separated_regions_are_bounded(){
         let a=lite_part([0,0,0],[2,1,1],&["stone"],&[0,0]);
@@ -1172,7 +1194,7 @@ mod tests {
         let far=Fields::from([("Regions".into(),Tag::Map(Fields::from([
             ("A".into(),Tag::Map(a)),("B".into(),Tag::Map(b))
         ])))]);
-        assert!(litematic(&far).is_err());
+        assert_eq!(litematic(&far),Err(REGION_BOUNDS));
     }
     #[test]
     fn refuses_excessive_nesting_and_inflated_input() {
