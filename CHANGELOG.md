@@ -2,6 +2,13 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.5-beta.1 · Supervivencia
+
+- Navegación en F8 y `/flab error next|prev|auto`, selección dorada y comprobación prioritaria del error elegido dentro del presupuesto de lectura.
+- Persistencia de avisos de importación, visibles con `/flab status` en la guía fijada. Se conserva la lectura de guías antiguas.
+- Cálculo del tamaño antes de serializar. Límites para registros, capturas y transferencias incompletas. Pruebas de historial con vagonetas modificadas y de respuestas de captura atrasadas.
+- Verificación automática en Actions con Alpha, 300.000 bloques y entradas dañadas.
+
 ## 0.9.4-beta.1 · Hologramas y guía
 
 - Modelos de puertas según orientación, mitad, apertura y bisagra. Indicadores orientados de marcos y cuadros. Ocultación de caras compartidas por vidrio idéntico en la vista libre.

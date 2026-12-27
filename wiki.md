@@ -8,6 +8,10 @@ En creativo, **Enter coloca bloques reales**. El servidor solo permite editar al
 
 Para retomar una tarea, lee hasta la tabla y abre los archivos de la fila correspondiente. Si el código cambió, revisa el historial de esos archivos desde `39ea077`. El [README](README.md) cubre instalación y uso.
 
+## Regresión de importación en la nube
+
+En Linux, `cargo build --release --manifest-path ci/plan/Cargo.toml` y `python3 tools/verify_plans.py` prueban Alpha y un plano de 300.000 bloques. El comprobador simula ocho orientaciones, historial y progreso; después vuelve a importar y compara la segunda exportación Sponge. También exige el rechazo de cuatro entradas dañadas. El tiempo y el máximo de memoria de los procesos nativos incluyen las simulaciones. Para medir FPS, GPU y memoria del mod hace falta Horizon.
+
 ## Dónde hacer cada cambio
 
 | Tarea | Punto de entrada | Qué comprobar |

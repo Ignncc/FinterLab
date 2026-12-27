@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.9.4-beta.1"
-description = "Hologramas y guía · Puertas, vidrio, orientación y búsqueda de materiales."
+version = "0.9.5-beta.1"
+description = "Supervivencia · Recorrido de errores por capa y avisos al reanudar la guía."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

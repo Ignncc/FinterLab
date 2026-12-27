@@ -1,8 +1,15 @@
-# FinterLab 0.9.4-beta.1 · Hologramas y guía
+# FinterLab 0.9.5-beta.1 · Supervivencia
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, instala solo `finterlab-0.9.4-beta.1.hmod` desde [Releases](https://github.com/Ignncc/FinterLab/releases). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+Con Horizon cerrado, instala solo `finterlab-0.9.5-beta.1.hmod` desde [Releases](https://github.com/Ignncc/FinterLab/releases). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+
+## Novedades de 0.9.5-beta.1
+
+- Con una guía fijada, abre **F8 → Plano actual** y pulsa **< Error** o **Error >**. El contorno dorado señala la posición elegida, incluso si el holograma usa una muestra. El terreno puede taparlo. `/flab status` muestra las coordenadas.
+- Se recorren los errores detectados en la capa visible o en todo el plano, en orden X, Z, Y y con vuelta al inicio. Los huecos y las posiciones sin verificar quedan fuera. Corregir el error, descargar la zona, cambiar de capa o usar `/flab error auto` devuelve la prioridad a los bloques cercanos.
+- Las guías nuevas conservan los avisos de importación al cambiar de capa y al reanudar. Se leen las guías anteriores, pero para recuperar avisos que no se guardaron hay que volver a abrir el original. Las betas anteriores no leen guías con los avisos nuevos. Haz una copia de `resume/` antes de volver a una versión anterior.
+- El tamaño de la copia se calcula antes de reservar el búfer de transferencia o guardado. Si un envío se interrumpe con un fragmento inválido, vuelve a enviarlo desde el principio.
 
 ## Novedades de 0.9.4-beta.1
 
@@ -162,6 +169,7 @@ Para importar mediante esos comandos, coloca una copia del archivo con el nombre
 | --- | --- |
 | `/flab paste` | Recupera el fantasma original frente a ti, también después de colocar. |
 | `/flab demo` | Muestra el arco de prueba. Vuelve a tu plano con `/flab paste`. |
+| `/flab error next` · `/flab error prev` · `/flab error auto` | Selecciona el siguiente error, el anterior o vuelve a la selección automática en supervivencia. |
 | `/flab here` · `/flab clear` | Recentra con la orientación inicial o quita la vista y las esquinas. Conservas la copia en memoria hasta salir del mundo. |
 | `/flab rings` | Anillos rojo X, verde Y y azul Z. Admite `x`, `y`, `z` y `off`. |
 | `/flab rotate y 90` · `/flab flip x` | Giro de 90, 180 o 270 grados en X, Y o Z. Reflejo en X o Z. |
@@ -176,6 +184,7 @@ Para importar mediante esos comandos, coloca una copia del archivo con el nombre
 - La biblioteca lista hasta 1.024 entradas por carpeta. Se recomienda una interfaz de al menos 320 × 240 píxeles de juego. Si la miniatura no está disponible, puedes usar **Ver en mundo** igualmente.
 
 - Presupuestos independientes: 16 MiB de entrada, 64 MiB descomprimidos, 64 MiB de celdas y 64 MiB de transferencia creativa (incluidos estados y entidades). La paleta usa índices de 16 bits. El formato de salida Sponge admite hasta 32.767 por eje. Los archivos muy grandes pueden exceder la memoria o el tiempo de ejecución de Horizon.
+- El lector admite hasta 262.144 etiquetas NBT. Las copias y guías limitan las entidades y los bloques con datos a 262.144 registros de cada tipo. El índice de errores de la guía añade un bit por celda (hasta 4 MiB); la comparación mantiene el máximo de 192 lecturas de bloques por ciclo.
 - Se omiten los componentes complejos de los carteles. Las actualizaciones pendientes del archivo se omiten y se contabilizan, sin ejecutarlas. Los materiales ausentes del registro local siguen sin admitirse.
 - Para escaleras y otros bloques direccionales usa Y. Las inclinaciones X y Z admiten cubos simples y troncos. Si una propiedad es incompatible, vuelve a `/flab paste`.
 - El HUD indica cuántos bloques usan una representación aproximada, por ejemplo una escalera de esquina o un cubo de color para un modelo ausente. Al colocar se usa el estado registrado en Horizon.
