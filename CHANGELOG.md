@@ -2,6 +2,11 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.6-beta.1 · Interfaz
+
+- Orden por nombre, tamaño o formato. Índice de resultados reutilizable entre fotogramas y selección conservada al reordenar.
+- Avisos para atajos de FinterLab duplicados y F8 reservado. Controles y confirmación de F8 en español e inglés según el idioma aplicado de Horizon. Traducción parcial.
+
 ## 0.9.5-beta.1 · Supervivencia
 
 - Navegación en F8 y `/flab error next|prev|auto`, selección dorada y comprobación prioritaria del error elegido dentro del presupuesto de lectura.
