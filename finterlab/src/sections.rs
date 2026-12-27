@@ -132,11 +132,12 @@ struct Section {
     ready:bool,
 }
 impl Section {
+    fn volume(&self)->usize {self.span.into_iter().map(|v|v as usize).product()}
     fn set(&mut self,j:usize,code:u8){
         if self.codes.is_empty(){
             let default=if self.interior>0 {INTERIOR}else{SKIP};
             if code==default {return;}
-            let n=self.span.into_iter().map(|v|v as usize).product::<usize>();
+            let n=self.volume();
             self.codes.resize(n,default);
             self.visible.resize(n.div_ceil(64),0);
         }
@@ -159,7 +160,7 @@ impl Section {
                     // A uniform prefix needs no allocation. On the first
                     // exception, set() materializes the rest with that default.
                     if j==0 && code==INTERIOR {
-                        self.interior=self.span.into_iter().map(|v|v as usize).product();
+                        self.interior=self.volume();
                     }
                     self.set(j,code);
                     j+=1;
@@ -188,7 +189,9 @@ pub struct Camera {
 pub struct Grid {
     layer:Option<i32>, step:Pos, dims:Pos,
     sections:Vec<Section>, queue:Vec<(usize,usize,u8)>,
-    pending:usize,
+    // Exact number of non-air source cells already classified, only for
+    // immutable, unpinned previews. Placement validates the entire clip.
+    classified:usize,
 }
 impl Grid {
     #[cfg(test)]
@@ -214,7 +217,7 @@ impl Grid {
             if let Some(y)=layer {low[1]=y;}
             Section{low,span,codes:vec![],visible:vec![],count:0,interior:0,surfaces:0,ready:false}
         }).collect();
-        Self{layer,step,dims,sections,queue:vec![],pending:n}
+        Self{layer,step,dims,sections,queue:vec![],classified:0}
     }
     pub fn layer(&self)->Option<i32>{self.layer}
     pub fn patch(&mut self,geo:&Geometry,changed:&[Pos]){
@@ -245,45 +248,37 @@ impl Grid {
         self.queue.clear();
         let mut work=0;
         let mut candidates=0;
-        for (j,s) in self.sections.iter_mut().enumerate(){
+        let mut deferred=false;
+        let immutable=geo.guide.is_none() && self.layer.is_none();
+        for (j,s) in self.sections.iter().enumerate(){
             if s.ready && s.count==0 {stats.interior+=s.interior;continue;}
             let (min,max)=s.bounds(map,delta);
-            let outside=camera.frustum.is_some_and(|f|f.outside(min,max));
-            if !s.ready {
-                if outside || work>=BUILD_CELLS {continue;}
-                s.build(geo,self.layer.is_some());
-                work+=s.span.into_iter().map(|n|n as usize).product::<usize>();
-                self.pending-=1;
-                stats.built+=1;
-            }
             stats.interior+=s.interior;
-            if s.count==0 {continue;}
-            if outside {stats.culled+=1;stats.outside+=s.count;continue;}
+            if camera.frustum.is_some_and(|f|f.outside(min,max)) {
+                stats.culled+=1;
+                stats.outside+=s.count;
+                deferred|=!s.ready;
+                continue;
+            }
             let away=if camera.solid {away_faces(s.low,s.span,eye)}else{0};
-            if s.surfaces & !away==0 {stats.back+=s.count;continue;}
+            if s.ready && s.surfaces & !away==0 {stats.back+=s.count;continue;}
             let dist=(0..3).map(|i|{let d=min[i].max(-max[i]).max(0.);d*d}).sum::<f64>();
             self.queue.push((dist as usize,j,away));
-            candidates+=s.count;
+            candidates+=if s.ready {s.count}else{s.volume()};
         }
-        // Finish unseen sections in spare work slots so even a stationary
-        // camera eventually has a fully accounted plan for creative checks.
-        if self.pending>0 && work<BUILD_CELLS {
-            for s in &mut self.sections {
-                if s.ready {continue;}
+        if candidates>capacity.min(BUILD_CELLS) {self.queue.sort_unstable();}
+        for &(_,j,away) in &self.queue {
+            let s=&mut self.sections[j];
+            if !s.ready {
+                if work>=BUILD_CELLS {stats.pending+=1;continue;}
                 s.build(geo,self.layer.is_some());
-                self.pending-=1;
-                work+=s.span.into_iter().map(|n|n as usize).product::<usize>();
+                if immutable {self.classified+=s.count+s.interior;}
+                work+=s.volume();
                 stats.built+=1;
                 stats.interior+=s.interior;
-                stats.outside+=s.count;
-                stats.culled+=1;
-                if work>=BUILD_CELLS {break;}
+                if s.count==0 {continue;}
+                if s.surfaces & !away==0 {stats.back+=s.count;continue;}
             }
-        }
-        stats.pending=self.pending;
-        if candidates>capacity {self.queue.sort_unstable();}
-        for &(_,j,away) in &self.queue {
-            let s=&self.sections[j];
             if stats.submitted==capacity {stats.sampled+=s.count;continue;}
             let straddles=camera.solid && away.count_ones()<3;
             let mut seen=0;
@@ -317,6 +312,12 @@ impl Grid {
                     }
                 }
             }
+        }
+        // Only after all in-view sections are ready can every remaining
+        // validated block be attributed to offscreen sections. Guide counts
+        // come from observations and never authorize placement.
+        if immutable && deferred && stats.pending==0 {
+            stats.outside+=geo.clip.count-self.classified;
         }
         stats
     }
@@ -371,6 +372,29 @@ mod tests {
         assert!(!project(0.,105.).outside([14.,0.,-20.],[15.,1.,-19.]));
         assert!(!project(0.,70.).outside([-2.;3],[2.;3]));
         assert!(Frustum::new(&[0.;16],&[f32::NAN;16]).is_none());
+    }
+    #[test]
+    fn deferred_sections_cost_no_mesh_and_visible_work_starts_near_the_camera(){
+        let clip=stone([16,16,512]);
+        let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,faces:true};
+        let map=Mapping::new(pose(clip.span),false);
+        let mut grid=Grid::new(clip.span,None,SIDE);
+        let mut cam=Camera{eye:[8.,8.,530.],solid:true,frustum:Some(project(180.,70.)),..camera()};
+        let empty=grid.storage_bytes();
+        let behind=grid.visit(&geo,map,cam,16384,|_,_,_|panic!());
+        assert_eq!((behind.pending,behind.built,behind.outside),(0,0,clip.count));
+        assert_eq!(grid.storage_bytes(),empty);
+        cam.frustum=Some(project(0.,70.));
+        let first=grid.visit(&geo,map,cam,16384,|p,_,_|assert_eq!(p[2],511));
+        assert!(first.pending>0);
+        assert_eq!(first.submitted,256);
+        let next=grid.visit(&geo,map,cam,16384,|_,_,_|{});
+        assert_eq!(next.pending,0);
+        assert_eq!(next.submitted+next.interior+next.outside+next.back,clip.count);
+        cam.frustum=None;
+        let all=grid.visit(&geo,map,cam,16384,|_,_,_|{});
+        assert_eq!(all.pending+all.outside,0);
+        assert_eq!(all.submitted+all.interior+all.back,clip.count);
     }
     #[test]
     fn all_48_transforms_preserve_cells_and_cull_directions_without_rebuild(){

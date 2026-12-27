@@ -117,6 +117,13 @@ impl State {
         self.scene=None;
         self.report=Report::default();
     }
+    fn leave_world(&mut self) {
+        self.clear();
+        self.settings_loaded=false;
+        self.clip_name.clear();
+        self.clip=None;
+        self.demo=false;
+    }
 
     fn prepare(&mut self,op:Operation)->Result<(Option<scene::Pose>,i64),String> {
         if self.survival || self.guide.is_some(){return Err(self.lang.text("La guía es solo visual.","The guide is visual only.").into());}
@@ -421,12 +428,7 @@ impl Hooks for FinterLab {
         bridge::reset_upload();
         self.reset_resume();
         *self.desk()=shelf::Desk::default();
-        let mut state=self.state();
-        state.clear();
-        state.settings_loaded=false;
-        state.clip_name.clear();
-        state.clip=None;
-        state.demo=false;
+        self.state().leave_world();
     }
 
     fn input_key(&self,host:&mut dyn ClientHost,event:&mut InputKeyEvent<'_>) {

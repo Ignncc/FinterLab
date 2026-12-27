@@ -39,7 +39,8 @@ fn measure(span:Pos,side:i32,solid:bool,eye:[f64;3],sparse:bool) {
         let mut steps=0;
         loop {
             steps+=1;
-            let s=grid.visit(&geo,map,cam,16384,|p,i,m|{black_box((p,i,m));});
+            // Warm every section, including those the pan may reveal later.
+            let s=grid.visit(&geo,map,Camera{frustum:None,..cam},16384,|p,i,m|{black_box((p,i,m));});
             if s.pending==0 {break;}
             assert!(s.built>0);
         }

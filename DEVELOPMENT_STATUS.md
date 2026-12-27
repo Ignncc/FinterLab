@@ -52,6 +52,17 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   Siguiente: diferir por completo las secciones fuera de cámara sin perder
   la contabilidad de la vista previa creativa; verificar limpieza de recursos.
 
+## Recorte antes de construir
+
+- `a987c97` guarda los lotes y el indicador de error. Se añadieron construcción
+  diferida y prioridad por cercanía en `sections.rs`. Los bloques sin clasificar
+  se contabilizan como fuera de cámara únicamente cuando ya están preparadas
+  todas las secciones visibles, a partir del total validado en el plano.
+- 31 pruebas de secciones y renderer correctas en Codespaces. Banco ampliado:
+  calienta la caché completa sin recorte y activa la proyección al medir el
+  movimiento. Última tarea antes de empaquetar: comprobar ocho ciclos de
+  importación, caché, borrado y liberación del estado al descargar el mundo.
+
 ## Pendiente de validación
 
 Revisar contrato de Horizon (instancias por vista, profundidad, cámara y

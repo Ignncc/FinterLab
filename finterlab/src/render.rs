@@ -1017,6 +1017,39 @@ mod tests {
     }
 
     #[test]
+    fn repeated_import_clear_and_world_unload_release_the_frame_and_clip(){
+        use std::sync::Arc;
+        let source=Blueprint::new([32;3],vec!["minecraft:stone".into()],vec![1;32768]).unwrap();
+        let bytes=crate::format::encode(&source,4000).unwrap();
+        let lab=crate::FinterLab::default();
+        let cam=Camera{eye:[16.,16.,64.],min:[0.;3],solid:true,frustum:None};
+        for iteration in 0..8 {
+            let clip=Arc::new(crate::format::decode(&bytes,false).unwrap());
+            let weak=Arc::downgrade(&clip);
+            let mut view=staged_stone(&clip,false);
+            let mut scratch=Scratch::default();
+            let mut report=Report::default();
+            stage_frame(&mut view,&clip,cam,&mut report,&mut scratch.picks,None,Opacity::default(),
+                mod_api::WorldDrawUsage::new(0,4096,0,4096,0,16384));
+            assert_eq!(report.accounted(),32768);
+            assert!(view.frame.reserved>0 && scratch.picks.capacity()>0);
+            lab.show_clip(clip,"stone.schem".into());
+            let mut state=lab.state();
+            state.preview=Some(view);
+            state.scratch=scratch;
+            state.settings_loaded=true;
+            if iteration%2==0 {
+                state.clear();
+                assert!(weak.upgrade().is_some()); // /flab paste remains available
+                assert!(state.preview.is_none() && state.scratch.picks.capacity()==0);
+            }
+            state.leave_world();
+            assert!(state.preview.is_none() && state.scratch.picks.capacity()==0);
+            assert!(!state.settings_loaded && weak.upgrade().is_none());
+        }
+    }
+
+    #[test]
     fn boxes_have_twelve_edges_with_two_corner_ticks_each() {
         let mut lines=vec![];
         borders(&fixture(),&mut lines);
