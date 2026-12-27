@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, 'beta/**']
-    paths: ['.github/workflows/wasm.yml', 'finterlab/**', 'ci/**', 'tools/verify_plans.py']
+    paths: ['.github/workflows/wasm.yml', 'finterlab/**', 'ci/**', 'tools/verify_plans.py', 'tools/render_bench.rs']
 permissions:
   contents: read
 env:
@@ -90,6 +90,10 @@ jobs:
           persist-credentials: false
       - name: Test importer, merged regions and clipped placement
         run: cargo test --manifest-path ci/plan/Cargo.toml
+      - name: Measure CPU section preparation and camera movement
+        run: |
+          rustc --edition=2024 --cfg test -O tools/render_bench.rs -o "$RUNNER_TEMP/render_bench"
+          "$RUNNER_TEMP/render_bench"
       - name: Exercise Alpha, 300k blocks, round trips and corrupt files
         run: |
           cargo build --release --manifest-path ci/plan/Cargo.toml

@@ -53,7 +53,7 @@ impl Mapping {
 /// Camera-relative homogeneous half spaces. Horizon's column-major reversed
 /// Z projection uses -w <= x,y <= w and 0 <= z <= w. No player angles or
 /// nominal FOV are involved. Invalid camera data disables this early reject.
-#[derive(Clone,Copy)]
+#[derive(Clone,Copy,PartialEq)]
 pub struct Frustum([[f64;4];6]);
 impl Frustum {
     pub fn new(view:&[f32;16],projection:&[f32;16])->Option<Self>{
@@ -134,9 +134,10 @@ struct Section {
 impl Section {
     fn set(&mut self,j:usize,code:u8){
         if self.codes.is_empty(){
-            if code==SKIP {return;}
+            let default=if self.interior>0 {INTERIOR}else{SKIP};
+            if code==default {return;}
             let n=self.span.into_iter().map(|v|v as usize).product::<usize>();
-            self.codes.resize(n,SKIP);
+            self.codes.resize(n,default);
             self.visible.resize(n.div_ceil(64),0);
         }
         let old=std::mem::replace(&mut self.codes[j],code);
@@ -159,6 +160,12 @@ impl Section {
                 }
             }
         }
+        // A homogeneous buried section is represented by its counters alone.
+        // On a survival edit set() reconstitutes only the touched section.
+        if self.interior==j {
+            self.codes=Vec::new();
+            self.visible=Vec::new();
+        }
         self.ready=true;
     }
     fn bounds(&self,map:Mapping,delta:V)->(V,V) {
@@ -169,12 +176,12 @@ impl Section {
     }
 }
 
-#[derive(Default,Debug)]
+#[derive(Default,Debug,Clone,Copy,PartialEq,Eq)]
 pub struct Stats {
     pub submitted:usize, pub interior:usize, pub outside:usize, pub back:usize,
     pub sampled:usize, pub built:usize, pub culled:usize, pub pending:usize,
 }
-#[derive(Clone,Copy)]
+#[derive(Clone,Copy,PartialEq)]
 pub struct Camera {
     pub eye:V, pub min:V, pub frustum:Option<Frustum>, pub solid:bool,
 }
@@ -184,6 +191,11 @@ pub struct Grid {
     pending:usize,
 }
 impl Grid {
+    #[cfg(test)]
+    pub fn storage_bytes(&self)->usize {
+        self.sections.capacity()*size_of::<Section>()+self.queue.capacity()*size_of::<(usize,usize,u8)>()
+            +self.sections.iter().map(|s|s.codes.capacity()+8*s.visible.capacity()).sum::<usize>()
+    }
     pub fn new(span:Pos,layer:Option<i32>,side:i32)->Self {
         let mut size=span;
         if layer.is_some(){size[1]=1;}
@@ -403,6 +415,39 @@ mod tests {
                 });
                 assert_eq!(edge,mark==Mark::Done);
                 assert_eq!(center,mark==Mark::Wrong || (mark!=Mark::Done && layer));
+            }
+        }
+    }
+    #[test]
+    fn compressed_interior_reopens_across_section_corners_and_matches_a_fresh_build(){
+        let clip=Arc::new(stone([48;3]));
+        let mut guide=Guide::new(clip.clone(),[0;3],(0,256)).unwrap();
+        let mut grid=Grid::new(clip.span,None,SIDE);
+        let map=Mapping::new(pose(clip.span),true);
+        let at=[16;3];
+        for mark in [Mark::Unknown,Mark::Done,Mark::Wrong,Mark::Missing] {
+            Arc::make_mut(&mut guide.view.marks)[index(clip.span,at)]=mark;
+            let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:Some(&guide.view),faces:true};
+            grid.patch(&geo,&[at]);
+            let collect=|g:&mut Grid|{
+                let mut cells=vec![];
+                loop {
+                    cells.clear();
+                    let stats=g.visit(&geo,map,camera(),usize::MAX,|p,_,m|cells.push((p,m)));
+                    if stats.pending==0 {return (cells,stats.interior);}
+                    assert_ne!(stats.built,0);
+                }
+            };
+            let result=collect(&mut grid);
+            assert_eq!(result,collect(&mut Grid::new(clip.span,None,SIDE)));
+            let center=&grid.sections[index(grid.dims,[1;3])];
+            if mark==Mark::Unknown {
+                assert_eq!(center.codes.capacity()+center.visible.capacity(),0);
+                assert!(grid.storage_bytes()>0);
+            }
+            if mark==Mark::Done {
+                assert_eq!(result.1,46usize.pow(3)-7);
+                assert_eq!(center.count,3);
             }
         }
     }

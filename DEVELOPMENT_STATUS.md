@@ -1,0 +1,61 @@
+# FinterLab · continuidad de 0.9.7-beta.1
+
+Repositorio `Ignncc/FinterLab`, rama `beta/0.9.7-rendering`. Base publicada:
+`0173ea9` (0.9.6-beta.4, Actions 52137911911, correcta). SDK fijado:
+Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
+
+## Recuperación · 27 de diciembre de 2026
+
+- Último commit recuperado `1e51e13`: `lib.rs`, `panel.rs`, `shelf.rs`,
+  traducciones y ajustes persistentes de sólido/holograma, caras, cámara e intensidad.
+- `ce1e9e3`: `render.rs`, `guide.rs`, `survival.rs`, `lib.rs`: lotes de
+  modelos, poses, parches de vecinos, indicadores de guía y reutilización.
+- `8676948`: `sections.rs`, `scene.rs`: máscaras locales, secciones,
+  matriz de cámara, construcción progresiva y pruebas. El botón Todas las
+  capas, Home configurable y `/flab layer all` ya existían en la base.
+- Sin seguimiento previo en este documento ni ejecución de Actions para
+  0.9.7. Se recuperaron también cambios pendientes en `sections.rs` (compactar
+  interiores), `.github/workflows/wasm.yml` y `tools/render_bench.rs` (CPU).
+  Manifiestos aún en 0.9.6-beta.4 al recuperar. Sin resultados previos
+  verificables para esta rama. El enlace ignorado del SDK apunta a un
+  directorio temporal ausente; restaurar la revisión exacta para probar en Codespaces.
+
+## Revisión técnica y primera validación
+
+- Restaurado el SDK en Codespaces desde `codeload.github.com/horizon-rust/horizon/tar.gz/c666da0ce8ba97d5542e9d321d40f9df10455e29`
+  (extraer en `/tmp/opencode/horizon/` para el enlace existente). Rust 1.101.0:
+  164 pruebas recuperadas correctas. El banco original pasó; ampliar con planos dispersos,
+  un cubo mayor y prueba de edición sobre interior comprimido.
+- `camera_read.rs` usa matrices por columnas, proyección Z invertida y efectos de cámara.
+  `host/draw.rs`, `world_geometry.rs` y `native_custom_geometry.rs`: 16.384 instancias
+  visibles compartidas; se paga el envío WASM aun si Horizon luego recorta. Alpha
+  menor que 255 fuerza translucidez. Una máscara distinta de cero elige CPU.
+  `block_state_model` exige un ID numérico global, distinto del ordinal de
+  `BlockState` obtenido por nombre. Mantener los modelos registrados del pack.
+- `Mark::Excess` cubre cantidades sobrantes. Conservar la exclusión de celdas cero:
+  aire, saltos y huecos entre regiones comparten representación.
+
+## Pendiente de validación
+
+Revisar contrato de Horizon (instancias por vista, profundidad, cámara y
+materiales), probar caché y casos límite de Survival, comparar lados 8/16/32,
+ajustar metadata y documentación, enviar rama a Actions y comprobar ambos
+trabajos. Publicar únicamente como prerelease con el `.hmod` auditado de Actions.
+No hay pruebas dentro del juego ni medidas de GPU/FPS en este entorno.
+
+## Reanudar
+
+```sh
+git status -sb
+git log -5 --oneline
+gh run list --branch beta/0.9.7-rendering --limit 3
+gh release list --limit 3
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo test --locked --manifest-path finterlab/Cargo.toml --lib
+rustc --edition=2024 --cfg test -O tools/render_bench.rs -o /tmp/opencode/render_bench
+/tmp/opencode/render_bench
+```
+
+Si falta `.horizon/sdk/api`, usar el SDK fijado en `finterlab/Cargo.toml`.
+El flujo `.github/workflows/wasm.yml` construye el WASM, valida el paquete
+con el SDK y `ci/check.py` y ejecuta el verificador independiente de planos.
