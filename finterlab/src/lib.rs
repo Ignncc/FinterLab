@@ -8,6 +8,7 @@ mod gizmo;
 mod placement;
 mod scene;
 mod render;
+mod sections;
 mod shelf;
 mod shortcuts;
 mod panel;

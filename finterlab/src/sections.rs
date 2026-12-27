@@ -1,0 +1,437 @@
+//! Source-space surface cache. Geometry stays on the original lattice through
+//! translations, quarter turns and mirrors. Only the active guide uses a
+//! pre-oriented lattice, since its observations already use those coordinates.
+use crate::blueprint::{Blueprint, index, local};
+use crate::scene::{basis, Pos, Pose, V};
+use crate::survival::{Mark, View};
+
+pub const SIDE:i32=16;
+const BUILD_CELLS:usize=65_536;
+const SKIP:u8=0xff;
+const INTERIOR:u8=0xfe;
+const OPAQUE:u8=0x40;
+const AXIS:[usize;6]=[1,1,2,2,0,0];
+
+#[derive(Clone,Copy,PartialEq,Eq)]
+pub enum Shape { Full, Glass, Other }
+
+#[derive(Clone,Copy)]
+pub struct Mapping {
+    axes:[usize;3],
+    signs:Pos,
+    offset:Pos,
+}
+impl Mapping {
+    pub fn new(pose:Pose,pinned:bool)->Self {
+        let rows=if pinned {[1,2,3]}else{basis(pose.turn,pose.mirrored)};
+        let axes=rows.map(|r|r.unsigned_abs() as usize-1);
+        Self{axes,signs:rows.map(|r|i32::from(r.signum())),
+            offset:std::array::from_fn(|i|if rows[i]>0 {0}else{pose.span[axes[i]]-1})}
+    }
+    pub fn point(self,p:Pos)->Pos {
+        std::array::from_fn(|i|self.offset[i]+self.signs[i]*p[self.axes[i]])
+    }
+    pub fn world_mask(self,mask:u8)->u8 {
+        let mut out=0;
+        for (face,a) in AXIS.into_iter().enumerate() {
+            let from=[4,0,2][self.axes[a]]+((face&1)^usize::from(self.signs[a]<0));
+            out|=((mask>>from)&1)<<face;
+        }
+        out
+    }
+    fn local_eye(self,eye:V,min:V)->V {
+        let mut result=[0.;3];
+        for a in 0..3 {
+            // A reflected point is span - x, a reflected cell is span - 1 - x.
+            result[self.axes[a]]=(eye[a]-min[a]-f64::from(self.offset[a]+i32::from(self.signs[a]<0)))
+                *f64::from(self.signs[a]);
+        }
+        result
+    }
+}
+
+/// Camera-relative homogeneous half spaces. Horizon's column-major reversed
+/// Z projection uses -w <= x,y <= w and 0 <= z <= w. No player angles or
+/// nominal FOV are involved. Invalid camera data disables this early reject.
+#[derive(Clone,Copy)]
+pub struct Frustum([[f64;4];6]);
+impl Frustum {
+    pub fn new(view:&[f32;16],projection:&[f32;16])->Option<Self>{
+        if !view.iter().chain(projection).all(|x|x.is_finite()) {return None;}
+        let rows:[[f64;4];4]=std::array::from_fn(|r|std::array::from_fn(|c|
+            (0..4).map(|k|f64::from(projection[4*k+r])*f64::from(view[4*c+k])).sum()));
+        let side=|i:usize,s:f64|std::array::from_fn(|j|rows[3][j]+s*rows[i][j]);
+        let planes=[side(0,1.),side(0,-1.),side(1,1.),side(1,-1.),rows[2],side(2,-1.)];
+        planes.iter().all(|p|p[..3].iter().any(|x|x.abs()>1e-14)).then_some(Self(planes))
+    }
+    fn outside(&self,min:V,max:V)->bool {
+        // Keep a guard band for overhanging vanilla parts, camera effects,
+        // numerical error and the common depth bias. Horizon does the final
+        // exact model-bounds test, including at the edge of the view.
+        self.0.iter().any(|p|{
+            let mut d=p[3];
+            for i in 0..3 {d+=p[i]*if p[i]<0. {min[i]-2.}else{max[i]+2.};}
+            d < -1e-6
+        })
+    }
+}
+
+pub struct Geometry<'a> {
+    pub clip:&'a Blueprint,
+    pub shapes:&'a [Shape],
+    pub guide:Option<&'a View>,
+    pub faces:bool,
+}
+impl Geometry<'_> {
+    fn present(&self,i:usize)->bool {
+        self.clip.data[i]!=0 && !self.guide.is_some_and(|v|matches!(v.marks[i],Mark::Done|Mark::Outside))
+    }
+    fn code(&self,p:Pos,i:usize,layer:bool)->u8 {
+        if !self.present(i){return SKIP;}
+        if !self.faces {return 0;}
+        let id=self.clip.data[i];
+        let kind=self.shapes[usize::from(id)-1];
+        let [w,_,d]=self.clip.span;
+        let stride=[1,w as usize*d as usize,w as usize];
+        let mut mask=0;
+        for (face,a) in AXIS.into_iter().enumerate().skip(if layer {2}else{0}) {
+            let j=if face%2==0 {
+                if p[a]==0 {continue;}
+                i-stride[a]
+            }else{
+                if p[a]+1==self.clip.span[a] {continue;}
+                i+stride[a]
+            };
+            if !self.present(j){continue;}
+            let neighbour=self.clip.data[j];
+            if self.shapes[usize::from(neighbour)-1]==Shape::Full ||
+                (kind==Shape::Glass && neighbour==id) {mask|=1<<face;}
+        }
+        // Leave untagged quads of partial models and all guide conflicts
+        // available. Never hide a surface against a finished/absent neighbour.
+        if kind==Shape::Other || self.guide.is_some_and(|v|v.marks[i].conflict()) {return mask;}
+        if mask==63 {return INTERIOR;}
+        // A nonzero mask already uses Horizon's CPU path. Unmasked models
+        // should remain eligible for the engine's fast GPU instance route.
+        if kind==Shape::Full && mask!=0 {mask|OPAQUE}else{mask}
+    }
+}
+
+struct Section {
+    low:Pos, span:Pos,
+    codes:Vec<u8>,
+    visible:Vec<u64>,
+    count:usize, interior:usize,
+    surfaces:u8,
+    ready:bool,
+}
+impl Section {
+    fn set(&mut self,j:usize,code:u8){
+        if self.codes.is_empty(){
+            if code==SKIP {return;}
+            let n=self.span.into_iter().map(|v|v as usize).product::<usize>();
+            self.codes.resize(n,SKIP);
+            self.visible.resize(n.div_ceil(64),0);
+        }
+        let old=std::mem::replace(&mut self.codes[j],code);
+        if old==code {return;}
+        self.interior=self.interior-usize::from(old==INTERIOR)+usize::from(code==INTERIOR);
+        self.count=self.count-usize::from(old<INTERIOR)+usize::from(code<INTERIOR);
+        if (old<INTERIOR)!=(code<INTERIOR) {self.visible[j/64]^=1<<(j%64);}
+        // This union may become conservative after an edit, never narrower.
+        if code<INTERIOR {self.surfaces|=if code&OPAQUE==0 {0xff}else{!code&63};}
+    }
+    fn build(&mut self,geo:&Geometry,layer:bool){
+        let mut j=0;
+        for y in self.low[1]..self.low[1]+self.span[1] {
+            for z in self.low[2]..self.low[2]+self.span[2] {
+                let first=index(geo.clip.span,[self.low[0],y,z]);
+                for x in 0..self.span[0] {
+                    let p=[self.low[0]+x,y,z];
+                    self.set(j,geo.code(p,first+x as usize,layer));
+                    j+=1;
+                }
+            }
+        }
+        self.ready=true;
+    }
+    fn bounds(&self,map:Mapping,delta:V)->(V,V) {
+        let a=map.point(self.low);
+        let b=map.point(std::array::from_fn(|i|self.low[i]+self.span[i]-1));
+        (std::array::from_fn(|i|delta[i]+f64::from(a[i].min(b[i]))),
+         std::array::from_fn(|i|delta[i]+f64::from(a[i].max(b[i])+1)))
+    }
+}
+
+#[derive(Default,Debug)]
+pub struct Stats {
+    pub submitted:usize, pub interior:usize, pub outside:usize, pub back:usize,
+    pub sampled:usize, pub built:usize, pub culled:usize, pub pending:usize,
+}
+#[derive(Clone,Copy)]
+pub struct Camera {
+    pub eye:V, pub min:V, pub frustum:Option<Frustum>, pub solid:bool,
+}
+pub struct Grid {
+    layer:Option<i32>, step:Pos, dims:Pos,
+    sections:Vec<Section>, queue:Vec<(usize,usize,u8)>,
+    pending:usize,
+}
+impl Grid {
+    pub fn new(span:Pos,layer:Option<i32>,side:i32)->Self {
+        let mut size=span;
+        if layer.is_some(){size[1]=1;}
+        let mut step=size.map(|v|v.min(side));
+        // Thin strips would otherwise allocate millions of tiny section headers.
+        // Coalesce along their longest axis without growing a regular 16³ tile.
+        let longest=(0..3).max_by_key(|&i|size[i]).unwrap_or(0);
+        let area=step[(longest+1)%3]*step[(longest+2)%3];
+        step[longest]=step[longest].max((256/area).min(size[longest]));
+        let dims=std::array::from_fn(|i|1+(size[i]-1)/step[i]);
+        let n=dims.into_iter().map(|v|v as usize).product::<usize>();
+        let sections=(0..n).map(|j|{
+            let q=local(dims,j);
+            let mut low=std::array::from_fn(|i|q[i]*step[i]);
+            let span=std::array::from_fn(|i|step[i].min(size[i]-low[i]));
+            if let Some(y)=layer {low[1]=y;}
+            Section{low,span,codes:vec![],visible:vec![],count:0,interior:0,surfaces:0,ready:false}
+        }).collect();
+        Self{layer,step,dims,sections,queue:vec![],pending:n}
+    }
+    pub fn layer(&self)->Option<i32>{self.layer}
+    pub fn patch(&mut self,geo:&Geometry,changed:&[Pos]){
+        for &p in changed {
+            if self.layer.is_some_and(|y|y!=p[1]) {continue;}
+            for face in 0..=6 {
+                let mut q=p;
+                if face<6 {
+                    if !geo.faces || (face<2 && self.layer.is_some()){continue;}
+                    let a=AXIS[face];
+                    q[a]+=if face%2==0 {-1}else{1};
+                    if !(0..geo.clip.span[a]).contains(&q[a]){continue;}
+                }
+                let mut tile=std::array::from_fn(|i|q[i]/self.step[i]);
+                if self.layer.is_some(){tile[1]=0;}
+                let s=&mut self.sections[index(self.dims,tile)];
+                if !s.ready {continue;}
+                let j=index(s.span,std::array::from_fn(|i|q[i]-s.low[i]));
+                s.set(j,geo.code(q,index(geo.clip.span,q),self.layer.is_some()));
+            }
+        }
+    }
+    pub fn visit(&mut self,geo:&Geometry,map:Mapping,camera:Camera,capacity:usize,
+                 mut emit:impl FnMut(Pos,usize,u8))->Stats {
+        let mut stats=Stats::default();
+        let delta=crate::scene::minus(camera.min,camera.eye);
+        let eye=map.local_eye(camera.eye,camera.min);
+        self.queue.clear();
+        let mut work=0;
+        let mut candidates=0;
+        for (j,s) in self.sections.iter_mut().enumerate(){
+            if s.ready && s.count==0 {stats.interior+=s.interior;continue;}
+            let (min,max)=s.bounds(map,delta);
+            let outside=camera.frustum.is_some_and(|f|f.outside(min,max));
+            if !s.ready {
+                if outside || work>=BUILD_CELLS {continue;}
+                s.build(geo,self.layer.is_some());
+                work+=s.span.into_iter().map(|n|n as usize).product::<usize>();
+                self.pending-=1;
+                stats.built+=1;
+            }
+            stats.interior+=s.interior;
+            if s.count==0 {continue;}
+            if outside {stats.culled+=1;stats.outside+=s.count;continue;}
+            let away=if camera.solid {away_faces(s.low,s.span,eye)}else{0};
+            if s.surfaces & !away==0 {stats.back+=s.count;continue;}
+            let dist=(0..3).map(|i|{let d=min[i].max(-max[i]).max(0.);d*d}).sum::<f64>();
+            self.queue.push((dist as usize,j,away));
+            candidates+=s.count;
+        }
+        // Finish unseen sections in spare work slots so even a stationary
+        // camera eventually has a fully accounted plan for creative checks.
+        if self.pending>0 && work<BUILD_CELLS {
+            for s in &mut self.sections {
+                if s.ready {continue;}
+                s.build(geo,self.layer.is_some());
+                self.pending-=1;
+                work+=s.span.into_iter().map(|n|n as usize).product::<usize>();
+                stats.built+=1;
+                stats.interior+=s.interior;
+                stats.outside+=s.count;
+                stats.culled+=1;
+                if work>=BUILD_CELLS {break;}
+            }
+        }
+        stats.pending=self.pending;
+        if candidates>capacity {self.queue.sort_unstable();}
+        for &(_,j,away) in &self.queue {
+            let s=&self.sections[j];
+            if stats.submitted==capacity {stats.sampled+=s.count;continue;}
+            let mut seen=0;
+            'words: for (w,&bits) in s.visible.iter().enumerate() {
+                let mut bits=bits;
+                while bits!=0 {
+                    let k=w*64+bits.trailing_zeros() as usize;
+                    bits&=bits-1;
+                    seen+=1;
+                    let code=s.codes[k];
+                    let mut mask=code&63;
+                    if code&OPAQUE!=0 {mask|=away;}
+                    if mask==63 && code&OPAQUE!=0 {stats.back+=1;continue;}
+                    let rel=local(s.span,k);
+                    let p=std::array::from_fn(|a|s.low[a]+rel[a]);
+                    // If a section straddles the eye, opposite boundary faces
+                    // can point away even when no section-wide test applies.
+                    if camera.solid && code&OPAQUE!=0 {
+                        for (a,face) in [4,0,2].into_iter().enumerate() {
+                            let d=eye[a]-f64::from(p[a]);
+                            if d>0.5 {mask|=1<<face;}
+                            if d<0.5 {mask|=1<<(face+1);}
+                        }
+                        if mask==63 {stats.back+=1;continue;}
+                    }
+                    emit(map.point(p),index(geo.clip.span,p),mask);
+                    stats.submitted+=1;
+                    if stats.submitted==capacity {
+                        stats.sampled+=s.count-seen;
+                        break 'words;
+                    }
+                }
+            }
+        }
+        stats
+    }
+}
+
+// Only reject directions facing away for every cell of the entire box.
+// Keep both sides near a plane, including when the camera enters the model.
+fn away_faces(low:Pos,span:Pos,eye:V)->u8 {
+    let mut away=0;
+    for (a,face) in [4,0,2].into_iter().enumerate(){
+        if eye[a]<f64::from(low[a])-0.5 {away|=1<<(face+1);}
+        if eye[a]>f64::from(low[a]+span[a])+0.5 {away|=1<<face;}
+    }
+    away
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::survival::Guide;
+    use std::sync::Arc;
+
+    fn camera()->Camera {Camera{eye:[8.,8.,30.],min:[0.;3],frustum:None,solid:false}}
+    fn pose(span:Pos)->Pose {Pose::new([0;3],0,false).unwrap().with_span(span)}
+    fn stone(span:Pos)->Blueprint {
+        Blueprint::new(span,vec!["minecraft:stone".into()],vec![1;crate::blueprint::volume(span).unwrap()]).unwrap()
+    }
+    fn project(yaw:f32,fov:f32)->Frustum {
+        let (s,c)=yaw.to_radians().sin_cos();
+        let f=1./(fov.to_radians()*0.5).tan();
+        Frustum::new(&[c,0.,s,0., 0.,1.,0.,0., -s,0.,c,0., 0.,0.,0.,1.],
+                     &[f,0.,0.,0., 0.,f,0.,0., 0.,0.,0.0001,-1., 0.,0.,0.05,0.]).unwrap()
+    }
+    #[test]
+    fn perspective_switch_and_fast_pan_use_extracted_eye_and_projection(){
+        let clip=stone([16;3]);
+        let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,faces:true};
+        let mut grid=Grid::new(clip.span,None,SIDE);
+        let map=Mapping::new(pose(clip.span),false);
+        for (n,(z,yaw,visible)) in [(30.,0.,true),(34.,0.,true),(-10.,180.,true),
+            (-10.,0.,false),(30.,180.,false),(30.,0.,true)].into_iter().cycle().take(120).enumerate(){
+            let cam=Camera{eye:[8.,8.,z],frustum:Some(project(yaw,70.)),solid:true,..camera()};
+            let stats=grid.visit(&geo,map,cam,16384,|p,_,mask|{
+                assert_eq!(p[2],if z>0. {15}else{0});
+                assert_eq!(mask,if z>0. {55}else{59});
+            });
+            assert_eq!(stats.submitted,if visible {256}else{0});
+            assert_eq!(stats.built,usize::from(n==0));
+            assert_eq!(stats.submitted+stats.back+stats.interior+stats.outside,4096);
+        }
+        assert!(project(0.,30.).outside([14.,0.,-20.],[15.,1.,-19.]));
+        assert!(!project(0.,105.).outside([14.,0.,-20.],[15.,1.,-19.]));
+        assert!(!project(0.,70.).outside([-2.;3],[2.;3]));
+        assert!(Frustum::new(&[0.;16],&[f32::NAN;16]).is_none());
+    }
+    #[test]
+    fn all_48_transforms_preserve_cells_and_cull_directions_without_rebuild(){
+        let clip=stone([19,5,3]);
+        let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,faces:true};
+        let mut grid=Grid::new(clip.span,None,SIDE);
+        for mirrored in [false,true] {for turn in 0..24 {
+            let p=Pose{turn,mirrored,..pose(clip.span)};
+            let map=Mapping::new(p,false);
+            let size=p.output_size();
+            let cam=Camera{min:[20_000_000.,3.,-29_000_000.],..camera()};
+            let stats=grid.visit(&geo,map,cam,16384,|at,i,mask|{
+                assert_eq!(at,p.remap(local(clip.span,i)));
+                let world=map.world_mask(mask);
+                for (face,a) in AXIS.into_iter().enumerate(){
+                    assert_eq!(world&(1<<face)==0,at[a]==if face%2==0 {0}else{size[a]-1});
+                }
+            });
+            assert_eq!(stats.interior,17*3);
+            if mirrored || turn!=0 {assert_eq!(stats.built,0);}
+        }}
+    }
+    #[test]
+    fn guide_changes_patch_both_sides_of_boundary_and_layer_restores_caps(){
+        let clip=Arc::new(stone([32,3,3]));
+        let mut guide=Guide::new(clip.clone(),[0;3],(0,256)).unwrap();
+        let mut full=Grid::new(clip.span,None,SIDE);
+        let mut slice=Grid::new(clip.span,Some(1),SIDE);
+        let map=Mapping::new(pose(clip.span),true);
+        for mark in [Mark::Missing,Mark::Done,Mark::Wrong,Mark::Missing] {
+            guide.scan(|p,_|if p==[16,1,1]{mark}else{Mark::Missing});
+            guide.scan(|p,_|if p==[16,1,1]{mark}else{Mark::Missing});
+            let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:Some(&guide.view),faces:true};
+            for g in [&mut full,&mut slice] {
+                g.patch(&geo,&[[16,1,1]]);
+                let layer=g.layer().is_some();
+                let mut edge=false;
+                let mut center=false;
+                g.visit(&geo,map,camera(),16384,|p,_,mask|{
+                    if layer {assert_eq!(p[1],1);assert_eq!(mask&3,0);}
+                    if p==[16,1,1]{center=true;}
+                    if p==[15,1,1]{edge=mask&32==0;}
+                });
+                assert_eq!(edge,mark==Mark::Done);
+                assert_eq!(center,mark==Mark::Wrong || (mark!=Mark::Done && layer));
+            }
+        }
+    }
+    #[test]
+    fn only_identical_glass_and_opaque_neighbours_cover_a_face(){
+        let clip=Blueprint::new([6,1,1],["stone","glass","red_stained_glass","oak_slab"]
+            .map(|n|format!("minecraft:{n}")).to_vec(),vec![1,2,2,3,4,1]).unwrap();
+        for faces in [true,false] {
+            let geo=Geometry{clip:&clip,shapes:&[Shape::Full,Shape::Glass,Shape::Glass,Shape::Other],guide:None,faces};
+            let mut grid=Grid::new(clip.span,None,SIDE);
+            let mut masks=vec![];
+            grid.visit(&geo,Mapping::new(pose(clip.span),false),camera(),16384,|_,_,m|masks.push(m));
+            assert_eq!(masks,if faces {[0,48,16,0,32,0]}else{[0;6]});
+        }
+    }
+    #[test]
+    fn large_plan_progresses_then_reuses_surfaces_without_an_instance_limit_of_its_own(){
+        let clip=stone([100,40,100]);
+        let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,faces:true};
+        for _ in 0..3 {
+            let mut grid=Grid::new(clip.span,None,SIDE);
+            let map=Mapping::new(pose(clip.span),false);
+            let mut stats=grid.visit(&geo,map,camera(),8192,|_,_,_|{});
+            assert!(stats.pending>0);
+            for _ in 0..10 {
+                if stats.pending==0 {break;}
+                stats=grid.visit(&geo,map,camera(),8192,|_,_,_|{});
+            }
+            assert_eq!(stats.pending,0);
+            assert_eq!(stats.submitted,8192);
+            assert_eq!(stats.interior+stats.submitted+stats.sampled,clip.count);
+            let again=grid.visit(&geo,map,camera(),usize::MAX,|_,_,_|{});
+            assert_eq!(again.built,0);
+            assert_eq!(again.submitted,clip.count-98*38*98);
+            assert_eq!(again.sampled,0);
+        }
+    }
+}

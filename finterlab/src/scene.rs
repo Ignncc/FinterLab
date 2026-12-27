@@ -107,7 +107,7 @@ fn rotate_rows(mut rows:[i8;3], axis:usize, steps:u8)->[i8;3] {
     rows
 }
 
-fn basis(code:u8, mirrored:bool)->[i8;3] {
+pub(crate) fn basis(code:u8, mirrored:bool)->[i8;3] {
     let local=[if mirrored {-1} else {1},2,3];
     let (axis,steps)=TILT[(code/4) as usize];
     rotate_rows(rotate_rows(local,1,code%4),axis,steps)
