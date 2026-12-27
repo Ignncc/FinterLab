@@ -43,19 +43,32 @@ impl Bindings {
         found
     }
 
-    pub fn hints(&self)->String {
-        let label=|i:usize|{
-            let (key,bits)=&self.0[i];
-            let key=match key.as_str() {
-                "key.keyboard.enter"=>"Enter".to_string(),
-                "key.keyboard.keypad.enter"=>"Num Enter".into(),
-                "key.keyboard.unknown"=>"–".into(),
-                _=>key.strip_prefix("key.keyboard.").unwrap_or(key).to_uppercase(),
-            };
-            format!("{}{}{}{}",if bits&2!=0{"Ctrl+"}else{""},if bits&1!=0{"Shift+"}else{""},
-                    if bits&4!=0{"Alt+"}else{""},key)
+    fn label(&self,i:usize)->String {
+        let (key,bits)=&self.0[i];
+        let key=match key.as_str() {
+            "key.keyboard.enter"=>"Enter".to_string(),
+            "key.keyboard.keypad.enter"=>"Num Enter".into(),
+            "key.keyboard.unknown"=>"–".into(),
+            _=>key.strip_prefix("key.keyboard.").unwrap_or(key).to_uppercase(),
         };
-        format!("{} Anillos   ·   {} Mover   ·   {} Colocar",label(0),label(1),label(2))
+        format!("{}{}{}{}",if bits&2!=0{"Ctrl+"}else{""},if bits&1!=0{"Shift+"}else{""},
+                if bits&4!=0{"Alt+"}else{""},key)
+    }
+    pub fn warning(&self)->Option<String>{
+        for (i,(key,bits)) in self.0.iter().enumerate(){
+            if key=="key.keyboard.f8" && *bits==0 {
+                return Some("F8 abre la biblioteca · Cambia el atajo en Controles".into());
+            }
+            if key.starts_with("key.keyboard.") && key!="key.keyboard.unknown" &&
+                self.resolve(key,*bits).is_none() {
+                return Some(format!("{} repetido · Revisa Controles → FinterLab",self.label(i)));
+            }
+        }
+        None
+    }
+    pub fn hints(&self)->String {
+        self.warning().unwrap_or_else(||format!("{} Anillos   ·   {} Mover   ·   {} Colocar",
+            self.label(0),self.label(1),self.label(2)))
     }
 }
 
@@ -169,6 +182,24 @@ mod tests {
         assert!(k.hints().contains("Ctrl+P"));
         k.0[2]=k.0[1].clone();
         assert_eq!(k.resolve("key.keyboard.v",0),None);
+        assert!(k.hints().contains("V repetido"));
+    }
+
+    #[test]
+    fn warnings_respect_modifiers_unbound_keys_and_keypad_aliases(){
+        let mut k=keys().bindings.unwrap();
+        assert!(k.warning().is_none());
+        k.0[0]=("key.keyboard.keypad.enter".into(),2);
+        assert!(k.warning().is_none());
+        k.0[0].1=0;
+        assert!(k.warning().unwrap().contains("Num Enter"));
+        assert_eq!(k.resolve("key.keyboard.enter",0),Some(Shortcut::Place));
+        assert_eq!(k.resolve("key.keyboard.keypad.enter",0),None);
+        k.0[0]=("key.keyboard.f8".into(),0);
+        assert!(k.warning().unwrap().contains("F8"));
+        k.0[0]=("key.keyboard.unknown".into(),0);
+        k.0[1]=k.0[0].clone();
+        assert!(k.warning().is_none());
     }
 
     #[test]

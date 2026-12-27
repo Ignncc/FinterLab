@@ -10,6 +10,18 @@ pub type Rect=[f32;4];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord)]
 pub enum Kind { Folder,Schem,Lite }
 
+#[derive(Clone,Copy,Default,Debug,PartialEq,Eq)]
+pub enum Order { #[default] Name, Largest, Smallest, Format }
+impl Order {
+    pub fn label(self)->&'static str {
+        match self {Self::Name=>"A–Z",Self::Largest=>"Mayor",Self::Smallest=>"Menor",Self::Format=>"Tipo"}
+    }
+    fn next(self)->Self {
+        match self {Self::Name=>Self::Largest,Self::Largest=>Self::Smallest,
+            Self::Smallest=>Self::Format,Self::Format=>Self::Name}
+    }
+}
+
 impl Kind {
     fn of(file:&str)->Option<Self> {
         let (stem,ext)=file.rsplit_once('.')?;
@@ -95,7 +107,7 @@ impl Sample {
 pub enum Click {
     Guide, Layer(i32), Navigate(i32), Materials, MatScope(bool), MatPrev, MatNext, MatSearch, MatMissing,
     Close, Files, Active, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
-    Filter(Option<Kind>), Prev, Next, View(i32), Model, Show, Save,
+    Filter(Option<Kind>), Sort, Prev, Next, View(i32), Model, Show, Save,
     Move, Rings, Rotate, Flip, Overlay, Check, Place, Cancel, Confirm, Hide, Paste, Undo, Redo,
 }
 
@@ -121,6 +133,8 @@ pub struct Panel {
     pub mat_missing:bool,
     pub mat_indices:Option<Arc<Vec<usize>>>,
     pub entries:Arc<Vec<Entry>>,
+    pub order:Order,
+    indices:Arc<Vec<usize>>,
     pub folder:String,
     pub active:bool,
     pub query:String,
@@ -137,6 +151,7 @@ pub struct Panel {
     pub overlay:bool,
     pub angle:i32,
     pub notice:Option<(String,bool)>,
+    pub key_warning:Option<Arc<str>>,
     pub targets:Vec<(Rect,Click)>,
     pub pending:Option<Click>,
 }
@@ -170,12 +185,31 @@ impl Panel {
         };
     }
 
-    pub fn matches(&self)->Vec<usize> {
+    pub fn matches(&self)->&[usize] {&self.indices}
+    // Directory entries already have a stable alphabetical order. Sort a
+    // filtered index only on input, leaving file identities and ties intact.
+    pub(super) fn filter_files(&mut self) {
+        self.offset=0;
+        self.selected=None;
         let needle=self.query.trim().to_lowercase();
-        self.entries.iter().enumerate().filter_map(|(i,e)|{
+        let indices=Arc::make_mut(&mut self.indices);
+        indices.clear();
+        indices.extend(self.entries.iter().enumerate().filter_map(|(i,e)|{
             let kind=e.kind==Kind::Folder || self.filter.is_none() || self.filter==Some(e.kind);
             (kind && (needle.is_empty() || e.name.to_lowercase().contains(&needle))).then_some(i)
-        }).collect()
+        }));
+        if self.order!=Order::Name {
+            indices.sort_by_key(|&i|{
+                let e=&self.entries[i];
+                if e.kind==Kind::Folder {return (false,0);}
+                (true,match self.order {
+                    Order::Largest=>u64::MAX-e.bytes,
+                    Order::Smallest=>e.bytes,
+                    Order::Format=>e.kind as u64,
+                    Order::Name=>0,
+                })
+            });
+        }
     }
 
     fn scan(&mut self,host:&dyn Host,folder:String)->Result<(),String> {
@@ -183,8 +217,7 @@ impl Panel {
         if self.folder!=folder {self.filter=None;self.query.clear();}
         self.folder=folder;
         self.entries=Arc::new(items);
-        self.offset=0;
-        self.selected=None;
+        self.filter_files();
         if more {self.notice=Some(("Se muestran las primeras 1024 entradas. Organízalas en subcarpetas.".into(),true));}
         Ok(())
     }
@@ -205,7 +238,7 @@ impl Panel {
             Some(c) if !c.is_control() && c!='§' && field.chars().count()<48=>field.push(c),
             _=>return,
         }
-        if self.focus==Some(Search){self.offset=0;self.selected=None;}
+        if self.focus==Some(Search){self.filter_files();}
         if self.focus==Some(MatSearch){self.filter_materials();}
         self.targets.clear();
         self.notice=None;
@@ -221,8 +254,20 @@ impl Panel {
         match what {
             Search|Name|MatSearch=>self.focus=Some(what),
             MatMissing=>{self.mat_missing=!self.mat_missing;self.filter_materials();}
-            Filter(k)=>{self.filter=k;self.offset=0;self.selected=None;}
-            Reset=>{self.offset=0;self.query.clear();self.selected=None;}
+            Filter(k)=>{self.filter=k;self.filter_files();}
+            Sort=>{
+                let selected=self.selected.take();
+                self.order=self.order.next();
+                self.filter_files();
+                if let Some(sample)=selected {
+                    if let Some(row)=self.indices.iter().position(|&i|self.entries[i].name==sample.name) {
+                        let step=self.rows.max(1);
+                        self.offset=row/step*step;
+                        self.selected=Some(sample);
+                    }
+                }
+            }
+            Reset=>{self.query.clear();self.filter_files();}
             Prev|Next=>self.page(what==Next),
             View(step)=>self.angle=(self.angle+step).rem_euclid(8),
             Model=>self.angle=(self.angle+1)%8,
@@ -285,6 +330,7 @@ impl Panel {
 
 impl FinterLab {
     fn snapshot(&self,host:&dyn ClientHost,ui:&mut Panel)->Result<(),String> {
+        ui.key_warning=crate::shortcuts::Bindings::read(host).warning().map(Arc::from);
         let in_survival=crate::guide::mode(host)==Some(mod_api::GameMode::Survival);
         let inventory=if in_survival {crate::guide::inventory(host)}else{None};
         let (copy,name,p,serial,oriented)={
@@ -497,6 +543,7 @@ mod tests {
         p.rows=2;
         p.entries=Arc::new(["Río","Casa.SCHEM","Bote.schem","Casa Azul.litematic","CASA 2.schem"]
             .into_iter().map(|name|Entry{name:name.to_owned(),kind:Kind::of(name).unwrap_or(Kind::Folder),bytes:0}).collect());
+        p.filter_files();
         p.queue(Click::Next);p.queue(Click::Next);p.queue(Click::Next);
         assert_eq!(p.offset,4);
         p.queue(Click::Filter(Some(Kind::Lite)));
@@ -506,6 +553,31 @@ mod tests {
         assert!(p.matches().is_empty());
         p.key("key.keyboard.backspace");p.push(Some('a'));
         assert_eq!(p.matches(),vec![3]);
+        p.key("key.keyboard.enter");
+        assert_eq!(p.pending,Some(Click::Select(3)));
+    }
+    #[test]
+    fn ordering_is_stable_across_search_pages_and_clicks(){
+        let mut p=Panel::default();
+        p.entries=Arc::new([("Carpeta",0),("A.litematic",17),("B.schem",5),("C.schem",17)]
+            .map(|(name,bytes)|Entry{name:name.into(),bytes,kind:Kind::of(name).unwrap_or(Kind::Folder)}).to_vec());
+        p.filter_files();
+        let original=p.clone();
+        p.offset=2;
+        p.queue(Click::Sort);
+        assert_eq!(p.matches(),[0,1,3,2]);
+        assert_eq!(p.offset,0);
+        assert_eq!(original.matches(),[0,1,2,3]);
+        p.queue(Click::Sort);
+        assert_eq!(p.matches(),[0,2,1,3]);
+        p.queue(Click::Sort);
+        assert_eq!(p.matches(),[0,2,3,1]);
+        p.queue(Click::Sort);
+        assert_eq!(p.matches(),original.matches());
+        p.queue(Click::Sort);
+        p.queue(Click::Search);
+        for c in "schem".chars(){p.push(Some(c));}
+        assert_eq!(p.matches(),[3,2]);
         p.key("key.keyboard.enter");
         assert_eq!(p.pending,Some(Click::Select(3)));
     }

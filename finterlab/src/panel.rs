@@ -201,7 +201,9 @@ impl Ui<'_> {
             self.text(icon,x+6.,top+5.,tint);
             let large=item.bytes>crate::format::FILE_MAX as u64;
             let detail=if item.kind==Kind::Folder {String::new()} else if large {"!".into()}
-                else if w>186. {format!("{} K",item.bytes.div_ceil(1024))}else{String::new()};
+                else if w>186. || matches!(p.order,crate::shelf::Order::Largest|crate::shelf::Order::Smallest) {
+                    format!("{} K",item.bytes.div_ceil(1024))
+                }else{String::new()};
             let tag=if detail.is_empty(){0.}else{self.d.text_width(&detail)+6.};
             self.label(&item.name,[x+17.,top,w-21.-tag,18.],if large {GOLD}else{PAPER},false);
             if tag>0. {self.text(&detail,x+w-tag,top+5.,if large{GOLD}else{MUTED});}
@@ -283,7 +285,8 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         let back=if p.folder.is_empty(){0.}else{22.};
         if back>0. {u.button([left,y+33.,19.,17.],"<",Parent,TILE);}
         let folder=if p.folder.is_empty(){"Mis planos"}else{p.folder.rsplit('/').next().unwrap_or("Mis planos")};
-        u.label(folder,[left+back,y+33.,w-178.-back,17.],PAPER,false);
+        u.label(folder,[left+back,y+33.,w-228.-back,17.],PAPER,false);
+        u.button([right-208.,y+33.,47.,17.],p.order.label(),Sort,TILE);
         u.button([right-158.,y+33.,81.,17.],"Abrir carpeta",OpenFolder,TILE);
         u.button([right-74.,y+33.,65.,17.],"Actualizar",Refresh,TILE);
         (rows,offset)=u.listing(p,[left,top,lw,body]);
@@ -293,7 +296,9 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         } else {
             u.placeholder([rx,top,rw,body],"Elige un plano",".schem / .schematic / .litematic");
         }
-        hint=format!("{ROOT}{}",p.folder);
+        hint=if inside([right-208.,y+33.,47.,17.],mouse) {
+            "Orden: A–Z, mayor tamaño, menor tamaño o tipo.".into()
+        }else{format!("{ROOT}{}",p.folder)};
     } else {
         let location=if let Some(s)=&p.progress {s.clone()}else if let Some(pose)=p.live {
             let [a,b,c]=pose.min;format!("Origen  {a}  {b}  {c}")
@@ -351,7 +356,9 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
              else {"< y > giran la miniatura. Girar 90° cambia el plano.".into()};
     }
     u.fill([x,y+h-19.,w,19.],0xff101320);
-    let (msg,tint)=if let Some((s,err))=&p.notice {(s.as_str(),if *err{GOLD}else{GREEN})}else{(hint.as_str(),MUTED)};
+    let (msg,tint)=if let Some((s,err))=&p.notice {(s.as_str(),if *err{GOLD}else{GREEN})}
+        else if let Some(s)=p.key_warning.as_deref().filter(|_|!p.confirm && !p.materials && p.focus.is_none()) {(s,GOLD)}
+        else{(hint.as_str(),MUTED)};
     u.label(msg,[left,y+h-19.,w-18.,19.],tint,false);
     (u.targets,rows,offset)
 }
@@ -471,9 +478,10 @@ mod tests {
         let clip=crate::blueprint::Blueprint::new([1,1,1],vec!["minecraft:stone".into()],vec![1]).unwrap();
         let name="Mi construcción en Chile · edición de verano.litematic".to_owned();
         p.current=Some(Arc::new(Sample{name:name.clone(),clip:Arc::new(clip),model:mod_api::Scene::new(vec![])}));
-        p.selected=p.current.clone();
         p.live=crate::scene::Pose::new([17,-53,-12],0,false);
         p.entries=Arc::new((0..90).map(|_|Entry{name:name.clone(),kind:Kind::Lite,bytes:135}).collect());
+        p.filter_files();
+        p.selected=p.current.clone();
         for size in [[292.,204.],[320.,240.],[427.,240.],[480.,270.],[640.,360.],[960.,540.]] {
             let mut d=TestDraw(size,0);
             for (active,confirm,expected) in [(false,false,Show),(true,false,Place),(true,true,Confirm),(true,false,Navigate(1))] {
@@ -482,6 +490,7 @@ mod tests {
                 p.progress=p.survival.then(||"Todas · 0/2".into());
                 let (targets,_,_)=paint(&mut d,[0.;2],&p,|_,_,_,_|false);
                 assert!(targets.iter().any(|(_,click)|*click==expected));
+                if !active {assert!(targets.iter().any(|(_,click)|*click==Sort));}
                 if p.survival {
                     assert!(targets.iter().any(|(_,c)|*c==Navigate(-1)));
                     assert!(!targets.iter().any(|(_,c)|matches!(c,Place|Confirm|Undo|Redo)));
