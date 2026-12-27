@@ -54,18 +54,18 @@ def alpha():
                     + array("AddBlocks", bytes([16, 0, 0])))
 
 
-def separated_regions(words):
+def separated_regions(words, width=1):
     def point(key, x, y, z):
         return compound(key, number("x", x) + number("y", y) + number("z", z))
 
-    def region(name, x, count):
+    def region(name, x, count, size):
         entry = tag(8, "Name", text("minecraft:stone")) + b"\0"
         palette = tag(9, "BlockStatePalette", struct.pack(">Bi", 10, 1) + entry)
         states = tag(12, "BlockStates", struct.pack(">i", count) + b"\0" * (8 * count))
-        return compound(name, point("Position", x, 0, 0) + point("Size", 1, 1, 1)
+        return compound(name, point("Position", x, 0, 0) + point("Size", size, 1, 1)
                         + palette + states)
 
-    regions = region("A", 0, 1) + region("B", 40_000_000, words)
+    regions = region("A", 0, 1, 1) + region("B", 40_000_000, words, width)
     return compound("", number("MinecraftDataVersion", 5023) + compound("Regions", regions))
 
 
@@ -76,12 +76,21 @@ def check_region_bounds():
         result = subprocess.run([CHECKER, "litematic", "5023"], input=data,
                                 capture_output=True, timeout=10)
         if words == 1:
-            if result.returncode != 1 or result.stdout or not result.stderr.startswith(b"Error:"):
+            if result.returncode != 1 or result.stdout or b"demasiado separadas" not in result.stderr:
                 raise RuntimeError(f"Expected a volume limit error: {result!r}")
         elif (result.returncode or b"skipped_regions=1\n" not in result.stderr
               or b"OK [1, 1, 1] blocks=1 " not in result.stderr or not result.stdout):
             raise RuntimeError(f"Expected one valid region: {result!r}")
     print("Distant regions: 2 broken grids skipped; valid oversized volume rejected")
+    # A correctly packed region one cell over budget must fail as a whole.
+    # At two bits per entry the GZIP fixture expands to just over 8 MiB.
+    width = 33_554_433
+    data = gzip.compress(separated_regions((width + 31) // 32, width), mtime=0)
+    result = subprocess.run([CHECKER, "litematic", "5023"], input=data,
+                            capture_output=True, timeout=10)
+    if result.returncode != 1 or result.stdout or b"64 MiB" not in result.stderr:
+        raise RuntimeError(f"Expected an individual region limit error: {result.stderr!r}")
+    print("Oversized region rejected without partial export")
 
 
 def check(data, blocks):

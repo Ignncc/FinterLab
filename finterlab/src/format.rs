@@ -1155,19 +1155,42 @@ mod tests {
         let mut missing=lite_part([-10,0,0],[1;3],&["stone"],&[0]);
         missing.remove("BlockStates");
         parts.insert("missing".into(),Tag::Map(missing));
+        parts.insert("zero".into(),Tag::Map(lite_part([i32::MIN,0,0],[1,0,1],&["stone"],&[0])));
         let mut root=Fields::from([("Regions".into(),Tag::Map(parts))]);
         assert!(litematic(&root).is_err());
         let Some(Tag::Map(parts))=root.get_mut("Regions") else {panic!()};
         parts.insert("left".into(),Tag::Map(lite_part([5,0,0],[-2,1,1],&["glass"],&[0,0])));
         parts.insert("right".into(),Tag::Map(lite_part([7,0,0],[1;3],&["stone"],&[0])));
         let clip=litematic(&root).unwrap();
-        assert_eq!(clip.skipped_regions,6);
+        assert_eq!(clip.skipped_regions,7);
         assert_eq!(clip.span,[4,1,1]);
         assert_eq!(clip.data,[1,1,0,2]);
         assert_eq!(clip.palette,["minecraft:glass","minecraft:stone"]);
         assert!(clip.same_blocks(&decode(&encode(&clip,5023).unwrap(),false).unwrap()));
     }
 
+    #[test]
+    fn air_skipped_cells_and_uncovered_gaps_never_request_world_edits(){
+        // Explicit air, a missing palette index, an unresolved state and a gap
+        // all become 0 today. We must not infer a request to clear any of them.
+        let a=lite_part([0;3],[4,1,1],&["stone","air","future_block"],&[0,1,3,2]);
+        let b=lite_part([5,0,0],[1;3],&["glass"],&[0]);
+        let root=Fields::from([("Regions".into(),Tag::Map(Fields::from([
+            ("A".into(),Tag::Map(a)),("B".into(),Tag::Map(b))
+        ])))]);
+        let clip=lite_resolved(&root,&mut |clip,_|clip.resolve_import(|name|
+            (!name.contains("future_block")).then(||(name.to_owned(),false)))).unwrap();
+        assert_eq!(clip.data,[1,0,0,0,0,2]);
+        assert_eq!(clip.skipped_blocks,2);
+        let pose=crate::scene::Pose::new([0;3],0,false).unwrap();
+        assert_eq!(clip.cells(pose).map(|(p,_)|p).collect::<Vec<_>>(),[[0,0,0],[5,0,0]]);
+        let mut g=crate::survival::Guide::new(std::sync::Arc::new(clip),[0;3],(0,1)).unwrap();
+        g.scan(|pos,_|{
+            assert!(matches!(pos[0],0|5));
+            crate::survival::Mark::Done
+        });
+        assert_eq!((g.total.done,g.total.total,g.total.wrong),(2,2,0));
+    }
     #[test]
     fn oversized_lite_regions_are_not_silently_discarded(){
         for size in [[33_554_433,1,1],[i32::MIN,1,1],[60_000_000,60_000_000,60_000_000]] {
@@ -1178,6 +1201,8 @@ mod tests {
             ])))]);
             assert_eq!(lite_resolved(&root,&mut |_,_|panic!("must stop before resolving states")),Err(REGION_LIMIT));
         }
+        assert!(crate::lang::Language::English.diagnostic(REGION_LIMIT.into()).contains("64 MiB"));
+        assert!(crate::lang::Language::English.diagnostic(REGION_BOUNDS.into()).contains("too far apart"));
     }
     #[test]
     fn multiple_lite_regions_first_solid_wins_and_separated_regions_are_bounded(){

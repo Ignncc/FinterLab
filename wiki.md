@@ -43,7 +43,15 @@ Para comprobarlo, gira el plano, fija una capa, coloca un bloque, sal y vuelve a
 
 El [verificador][estados] separa faltantes, sobrantes, bloque equivocado y estado equivocado. También [revisa por chunks][chunks] y [ordena posiciones por distancia][cercanos].
 
-`Guide::walk` prioriza los conflictos por distancia a la cámara entre las posiciones revisadas de la vista activa. `Reorient` muestra la orientación esperada y, desde 0.9.4, la encontrada al leer el bloque. En 0.9.5 `Guide::navigate` recorre un índice de un bit por celda en la capa activa o el plano entero. La selección manual se vuelve a comprobar dentro del presupuesto del ciclo. Para detectar sobrantes queda conservar la cobertura de las regiones y distinguir el aire intencional de los huecos entre ellas.
+`Guide::walk` prioriza los conflictos por distancia a la cámara entre las posiciones revisadas de la vista activa. `Reorient` muestra la orientación esperada y, desde 0.9.4, la encontrada al leer el bloque. En 0.9.5 `Guide::navigate` recorre un índice de un bit por celda en la capa activa o el plano entero. La selección manual se vuelve a comprobar dentro del presupuesto del ciclo. En 0.9.6-beta.4, Inicio, F8 → Todas las capas y `/flab layer all` pasan por `State::layer(0)`: cambian el alcance y sueltan la selección manual sin recrear `Guide`.
+
+#### Aire y posiciones omitidas · investigación de 0.9.6-beta.4
+
+La prueba `air_skipped_cells_and_uncovered_gaps_never_request_world_edits` combina una celda de aire explícito, un índice inválido, un bloque que el registro no reconoce y una posición entre dos regiones. Las cuatro acaban en cero: `imported` convierte las entradas inválidas en aire, `Blueprint::resolve_import` pone a cero los estados desconocidos y `lite_resolved` inicializa los huecos a cero. Los contadores no guardan sus posiciones. `Guide::new` evita leerlas y `Blueprint::cells` evita colocarlas. El archivo Sponge reexportado tampoco conserva esa distinción.
+
+Para una futura opción de detección de sobrantes, habría que guardar la procedencia **antes** de sustituir las entradas. Un bit por celda (4 MiB para 33.554.432 celdas) podría indicar si se leyó aire explícito. En un solapamiento, un bloque válido debe prevalecer; una entrada omitida o una cobertura dudosa debe impedir marcar un sobrante. Un índice de aire explícito por sí solo no prueba que el autor quisiera excavar. La detección debería ser opcional, visual y compartir las 192 lecturas por ciclo. No debe cambiar materiales ni eliminar terreno.
+
+La máscara tendría que girar y reflejarse junto al plano y guardarse con una nueva versión de la guía. En guías antiguas, zonas sin cobertura conocida y copias exportadas con pérdidas se debe asumir procedencia desconocida. Antes de activarla hacen falta pruebas de regiones solapadas y negativas, recarga, aire de cueva y límites de memoria. La beta.4 mantiene el tratamiento anterior de todos los ceros.
 
 ### 3. Afinar la lista de materiales
 
