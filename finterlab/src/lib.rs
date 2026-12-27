@@ -118,8 +118,12 @@ impl State {
             Action::Status=>{
                 if let Some(g)=&self.guide {
                     let p=g.total;
-                    return format!("{} · {}/{} bloques · {} por corregir · {} sin verificar · {} fuera de altura · {}",
+                    let mut status=format!("{} · {}/{} bloques · {} por corregir · {} sin verificar · {} fuera de altura · {}",
                         g.layer_name(),p.done,p.total,p.wrong,p.unknown,g.view.clip.count-p.total,g.hint());
+                    let note=g.view.clip.cargo_notice();
+                    if !note.is_empty(){status.push_str(&format!(" · {note}"));}
+                    if g.view.clip.omitted>0 {status.push_str(&format!(" · {} entidades omitidas",g.view.clip.omitted));}
+                    return status;
                 }
                 let Some(mode)=self.mode else {return "Sin vista previa. Usa /flab all.".into()};
                 let mut s=format!("{} · {}",mode.label(),self.report.details());
