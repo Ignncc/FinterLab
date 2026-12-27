@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, 'beta/**']
-    paths: ['.github/workflows/wasm.yml', 'finterlab/**', 'ci/**']
+    paths: ['.github/workflows/wasm.yml', 'finterlab/**', 'ci/**', 'tools/verify_plans.py']
 permissions:
   contents: read
 env:
@@ -84,6 +84,10 @@ jobs:
           persist-credentials: false
       - name: Test importer, merged regions and clipped placement
         run: cargo test --manifest-path ci/plan/Cargo.toml
+      - name: Exercise Alpha, 300k blocks, round trips and corrupt files
+        run: |
+          cargo build --release --manifest-path ci/plan/Cargo.toml
+          python3 tools/verify_plans.py
       - name: Build standalone plan inspector
         run: |
           rustup target add wasm32-wasip1
