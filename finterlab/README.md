@@ -1,8 +1,13 @@
-# FinterLab 0.9.6-beta.2 · Interfaz
+# FinterLab 0.9.6-beta.3 · Interfaz e importación
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, instala solo `finterlab-0.9.6-beta.2.hmod` desde [Releases](https://github.com/Ignncc/FinterLab/releases). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+Con Horizon cerrado, instala solo `finterlab-0.9.6-beta.3.hmod` desde [Releases](https://github.com/Ignncc/FinterLab/releases). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+
+## Novedades de 0.9.6-beta.3
+
+- En un `.litematic` de varias regiones, se comprueban la paleta y la longitud de los datos de bloques antes de calcular el volumen conjunto. Una región sin paleta, con paleta vacía o con datos ausentes, cortos o excesivos se omite y se cuenta en el aviso. Un archivo NBT truncado, un plano sin contenido utilizable o regiones válidas demasiado separadas siguen dando error.
+- Si una región descartada definía un extremo del plano, al volver a importar el original pueden cambiar las dimensiones y el origen de la vista previa. Revisa la posición y `/flab status` antes de fijar o colocar. El cambio no recalcula las guías ya guardadas.
 
 ## Novedades de 0.9.6-beta.2
 

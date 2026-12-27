@@ -2,6 +2,11 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.6-beta.3 · Regiones de Litematica
+
+- Comprobación de la estructura de la paleta y de la longitud de `BlockStates` antes de reservar memoria para la vista conjunta. Las regiones incompletas descartadas dejan de desplazar las válidas o aumentar el volumen calculado.
+- Pruebas con coordenadas extremas, tamaños negativos, regiones incompletas y regiones válidas separadas por 40 millones de bloques. Se mantienen los límites de volumen. Al reimportar, revisa el origen si se omitieron regiones.
+
 ## 0.9.6-beta.2 · Guía bilingüe
 
 - HUD, pistas de construcción, estado, navegación de errores y avisos de importación en español e inglés. La elección del idioma se actualiza al recuperar los controles del mundo, abrir F8 o ejecutar un comando.
