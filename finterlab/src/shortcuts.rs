@@ -1,7 +1,7 @@
 //! Keyboard shortcuts are armed by a rendered world frame. Horizon can report
 //! a key *after* that same key dismissed a screen, including the chat screen.
 use mod_api::{ClientHost,KeyAction,KeyRegistration,KeyConflictContext,Registrar};
-use crate::{State,scene::Mode,shelf::ID};
+use crate::{State,scene::Mode,shelf::{ID,Language}};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Shortcut { Rings, Move, Place, Undo, Redo }
@@ -54,20 +54,22 @@ impl Bindings {
         format!("{}{}{}{}",if bits&2!=0{"Ctrl+"}else{""},if bits&1!=0{"Shift+"}else{""},
                 if bits&4!=0{"Alt+"}else{""},key)
     }
-    pub fn warning(&self)->Option<String>{
+    pub fn warning(&self,lang:Language)->Option<String>{
         for (i,(key,bits)) in self.0.iter().enumerate(){
             if key=="key.keyboard.f8" && *bits==0 {
-                return Some("F8 abre la biblioteca · Cambia el atajo en Controles".into());
+                return Some(lang.text("F8 abre la biblioteca · Cambia el atajo en Controles",
+                    "F8 opens the library · Change the key in Controls").into());
             }
             if key.starts_with("key.keyboard.") && key!="key.keyboard.unknown" &&
                 self.resolve(key,*bits).is_none() {
-                return Some(format!("{} repetido · Revisa Controles → FinterLab",self.label(i)));
+                return Some(format!("{} {}",self.label(i),lang.text("repetido · Revisa Controles → FinterLab",
+                    "conflict · Check Controls → FinterLab")));
             }
         }
         None
     }
     pub fn hints(&self)->String {
-        self.warning().unwrap_or_else(||format!("{} Anillos   ·   {} Mover   ·   {} Colocar",
+        self.warning(Language::Spanish).unwrap_or_else(||format!("{} Anillos   ·   {} Mover   ·   {} Colocar",
             self.label(0),self.label(1),self.label(2)))
     }
 }
@@ -188,18 +190,18 @@ mod tests {
     #[test]
     fn warnings_respect_modifiers_unbound_keys_and_keypad_aliases(){
         let mut k=keys().bindings.unwrap();
-        assert!(k.warning().is_none());
+        assert!(k.warning(Language::Spanish).is_none());
         k.0[0]=("key.keyboard.keypad.enter".into(),2);
-        assert!(k.warning().is_none());
+        assert!(k.warning(Language::English).is_none());
         k.0[0].1=0;
-        assert!(k.warning().unwrap().contains("Num Enter"));
+        assert!(k.warning(Language::English).unwrap().contains("Num Enter conflict"));
         assert_eq!(k.resolve("key.keyboard.enter",0),Some(Shortcut::Place));
         assert_eq!(k.resolve("key.keyboard.keypad.enter",0),None);
         k.0[0]=("key.keyboard.f8".into(),0);
-        assert!(k.warning().unwrap().contains("F8"));
+        assert!(k.warning(Language::Spanish).unwrap().contains("F8"));
         k.0[0]=("key.keyboard.unknown".into(),0);
         k.0[1]=k.0[0].clone();
-        assert!(k.warning().is_none());
+        assert!(k.warning(Language::Spanish).is_none());
     }
 
     #[test]

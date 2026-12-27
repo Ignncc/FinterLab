@@ -1,7 +1,7 @@
 //! Compact two-pane layout in scaled GUI pixels. Register the actual painted
 //! rectangles as mouse targets so resizing and text truncation never move a hit.
 use mod_api::{DrawContext,SceneView};
-use crate::shelf::{inside,Click,Kind,Panel,Rect,Sample,ROOT};
+use crate::shelf::{inside,Click,Kind,Language,Panel,Rect,Sample,ROOT};
 use Click::*;
 
 const PAPER:u32=0xfff6f4ff;
@@ -18,6 +18,7 @@ const ACTIVE:u32=0xff46386b;
 
 struct Ui<'a> {
     d:&'a mut dyn DrawContext,
+    lang:Language,
     mouse:[f32;2],
     targets:Vec<(Rect,Click)>,
 }
@@ -100,15 +101,15 @@ impl Ui<'_> {
         // Unlike fill and hit testing, draw_scene accepts opposite corners.
         let bounds=[model[0],model[1],model[0]+model[2],model[1]+model[3]];
         if self.d.draw_scene(bounds,&file.model,camera(clip.span,angle,model)).is_err() {
-            self.label("Sin miniatura",model,MUTED,true);
+            self.label(self.lang.text("Sin miniatura","No preview"),model,MUTED,true);
         }
         self.targets.push((model,Model));
         self.button([ax+1.,ay+(ah-18.)/2.,14.,18.],"<",View(-1),TILE);
         self.button([ax+aw-15.,ay+(ah-18.)/2.,14.,18.],">",View(1),TILE);
         let [a,b,c]=clip.span;
-        let count=if w<155. {format!("{} bl.",clip.count)}else{format!("{} bloques",clip.count)};
+        let count=if w<155. {format!("{} bl.",clip.count)}else{format!("{} {}",clip.count,self.lang.text("bloques","blocks"))};
         if !clip.actors.is_empty() || clip.omitted>0 {
-            self.label(&format!("{} ent. · {} omitidas",clip.actors.len(),clip.omitted),[ax,ay+2.,aw,12.],LILAC,true);
+            self.label(&format!("{} ent. · {} {}",clip.actors.len(),clip.omitted,self.lang.text("omitidas","skipped")),[ax,ay+2.,aw,12.],LILAC,true);
         }
         self.label(&format!("{a}×{b}×{c}  ·  {count}"),[x,y+h-17.,w,17.],LILAC,true);
     }
@@ -123,8 +124,9 @@ impl Ui<'_> {
                  icon:&mut impl FnMut(&str,&mut dyn DrawContext,[f32;2],f32)->bool)->usize {
         const ROW:f32=21.;
         let (supplies,_)=p.material_rows();
-        self.field([x,y,w-92.,17.],&p.mat_query,"Buscar material...",MatSearch,p.focus);
-        self.button([x+w-89.,y,89.,17.],"Solo faltantes",MatMissing,if p.mat_missing{ACTIVE}else{TILE});
+        let tr=|es,en|p.lang.text(es,en);
+        self.field([x,y,w-92.,17.],&p.mat_query,tr("Buscar material...","Find material..."),MatSearch,p.focus);
+        self.button([x+w-89.,y,89.,17.],tr("Solo faltantes","Missing only"),MatMissing,if p.mat_missing{ACTIVE}else{TILE});
         let (y,h)=(y+20.,h-20.);
         let rows=(((h-40.)/ROW).floor() as usize).max(1);
         let total=p.material_count();
@@ -133,7 +135,7 @@ impl Ui<'_> {
         let name_width=w-3.*step;
         self.fill([x,y,w,16.],ACTIVE);
         self.label("Material",[x+5.,y,name_width-7.,16.],PAPER,false);
-        for (i,title) in ["Por usar","Llevas","Faltan"].into_iter().enumerate(){
+        for (i,title) in [tr("Por usar","Need"),tr("Llevas","Have"),tr("Faltan","Missing")].into_iter().enumerate(){
             self.label(title,[x+name_width+i as f32*step,y,step,16.],PAPER,true);
         }
         for (i,j) in (offset..total).take(rows).enumerate() {
@@ -157,9 +159,9 @@ impl Ui<'_> {
             }
         }
         if total==0 {
-            let text=if supplies.is_empty() {"Sin materiales adicionales"}
-                else if p.mat_missing && supplies.iter().all(|r|r.have.is_none()) {"Inventario no disponible"}
-                else {"Sin coincidencias"};
+            let text=if supplies.is_empty() {tr("Sin materiales adicionales","No additional materials")}
+                else if p.mat_missing && supplies.first().is_some_and(|r|r.have.is_none()) {tr("Inventario no disponible","Inventory unavailable")}
+                else {tr("Sin coincidencias","No matches")};
             self.label(text,[x,y+18.,w,h-40.],MUTED,true);
         }
         let by=y+h-17.;
@@ -167,24 +169,25 @@ impl Ui<'_> {
         if offset+rows<total{self.button([x+w-24.,by,24.,17.],">",MatNext,TILE);}
         let end=(offset+rows).min(total);
         let start=(offset+1).min(end);
-        self.label(&format!("{start}–{end} de {total}"),[x+24.,by,w-48.,17.],MUTED,true);
+        self.label(&format!("{start}–{end} {} {total}",tr("de","of")),[x+24.,by,w-48.,17.],MUTED,true);
         rows
     }
     fn listing(&mut self,p:&Panel,[x,y,w,h]:Rect)->(usize,usize) {
         let matches=p.matches();
+        let tr=|es,en|p.lang.text(es,en);
         let rows=(((h-59.)/20.).floor() as usize).max(1);
         let pages=matches.len().div_ceil(rows).max(1);
         let offset=(p.offset/rows).min(pages-1)*rows;
         let extra=if p.query.is_empty(){0.}else{19.};
-        self.field([x,y,w-extra,17.],&p.query,"Buscar plano...",Search,p.focus);
+        self.field([x,y,w-extra,17.],&p.query,tr("Buscar plano...","Find plan..."),Search,p.focus);
         if extra>0. {self.button([x+w-17.,y,17.,17.],"×",Reset,TILE);}
         let step=((w-4.)/3.).floor();
-        for (i,(caption,kind)) in [("Todos",None),("Schem",Some(Kind::Schem)),("Lite",Some(Kind::Lite))].into_iter().enumerate(){
+        for (i,(caption,kind)) in [(tr("Todos","All"),None),("Schem",Some(Kind::Schem)),("Lite",Some(Kind::Lite))].into_iter().enumerate(){
             self.button([x+i as f32*(step+2.),y+20.,step,15.],caption,Filter(kind),
                 if p.filter==kind {ACTIVE}else{TILE});
         }
         if matches.is_empty() {
-            self.label(if p.entries.is_empty(){"Carpeta vacía"}else{"Sin resultados"},
+            self.label(if p.entries.is_empty(){tr("Carpeta vacía","Empty folder")}else{tr("Sin resultados","No results")},
                 [x,y+38.,w,h-58.],MUTED,true);
         }
         for (row,&index) in matches.iter().skip(offset).take(rows).enumerate() {
@@ -221,11 +224,12 @@ impl Ui<'_> {
 pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
              mut icon:impl FnMut(&str,&mut dyn DrawContext,[f32;2],f32)->bool)->(Vec<(Rect,Click)>,usize,usize) {
     let [sw,sh]=d.size();
-    let mut u=Ui{d,mouse,targets:Vec::new()};
+    let tr=|es,en|p.lang.text(es,en);
+    let mut u=Ui{d,mouse,lang:p.lang,targets:Vec::new()};
     u.fill([0.,0.,sw,sh],0x75050915);
     if sw<292. || sh<204. {
-        u.label("Reduce la escala de la interfaz.",[0.,sh/2.-13.,sw,14.],PAPER,true);
-        u.label("Esc para salir",[0.,sh/2.+3.,sw,14.],LILAC,true);
+        u.label(tr("Reduce la escala de la interfaz.","Reduce the GUI scale."),[0.,sh/2.-13.,sw,14.],PAPER,true);
+        u.label(tr("Esc para salir","Esc to exit"),[0.,sh/2.+3.,sw,14.],LILAC,true);
         return (vec![],1,0);
     }
     let w=(sw-12.).min(504.).floor();
@@ -240,8 +244,8 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     u.cube(x+14.,y+7.,7.);
     u.text("FinterLab",x+27.,y+11.,PAPER);
     if w>=350. {u.text(env!("CARGO_PKG_VERSION"),x+83.,y+11.,MUTED);}
-    u.button([right-180.,y+6.,74.,18.],"Biblioteca",Files,if p.active{TILE}else{ACTIVE});
-    u.button([right-103.,y+6.,73.,18.],"Plano actual",Active,if p.active{ACTIVE}else{TILE});
+    u.button([right-180.,y+6.,74.,18.],tr("Biblioteca","Library"),Files,if p.active{TILE}else{ACTIVE});
+    u.button([right-103.,y+6.,73.,18.],tr("Plano actual","Active plan"),Active,if p.active{ACTIVE}else{TILE});
     u.button([right-24.,y+6.,18.,18.],"×",Close,TILE);
 
     let mut rows=p.rows;
@@ -256,104 +260,105 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     let hint;
     if p.materials {
         if let Some(layer)=&p.layer_supplies {
-            u.label("Materiales",[left,y+33.,w-210.,17.],LILAC,false);
-            u.button([right-197.,y+33.,54.,17.],"Plano",MatScope(false),if p.mat_layer{TILE}else{ACTIVE});
+            u.label(tr("Materiales","Materials"),[left,y+33.,w-210.,17.],LILAC,false);
+            u.button([right-197.,y+33.,54.,17.],tr("Plano","Plan"),MatScope(false),if p.mat_layer{TILE}else{ACTIVE});
             u.button([right-139.,y+33.,70.,17.],&format!("Y {}",layer.y),MatScope(true),if p.mat_layer{ACTIVE}else{TILE});
-            u.button([right-65.,y+33.,56.,17.],"Volver",Active,TILE);
+            u.button([right-65.,y+33.,56.,17.],tr("Volver","Back"),Active,TILE);
         } else {
-            u.label("Materiales del plano",[left,y+33.,w-102.,17.],LILAC,false);
-            u.button([right-91.,y+33.,82.,17.],"Volver",Active,TILE);
+            u.label(tr("Materiales del plano","Plan materials"),[left,y+33.,w-102.,17.],LILAC,false);
+            u.button([right-91.,y+33.,82.,17.],tr("Volver","Back"),Active,TILE);
         }
         rows=u.materials(p,[left,top,w-18.,body],&mut icon);
         let (_,unknown)=p.material_rows();
-        hint=if unknown>0 {format!("Estimación · {unknown} bloques sin verificar. Acércate al plano.")}
-            else {"Estimación · Inventario principal al abrir F8.".into()};
+        hint=if unknown>0 {format!("{unknown} {}",tr("bloques sin verificar. Acércate al plano.","unchecked blocks. Move closer to the plan."))}
+            else {tr("Estimación · Inventario principal al abrir F8.","Estimate · Main inventory when F8 opened.").into()};
     } else if p.confirm {
         u.targets.retain(|&(_,a)|a==Close);
         let mid=y+(h+24.)*0.5;
         u.cube(x+w*0.5,mid-55.,11.);
-        u.label("¿Colocar bloques reales?",[left,mid-24.,w-18.,15.],PAPER,true);
+        u.label(tr("¿Colocar bloques reales?","Place real blocks?"),[left,mid-24.,w-18.,15.],PAPER,true);
         if let Some(pose)=p.live {
             let [a,b,c]=pose.min;
-            u.label(&format!("Origen  {a}  {b}  {c}"),[left,mid-6.,w-18.,14.],LILAC,true);
+            u.label(&format!("{}  {a}  {b}  {c}",tr("Origen","Origin")),[left,mid-6.,w-18.,14.],LILAC,true);
         }
-        u.label(if p.overlay {"Reemplaza bloques y protege contenedores."} else {"Los obstáculos detienen la operación."},[left,mid+8.,w-18.,14.],MUTED,true);
-        u.button([x+w/2.-102.,mid+28.,99.,21.],"Cancelar",Cancel,TILE);
-        u.button([x+w/2.+3.,mid+28.,99.,21.],"Confirmar",Confirm,PURPLE);
-        hint="Esc para cancelar".to_string();
+        u.label(if p.overlay {tr("Reemplaza bloques y protege contenedores.","Replace blocks and protect containers.")} else {tr("Los obstáculos detienen la operación.","Obstacles stop placement.")},[left,mid+8.,w-18.,14.],MUTED,true);
+        u.button([x+w/2.-102.,mid+28.,99.,21.],tr("Cancelar","Cancel"),Cancel,TILE);
+        u.button([x+w/2.+3.,mid+28.,99.,21.],tr("Confirmar","Confirm"),Confirm,PURPLE);
+        hint=tr("Esc para cancelar","Esc to cancel").to_string();
     } else if !p.active {
         let back=if p.folder.is_empty(){0.}else{22.};
         if back>0. {u.button([left,y+33.,19.,17.],"<",Parent,TILE);}
-        let folder=if p.folder.is_empty(){"Mis planos"}else{p.folder.rsplit('/').next().unwrap_or("Mis planos")};
+        let folder=if p.folder.is_empty(){tr("Mis planos","My plans")}else{p.folder.rsplit('/').next().unwrap_or(&p.folder)};
         u.label(folder,[left+back,y+33.,w-228.-back,17.],PAPER,false);
-        u.button([right-208.,y+33.,47.,17.],p.order.label(),Sort,TILE);
-        u.button([right-158.,y+33.,81.,17.],"Abrir carpeta",OpenFolder,TILE);
-        u.button([right-74.,y+33.,65.,17.],"Actualizar",Refresh,TILE);
+        u.button([right-208.,y+33.,47.,17.],p.order.label(p.lang),Sort,TILE);
+        u.button([right-158.,y+33.,81.,17.],tr("Abrir carpeta","Open folder"),OpenFolder,TILE);
+        u.button([right-74.,y+33.,65.,17.],tr("Actualizar","Refresh"),Refresh,TILE);
         (rows,offset)=u.listing(p,[left,top,lw,body]);
         if let Some(sample)=&p.selected {
             u.sample([rx,top,rw,body-23.],sample,p.angle);
-            u.button([rx,bottom-20.,rw,20.],"Ver en mundo",Show,PURPLE);
+            u.button([rx,bottom-20.,rw,20.],tr("Ver en mundo","Show in world"),Show,PURPLE);
         } else {
-            u.placeholder([rx,top,rw,body],"Elige un plano",".schem / .schematic / .litematic");
+            u.placeholder([rx,top,rw,body],tr("Elige un plano","Choose a plan"),".schem / .schematic / .litematic");
         }
         hint=if inside([right-208.,y+33.,47.,17.],mouse) {
-            "Orden: A–Z, mayor tamaño, menor tamaño o tipo.".into()
+            tr("Orden: A–Z, mayor tamaño, menor tamaño o tipo.","Sort: A–Z, largest, smallest or type.").into()
         }else{format!("{ROOT}{}",p.folder)};
     } else {
         let location=if let Some(s)=&p.progress {s.clone()}else if let Some(pose)=p.live {
-            let [a,b,c]=pose.min;format!("Origen  {a}  {b}  {c}")
-        } else {"Portapapeles".to_string()};
+            let [a,b,c]=pose.min;format!("{}  {a}  {b}  {c}",tr("Origen","Origin"))
+        } else {tr("Portapapeles","Clipboard").to_string()};
         u.label(&location,[left,y+33.,w-143.,17.],MUTED,false);
         if p.survival {
-            if p.progress.is_some(){u.button([right-128.,y+33.,119.,17.],"Materiales",Materials,PURPLE);}
-            else {u.label("Supervivencia",[right-128.,y+33.,119.,17.],GREEN,true);}
+            if p.progress.is_some(){u.button([right-128.,y+33.,119.,17.],tr("Materiales","Materials"),Materials,PURPLE);}
+            else {u.label(tr("Supervivencia","Survival"),[right-128.,y+33.,119.,17.],GREEN,true);}
         } else {
-            u.button([right-128.,y+33.,58.,17.],"Deshacer",Undo,TILE);
-            u.button([right-67.,y+33.,58.,17.],"Rehacer",Redo,TILE);
+            u.button([right-128.,y+33.,58.,17.],tr("Deshacer","Undo"),Undo,TILE);
+            u.button([right-67.,y+33.,58.,17.],tr("Rehacer","Redo"),Redo,TILE);
         }
         if let Some(sample)=&p.current {
             u.sample([left,top,lw,body-23.],sample,p.angle);
-            u.field([left,bottom-19.,lw-52.,19.],&p.filename,"Nombre...",Name,p.focus);
-            u.button([left+lw-50.,bottom-19.,50.,19.],"Guardar",Save,TILE);
+            u.field([left,bottom-19.,lw-52.,19.],&p.filename,tr("Nombre...","Name..."),Name,p.focus);
+            u.button([left+lw-50.,bottom-19.,50.,19.],tr("Guardar","Save"),Save,TILE);
         } else {
-            u.placeholder([left,top,lw,body],"Sin copia activa","Usa /flab copy");
+            u.placeholder([left,top,lw,body],tr("Sin copia activa","Empty clipboard"),tr("Usa /flab copy","Use /flab copy"));
         }
         if p.live.is_some() {
             let bw=((rw-4.)/2.).floor();
             let bh=if p.survival && p.progress.is_some() {((body-21.)/6.).floor().min(29.)}
                 else {((body-17.)/5.).floor().min(29.)};
             let step=bh+4.;
-            for (i,(name,action)) in [("Mover",Move),("Anillos",Rings),("Girar 90°",Rotate),("Espejo X",Flip)].into_iter().enumerate() {
+            for (i,(name,action)) in [(tr("Mover","Move"),Move),(tr("Anillos","Rings"),Rings),
+                (tr("Girar 90°","Turn 90°"),Rotate),(tr("Espejo X","Mirror X"),Flip)].into_iter().enumerate() {
                 u.button([rx+(i%2) as f32*(bw+4.),top+(i/2) as f32*step,bw,bh],name,action,TILE);
             }
             if p.survival {
                 if p.progress.is_some() {
-                    u.button([rx,top+2.*step,bw,bh],"Bajar",Layer(-1),TILE);
-                    u.button([rx+bw+4.,top+2.*step,bw,bh],"Subir",Layer(1),TILE);
-                    u.button([rx,top+3.*step,rw,bh],"Todas las capas",Layer(0),ACTIVE);
+                    u.button([rx,top+2.*step,bw,bh],tr("Bajar","Down"),Layer(-1),TILE);
+                    u.button([rx+bw+4.,top+2.*step,bw,bh],tr("Subir","Up"),Layer(1),TILE);
+                    u.button([rx,top+3.*step,rw,bh],tr("Todas las capas","All layers"),Layer(0),ACTIVE);
                     u.button([rx,top+4.*step,bw,bh],"< Error",Navigate(-1),TILE);
                     u.button([rx+bw+4.,top+4.*step,bw,bh],"Error >",Navigate(1),TILE);
                 } else {
-                    u.label("Construye a mano",[rx,top+2.*step,rw,bh],GREEN,true);
-                    u.button([rx,top+3.*step,rw,bh],"Fijar guía",Guide,PURPLE);
+                    u.label(tr("Construye a mano","Build by hand"),[rx,top+2.*step,rw,bh],GREEN,true);
+                    u.button([rx,top+3.*step,rw,bh],tr("Fijar guía","Pin guide"),Guide,PURPLE);
                 }
-                u.button([rx,bottom-bh,rw,bh],"Ocultar",Hide,TILE);
+                u.button([rx,bottom-bh,rw,bh],tr("Ocultar","Hide"),Hide,TILE);
             } else {
-                u.button([rx,top+2.*step,bw,bh],"Comprobar",Check,TILE);
-                u.button([rx+bw+4.,top+2.*step,bw,bh],"Ocultar",Hide,TILE);
-                u.button([rx,top+3.*step,rw,bh],if p.overlay {"Superponer · Sí"} else {"Superponer · No"},Overlay,if p.overlay {ACTIVE}else{TILE});
-                u.button([rx,bottom-bh,rw,bh],"Colocar...",Place,PURPLE);
+                u.button([rx,top+2.*step,bw,bh],tr("Comprobar","Check"),Check,TILE);
+                u.button([rx+bw+4.,top+2.*step,bw,bh],tr("Ocultar","Hide"),Hide,TILE);
+                u.button([rx,top+3.*step,rw,bh],if p.overlay {tr("Superponer · Sí","Overlay · On")} else {tr("Superponer · No","Overlay · Off")},Overlay,if p.overlay {ACTIVE}else{TILE});
+                u.button([rx,bottom-bh,rw,bh],tr("Colocar...","Place..."),Place,PURPLE);
             }
         } else if p.current.is_some() {
-            u.button([rx,top,rw,21.],"Volver a mostrar",Paste,PURPLE);
+            u.button([rx,top,rw,21.],tr("Volver a mostrar","Show again"),Paste,PURPLE);
         } else {
-            u.button([rx,top,rw,21.],"Buscar un plano",Files,PURPLE);
+            u.button([rx,top,rw,21.],tr("Buscar un plano","Find a plan"),Files,PURPLE);
         }
-        hint=if p.focus==Some(Name) {format!("Guardar en {ROOT}{}",p.folder)}
-             else if p.survival && p.progress.is_some() {"Error en dorado · /flab error auto vuelve al más cercano.".into()}
-             else if p.survival {"Fija la guía para consultar materiales y progreso.".into()}
-             else if p.overlay {"Se reemplazan bloques. El aire deja el mundo intacto.".into()}
-             else {"< y > giran la miniatura. Girar 90° cambia el plano.".into()};
+        hint=if p.focus==Some(Name) {format!("{} {ROOT}{}",tr("Guardar en","Save to"),p.folder)}
+             else if p.survival && p.progress.is_some() {tr("Error en dorado · /flab error auto vuelve al más cercano.","Gold outline · /flab error auto selects the nearest error.").into()}
+             else if p.survival {tr("Fija la guía para consultar materiales y progreso.","Pin the guide for materials and progress.").into()}
+             else if p.overlay {tr("Se reemplazan bloques. El aire deja el mundo intacto.","Blocks are replaced. Air leaves the world intact.").into()}
+             else {tr("< y > giran la miniatura. Girar 90° cambia el plano.","< and > rotate the preview. Turn 90° changes the plan.").into()};
     }
     u.fill([x,y+h-19.,w,19.],0xff101320);
     let (msg,tint)=if let Some((s,err))=&p.notice {(s.as_str(),if *err{GOLD}else{GREEN})}
@@ -482,7 +487,9 @@ mod tests {
         p.entries=Arc::new((0..90).map(|_|Entry{name:name.clone(),kind:Kind::Lite,bytes:135}).collect());
         p.filter_files();
         p.selected=p.current.clone();
-        for size in [[292.,204.],[320.,240.],[427.,240.],[480.,270.],[640.,360.],[960.,540.]] {
+        for lang in [Language::Spanish,Language::English] {
+          p.lang=lang;
+          for size in [[292.,204.],[320.,240.],[427.,240.],[480.,270.],[640.,360.],[960.,540.]] {
             let mut d=TestDraw(size,0);
             for (active,confirm,expected) in [(false,false,Show),(true,false,Place),(true,true,Confirm),(true,false,Navigate(1))] {
                 p.active=active;p.confirm=confirm;
@@ -504,6 +511,7 @@ mod tests {
                 }
             }
             assert_eq!(d.1,3);
+          }
         }
     }
 

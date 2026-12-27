@@ -7,14 +7,29 @@ pub const ID:&str="finterlab";
 pub const ROOT:&str="horizon-mod-data/finterlab/";
 pub type Rect=[f32;4];
 
+#[derive(Clone,Copy,Default,Debug,PartialEq,Eq)]
+pub enum Language { #[default] Spanish, English }
+impl Language {
+    pub fn from_code(code:Option<&str>)->Self {
+        match code.and_then(|s|s.split(['_','-']).next()) {
+            Some(id) if id.eq_ignore_ascii_case("en")=>Self::English,
+            _=>Self::Spanish,
+        }
+    }
+    pub fn text(self,es:&'static str,en:&'static str)->&'static str {
+        if self==Self::English {en}else{es}
+    }
+}
+
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord)]
 pub enum Kind { Folder,Schem,Lite }
 
 #[derive(Clone,Copy,Default,Debug,PartialEq,Eq)]
 pub enum Order { #[default] Name, Largest, Smallest, Format }
 impl Order {
-    pub fn label(self)->&'static str {
-        match self {Self::Name=>"A–Z",Self::Largest=>"Mayor",Self::Smallest=>"Menor",Self::Format=>"Tipo"}
+    pub fn label(self,lang:Language)->&'static str {
+        match self {Self::Name=>"A–Z",Self::Largest=>lang.text("Mayor","Largest"),
+            Self::Smallest=>lang.text("Menor","Smallest"),Self::Format=>lang.text("Tipo","Type")}
     }
     fn next(self)->Self {
         match self {Self::Name=>Self::Largest,Self::Largest=>Self::Smallest,
@@ -120,6 +135,7 @@ pub struct LayerSupplies {
 
 #[derive(Default,Clone)]
 pub struct Panel {
+    pub lang:Language,
     pub survival:bool,
     pub materials:bool,
     pub mat_layer:bool,
@@ -330,7 +346,8 @@ impl Panel {
 
 impl FinterLab {
     fn snapshot(&self,host:&dyn ClientHost,ui:&mut Panel)->Result<(),String> {
-        ui.key_warning=crate::shortcuts::Bindings::read(host).warning().map(Arc::from);
+        ui.lang=Language::from_code(host.client_session().client_language().as_deref());
+        ui.key_warning=crate::shortcuts::Bindings::read(host).warning(ui.lang).map(Arc::from);
         let in_survival=crate::guide::mode(host)==Some(mod_api::GameMode::Survival);
         let inventory=if in_survival {crate::guide::inventory(host)}else{None};
         let (copy,name,p,serial,oriented)={
@@ -338,7 +355,8 @@ impl FinterLab {
             ui.survival=in_survival;
             ui.overlay=state.overlay();
             let oriented=state.guide.as_ref().map(|g|{
-                ui.progress=Some(format!("{} · {}/{}",g.layer_name(),g.total.done,g.total.total));
+                let label=if g.view.layer.is_none(){ui.lang.text("Todas","All").to_owned()}else{g.layer_name()};
+                ui.progress=Some(format!("{label} · {}/{}",g.total.done,g.total.total));
                 ui.supplies=Arc::new(g.materials(inventory.as_ref()));
                 ui.unverified=g.total.unknown;
                 ui.layer_supplies=g.view.layer.and_then(|y|{
@@ -356,7 +374,7 @@ impl FinterLab {
         ui.serial=serial;
         ui.current=None;
         if let Some(clip)=oriented {
-            let name=if copy.is_none() {"Arco de prueba".to_owned()}else{name};
+            let name=if copy.is_none() {ui.lang.text("Arco de prueba","Test arch").to_owned()}else{name};
             ui.current=Some(Sample::from_clip(host,name,clip)?);
         } else if let Some(clip)=copy {
             let p=p.unwrap_or_else(||Pose::new([0;3],0,false).unwrap());
@@ -555,6 +573,15 @@ mod tests {
         assert_eq!(p.matches(),vec![3]);
         p.key("key.keyboard.enter");
         assert_eq!(p.pending,Some(Click::Select(3)));
+    }
+    #[test]
+    fn library_language_follows_applied_english_locales_and_defaults_to_spanish(){
+        for code in ["en_US","EN-gb","en"]{
+            assert_eq!(Order::Format.label(Language::from_code(Some(code))),"Type");
+        }
+        for code in [None,Some("es_cl"),Some("fr_fr"),Some("english")]{
+            assert_eq!(Order::Format.label(Language::from_code(code)),"Tipo");
+        }
     }
     #[test]
     fn ordering_is_stable_across_search_pages_and_clicks(){
