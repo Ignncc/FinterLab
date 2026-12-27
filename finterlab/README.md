@@ -1,14 +1,20 @@
-# FinterLab 0.9.6-beta.1 · Interfaz
+# FinterLab 0.9.6-beta.2 · Interfaz
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, instala solo `finterlab-0.9.6-beta.1.hmod` desde [Releases](https://github.com/Ignncc/FinterLab/releases). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+Con Horizon cerrado, instala solo `finterlab-0.9.6-beta.2.hmod` desde [Releases](https://github.com/Ignncc/FinterLab/releases). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+
+## Novedades de 0.9.6-beta.2
+
+- La barra superior (HUD), las pistas de construcción, los avisos de importación y los comandos de guía, capas, errores y estado siguen el idioma aplicado de Horizon. El inglés se usa para `en`, `en_US` y otras variantes inglesas. El resto usa español. Los identificadores de bloques se conservan. Parte del chat, la ayuda general, las etiquetas de Controles y algunos errores técnicos siguen en español.
+- Al volver al mundo, la barra recoge la tecla configurada para **Mover**. En la guía, el recuento de errores se muestra como texto y las coordenadas tienen prioridad al recortar una pista. Si ni siquiera caben las tres coordenadas, consulta `/flab status`.
+- [Plano de práctica de 23 bloques](https://github.com/Ignncc/FinterLab/releases/download/v0.9.6-beta.1/FinterLab-prueba-23.schem): guárdalo en `horizon-mod-data/finterlab/` y ábrelo en supervivencia. Sin girar el plano, deja vertical el tronco horizontal y coloca solo una vela roja. Si el resto está terminado, espera 21/23, dos errores y dos velas pendientes. Corrige el eje del tronco a X y añade las dos velas para llegar a 23/23.
 
 ## Novedades de 0.9.6-beta.1
 
 - **F8 → Biblioteca → A–Z** alterna entre nombre, mayor tamaño, menor tamaño y tipo. Las carpetas van primero. El tamaño corresponde al archivo en disco. La selección sigue al archivo cuando cambias el orden. El filtro y el orden se calculan al cambiar la lista o escribir, sin repetir la búsqueda por fotograma.
 - Si dos acciones de FinterLab comparten un atajo, aparece un aviso en F8. Cambia la asignación en **Opciones → Controles → FinterLab**. La comprobación incluye el Enter numérico alternativo y F8 reservado. No detecta conflictos con otros mods.
-- Al abrir F8 se consulta el idioma aplicado en Horizon. Las pestañas, los controles de materiales y la confirmación de colocación aparecen en inglés si el juego está en inglés y en español en los demás idiomas. El HUD, el chat y varios avisos siguen en español.
+- Al abrir F8 se consulta el idioma aplicado en Horizon. Las pestañas, los controles de materiales y la confirmación de colocación aparecen en inglés si el juego está en inglés y en español en los demás idiomas.
 
 ## Novedades de 0.9.5-beta.1
 

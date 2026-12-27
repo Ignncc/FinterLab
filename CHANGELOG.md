@@ -2,6 +2,12 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.6-beta.2 · Guía bilingüe
+
+- HUD, pistas de construcción, estado, navegación de errores y avisos de importación en español e inglés. La elección del idioma se actualiza al recuperar los controles del mundo, abrir F8 o ejecutar un comando.
+- El HUD refleja el atajo de movimiento, nombra los errores y conserva las coordenadas completas al acortar las pistas si caben. Se reducen las mediciones de texto en líneas largas.
+- Ejercicio reproducible de 23 bloques y pruebas de cambio de idioma, teclas reasignadas y recorte de texto Unicode. Pendiente de verificación visual en Horizon.
+
 ## 0.9.6-beta.1 · Interfaz
 
 - Orden por nombre, tamaño o formato. Índice de resultados reutilizable entre fotogramas y selección conservada al reordenar.

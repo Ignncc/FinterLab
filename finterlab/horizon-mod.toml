@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.9.6-beta.1"
-description = "Interfaz · Orden de la biblioteca, avisos de atajos y controles F8 en español e inglés."
+version = "0.9.6-beta.2"
+description = "Interfaz · HUD y guía en español e inglés, atajos personalizados y coordenadas en pantallas estrechas."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"
