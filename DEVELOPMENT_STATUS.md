@@ -63,13 +63,16 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   movimiento. Última tarea antes de empaquetar: comprobar ocho ciclos de
   importación, caché, borrado y liberación del estado al descargar el mundo.
 
-## Pendiente de validación
+## Candidata para Actions
 
-Revisar contrato de Horizon (instancias por vista, profundidad, cámara y
-materiales), probar caché y casos límite de Survival, comparar lados 8/16/32,
-ajustar metadata y documentación, enviar rama a Actions y comprobar ambos
-trabajos. Publicar únicamente como prerelease con el `.hmod` auditado de Actions.
-No hay pruebas dentro del juego ni medidas de GPU/FPS en este entorno.
+- `07a02b2`: cacheado diferido y prueba de ocho ciclos correcta. Actualizados
+  ambos README, CHANGELOG, `Cargo.toml`, `Cargo.lock` y `horizon-mod.toml`.
+  `show_setting_when_choice` condiciona también la opacidad en Opciones → Mods.
+- **170 pruebas de biblioteca correctas en Codespaces** con el SDK fijado.
+  El banco CPU terminó correctamente. `git diff --check` limpio.
+- Pendiente: comprobar los dos trabajos de Actions, auditar el artefacto
+  descargado, guardar métricas y publicar únicamente como prerelease.
+  No hay pruebas dentro del juego ni medidas de GPU/FPS en este entorno.
 
 ## Reanudar
 

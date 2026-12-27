@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.9.6-beta.4"
-description = "Guía bilingüe de construcción con atajo configurable para mostrar todas las capas."
+version = "0.9.7-beta.1"
+description = "Guía bilingüe de construcción con vista sólida, holograma y renderizado por secciones."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

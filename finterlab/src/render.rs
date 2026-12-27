@@ -48,6 +48,7 @@ impl Settings {
             SettingSpec::toggle("frustum_culling","setting.finterlab.frustum",true),
             SettingSpec::range("ghost_strength","setting.finterlab.ghost_strength",25.,150.,5.,100.),
         ] {let _=r.register_setting(spec);}
+        let _=r.show_setting_when_choice("ghost_strength","render_mode",mod_api::SettingValue::Choice(1));
     }
     pub fn read(host:&dyn mod_api::ClientHost)->Self {
         Self{

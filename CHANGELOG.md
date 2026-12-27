@@ -2,6 +2,14 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.7-beta.1 — Rendering & Performance Update
+
+- Vista sólida inicial y alternativa holográfica. Ajustes persistentes en F8 en español e inglés; controles independientes de caras internas, recorte por cámara e intensidad del holograma.
+- Caché de superficies por secciones de 16³, creación progresiva según la cámara, máscaras locales y preservación de formas parciales. Se reutilizan las superficies al trasladar o girar el plano si la clasificación de materiales se conserva.
+- Lotes por modelo, reutilización de buffers y de entregas idénticas. El diagnóstico muestra instancias, lotes, lados enmascarados y secciones.
+- Guía de supervivencia: cambios locales en la celda y sus vecinos, caché separada para la capa activa y contorno dorado para el error actual en sólido. Se conservan Inicio, el botón Todas las capas y los controles de edición en creativo.
+- [Verificaciones, límites de la Nightly c666da0 y pruebas manuales](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.7-beta.1).
+
 ## 0.9.6-beta.4 · Todas las capas
 
 - Inicio configurable para volver a la guía completa en supervivencia. El botón existente de F8 y el HUD reflejan la tecla. Los conflictos registrados desactivan el atajo y muestran un aviso.

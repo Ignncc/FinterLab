@@ -1,8 +1,16 @@
-# FinterLab 0.9.6-beta.4 · Todas las capas
+# FinterLab 0.9.7-beta.1 — Rendering & Performance Update
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, instala solo `finterlab-0.9.6-beta.4.hmod` desde [Releases](https://github.com/Ignncc/FinterLab/releases). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+Con Horizon cerrado, instala solo [finterlab-0.9.7-beta.1.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.7-beta.1/finterlab-0.9.7-beta.1.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+
+## Novedades de 0.9.7-beta.1
+
+- **F8 → Render 3D** (o **3D** en pantallas pequeñas) guarda el modo, la eliminación de caras internas y el recorte por cámara. Los dos recortes vienen activos. **Sólido** es el modo inicial: los modelos conservan el alfa de sus materiales. **Holograma** permite ajustar la opacidad relativa entre 25 y 150 %. Para ver mejor el mundo detrás del plano, prueba Holograma o una sola capa.
+- En la vista libre, `/flab solid` y `/flab ghost` fuerzan temporalmente el modo sin controles. `/flab all` recupera la preferencia guardada y las flechas. Con una guía fijada usa F8 para cambiar el aspecto sin soltarla.
+- Las secciones visibles se preparan por tandas, primero las cercanas. Al girar la cámara o pulsar **F5**, el recorte sigue la cámara activa. La vista reutiliza las secciones ya preparadas y actualiza los vecinos de los bloques completados o retirados. **Inicio** recupera la vista completa sin perder el progreso.
+- `/flab status` informa de las instancias y lotes enviados a Horizon, los lados enmascarados y las secciones descartadas o pendientes. Son cifras de la vista previa. El motor completa el recorte y decide las llamadas de dibujo de la GPU.
+- En creativo espera a que termine **Preparando secciones** antes de comprobar o colocar. La vista sólida sigue siendo virtual. Solo los controles de edición en creativo modifican el mundo.
 
 ## Novedades de 0.9.6-beta.4
 
@@ -68,7 +76,7 @@ Con Horizon cerrado, instala solo `finterlab-0.9.6-beta.4.hmod` desde [Releases]
 1. En **F8 → Biblioteca** elige un .schem, .schematic o .litematic y pulsa **Ver en mundo**. Para practicar sin archivo usa `/flab demo`.
 2. Ajusta el plano con **V** para mover y **R** para girar. Usa el botón central sobre una flecha o un aro y suéltalo antes de continuar.
 3. Pulsa **Enter** o **F8 → Plano actual → Fijar guía**. Empiezas con todas las capas visibles dentro de la altura del mundo. Coloca tú los bloques. La guía solo lee el mundo y el inventario.
-4. Un bloque correcto desaparece del holograma. Si lo rompes, vuelve a aparecer. Un material o una orientación incorrectos tienen pequeñas esquinas rojas. El fantasma conserva el material esperado y aumenta su opacidad en los conflictos. El terreno sólido puede ocultar partes del fantasma bajo tierra. La barra superior prioriza los errores cercanos a la cámara en la vista activa. Si no hay errores señala un bloque pendiente. «Reorienta» indica cómo debe quedar la pieza y «Completa» indica una losa doble a medio colocar. El juego actualiza por tandas la capa visible y el resto del plano.
+4. Un bloque correcto desaparece de la guía. Si lo rompes, vuelve a aparecer. Busca las esquinas rojas en los conflictos. En sólido, el error de la barra superior se señala con un contorno dorado visible incluso a través del plano y del terreno. En holograma, los conflictos conservan una opacidad alta y el terreno puede taparlos. La barra prioriza los errores cercanos a la cámara en la vista activa. Si no hay errores señala un bloque pendiente. «Reorienta» indica cómo debe quedar la pieza y «Completa» indica una losa doble a medio colocar. El juego actualiza por tandas la capa visible y el resto del plano.
 5. **Re Pág** o **Enter** empieza en la capa inferior y luego sube por capas. **Av Pág** desde la vista completa empieza en la superior y luego baja. **Inicio** vuelve a todas las capas. F8 permite las tres acciones. También puedes usar `/flab guide`, `/flab layer up`, `/flab layer down`, `/flab layer all` y `/flab status`.
 6. Abre **F8 → Plano actual → Materiales** para ver el icono del inventario de cada objeto, cuánto queda por colocar, cuánto llevas en el inventario principal y cuánto te falta conseguir. Si estás mirando una capa, la lista arranca en esa altura. Alterna entre **Y** y **Plano** para cambiar el recuento sin mover el holograma. La rueda cambia de página. Un signo de interrogación indica un objeto sin icono disponible. Cierra y vuelve a abrir F8 para actualizar la lista.
 7. **V** o **R** libera el plano para ajustarlo. Pulsa **Enter** para volver a verificar el lugar. **Ocultar** o `/flab clear` retira la guía. Si cambias de modo con la guía fijada, se oculta por seguridad. La guía fijada se guarda automáticamente por carpeta del mundo y dimensión. Al volver a supervivencia recupera su posición, giro, reflejo y capa, y vuelve a leer el terreno. /flab resume permite recuperar manualmente la guía. Ocultar o liberar el plano en supervivencia elimina ese punto de reanudación. Cambiar a creativo conserva la última guía guardada sin habilitar colocación automática.
@@ -136,7 +144,7 @@ Se eliminaron los topes de 1.024 bloques, 2.048 celdas, 32 por eje y 48 estados.
 
 La copia, el envío, la comprobación, la colocación y el historial de las construcciones grandes avanzan por tandas. **Espera al mensaje de finalización antes de cerrar el mundo**. Si cierras en mitad de una operación, pueden quedar cambios sin historial. Una colocación completa consume un solo paso de deshacer. Si un bloque cambia durante la escritura, FinterLab intenta revertir lo que alcanzó a colocar.
 
-Si el holograma excede el presupuesto de dibujo de Horizon, el HUD muestra **Vista reducida**. El dibujo reparte la muestra entre las superficies. Al colocar o exportar se usa el plano entero. La miniatura de la biblioteca también puede ser una muestra.
+Horizon comparte 16.384 instancias por vista entre los mods. Si se agotan, el HUD puede indicar **Vista reducida** o **Vista parcial**. Se priorizan secciones cercanas y los modelos principales; algunos detalles o superficies pueden faltar. Acércate, orienta la cámara o aísla una capa. Al colocar o exportar se usa el plano entero. La miniatura de la biblioteca también puede ser una muestra.
 
 ## Entidades experimentales
 
@@ -147,7 +155,7 @@ Si el holograma excede el presupuesto de dibujo de Horizon, el HUD muestra **Vis
 
 ## Rendimiento
 
-La copia guarda los materiales en una paleta. Las variantes con el mismo modelo se dibujan juntas y reutilizan memoria entre fotogramas. La vista omite los cubos sólidos completamente rodeados, pero el archivo y el historial conservan todos los bloques. Por ejemplo, en un cubo macizo de piedra de 10 × 10 × 10 se envían 488 cubos al dibujo y se colocan los 1.000. Usa `/flab status` para revisar el recuento.
+La copia guarda los materiales en una paleta. Las variantes con el mismo modelo se dibujan juntas y reutilizan memoria entre fotogramas. En un cubo macizo de piedra de 10 × 10 × 10, con el recorte de caras activo y el cubo entero en pantalla, quedan 488 cubos exteriores en holograma. En sólido pueden bastar 100 si miras de frente al centro de una cara. El archivo y el historial conservan los 1.000 bloques.
 
 ## Abrir tus archivos
 
