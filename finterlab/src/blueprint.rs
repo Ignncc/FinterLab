@@ -4,6 +4,7 @@ use crate::scene::{Pos,Pose};
 use std::collections::HashMap;
 
 pub const NAME:usize=512;
+pub const MAX_PLAN:usize=64*1024*1024;
 pub const LIMIT:&str="Dimensiones no válidas o memoria insuficiente para el plano.";
 pub type Error=&'static str;
 pub type Cell=u16;
@@ -218,7 +219,24 @@ impl Cargo {
         Self::Items(v)=>v.len(),Self::Crafter{items,..}=>items.len()+1,_=>1}}
 }
 
-fn pack_stacks(buf:&mut Vec<u8>,stacks:&[Stack]){
+// Count variable-length fields with the same encoder used to write them.
+// The dense grid needs only a multiplication in the sizing pass.
+trait Wire {
+    fn extend(&mut self,bytes:impl AsRef<[u8]>);
+    fn push(&mut self,byte:u8){self.extend([byte]);}
+}
+struct Size(usize);
+impl Wire for Size {
+    fn extend(&mut self,bytes:impl AsRef<[u8]>){self.0=self.0.saturating_add(bytes.as_ref().len());}
+}
+struct Output<'a>(&'a mut Vec<u8>);
+impl Wire for Output<'_> {
+    fn extend(&mut self,bytes:impl AsRef<[u8]>){self.0.extend_from_slice(bytes.as_ref());}
+}
+fn put_text(buf:&mut impl Wire,v:&str) {
+    buf.extend((v.len() as u16).to_le_bytes());buf.extend(v.as_bytes());
+}
+fn pack_stacks(buf:&mut impl Wire,stacks:&[Stack]){
     buf.push(stacks.len() as u8);
     for s in stacks {buf.extend([s.slot,s.count,s.id.len() as u8]);buf.extend(s.id.as_bytes());}
 }
@@ -398,19 +416,30 @@ impl Blueprint {
             self.data.iter().zip(&other.data).all(|(&a,&b)|
                 a.checked_sub(1).map(|i|&self.palette[i as usize])==b.checked_sub(1).map(|i|&other.palette[i as usize]))
     }
-    pub fn pack(&self)->Vec<u8> {
+    #[cfg(test)]
+    pub fn pack(&self)->Vec<u8> {self.pack_limited(MAX_PLAN).unwrap()}
+    pub fn pack_limited(&self,limit:usize)->Result<Vec<u8>,Error> {
+        let mut size=Size(self.data.len().saturating_mul(size_of::<Cell>()));
+        self.write_header(&mut size);
+        if size.0>limit {return Err("El plano supera el límite de transferencia o guardado.");}
         let mut buf=Vec::new();
+        buf.try_reserve_exact(size.0).map_err(|_|LIMIT)?;
+        self.write_header(&mut Output(&mut buf));
+        for &c in &self.data {buf.extend(c.to_le_bytes());}
+        debug_assert_eq!(buf.len(),size.0);
+        Ok(buf)
+    }
+    fn write_header(&self,buf:&mut impl Wire) {
         for x in self.span {buf.extend(x.to_le_bytes());}
         buf.extend((self.palette.len() as u16).to_le_bytes());
-        for name in &self.palette {
-            buf.extend((name.len() as u16).to_le_bytes());buf.extend(name.as_bytes());
-        }
-        Self::pack_actors(&mut buf,&self.actors);
-        self.pack_contents(&mut buf);
-        for &c in &self.data {buf.extend(c.to_le_bytes());}
-        buf
+        for name in &self.palette {put_text(buf,name);}
+        Self::write_actors(buf,&self.actors);
+        self.pack_contents(buf);
     }
-    pub fn pack_actors(mut buf:&mut Vec<u8>,actors:&[Actor]) {
+    pub fn pack_actors(buf:&mut Vec<u8>,actors:&[Actor]) {
+        Self::write_actors(&mut Output(buf),actors);
+    }
+    fn write_actors(buf:&mut impl Wire,actors:&[Actor]) {
         buf.extend((actors.len() as u32).to_le_bytes());
         for a in actors {
             buf.push(a.kind.len() as u8);buf.extend(a.kind.as_bytes());
@@ -419,26 +448,26 @@ impl Blueprint {
             if let Some(d)=a.dye {buf.push(d);}
             buf.push(a.flags);buf.push(a.pose.is_some() as u8);
             if let Some(parts)=a.pose {for f in parts.into_iter().flatten(){buf.extend(f.to_le_bytes());}}
-            let put_text=|buf:&mut Vec<u8>,v:&str| {buf.extend((v.len() as u16).to_le_bytes());buf.extend(v.as_bytes());};
             match &a.detail {
                 Some(Decoration::Painting{anchor,facing,variant})=>{
-                    for x in anchor {buf.extend(x.to_le_bytes());}buf.push(*facing);put_text(&mut buf,variant);
+                    for x in anchor {buf.extend(x.to_le_bytes());}buf.push(*facing);put_text(buf,variant);
                 }
                 Some(Decoration::Frame{anchor,facing,rotation,item})=>{
                     for x in anchor {buf.extend(x.to_le_bytes());}buf.extend([*facing,*rotation]);
-                    put_text(&mut buf,item.as_deref().unwrap_or(""));
+                    put_text(buf,item.as_deref().unwrap_or(""));
                 }
                 Some(Decoration::Minecart{name,items})=>{
-                    let start=buf.len();
-                    put_text(&mut buf,name.as_deref().unwrap_or(""));
+                    let name=name.as_deref().unwrap_or("");
                     // The high bit is unused by old names (at most 256 bytes).
-                    if !items.is_empty(){buf[start+1]|=0x80;pack_stacks(&mut buf,items);}
+                    let header=name.len() as u16 | if items.is_empty(){0}else{0x8000};
+                    buf.extend(header.to_le_bytes());buf.extend(name.as_bytes());
+                    if !items.is_empty(){pack_stacks(buf,items);}
                 }
                 None=>{}
             }
         }
     }
-    fn pack_contents(&self,mut buf:&mut Vec<u8>) {
+    fn pack_contents(&self,buf:&mut impl Wire) {
         buf.extend((self.cargo.len() as u32).to_le_bytes());
         for (&index,contents) in &self.cargo {
             buf.extend((index as u32).to_le_bytes());
@@ -449,10 +478,10 @@ impl Blueprint {
             }else{contents};
             match contents {
                 Cargo::NamedChest{..}=>buf.push(251), // invalid nested payload
-                Cargo::Items(stacks)=>pack_stacks(&mut buf,stacks),
+                Cargo::Items(stacks)=>pack_stacks(buf,stacks),
                 Cargo::Comparator(value)=>buf.extend([253,*value]),
                 Cargo::Crafter{disabled,items}=>{
-                    buf.push(254);buf.extend(disabled.to_le_bytes());pack_stacks(&mut buf,items);
+                    buf.push(254);buf.extend(disabled.to_le_bytes());pack_stacks(buf,items);
                 }
                 Cargo::Sign{front,back,waxed}=>{
                     buf.extend([255,u8::from(*waxed)]);
@@ -609,6 +638,8 @@ mod tests {
     fn palette_and_negative_world_positions_round_trip() {
         let c=sample();
         let bytes=c.pack();
+        assert!(c.pack_limited(bytes.len()-1).is_err());
+        assert_eq!(c.pack_limited(bytes.len()).unwrap(),bytes);
         assert_eq!(Blueprint::unpack(&bytes),Ok(c.clone()));
         for prefix in 0..bytes.len() {assert!(Blueprint::unpack(&bytes[..prefix]).is_err());}
         for turn in 0..24 {for flip in [false,true] {

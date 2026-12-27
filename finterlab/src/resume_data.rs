@@ -5,7 +5,7 @@ use flate2::{Compression,bufread::GzDecoder,write::GzEncoder};
 use std::{io::{Read,Write},sync::Arc};
 
 const MAGIC:&[u8]=b"FLAB-GUIDE\x01";
-pub const MAX:usize=64*1024*1024;
+pub const MAX:usize=crate::blueprint::MAX_PLAN;
 const BAD:&str="Guía guardada incompleta o incompatible.";
 
 #[derive(Clone,Debug,PartialEq,Eq)]
@@ -79,11 +79,7 @@ pub fn owner(mut bytes:&[u8])->Result<WorldKey,&'static str> {
 pub fn encode(key:&WorldKey,s:&Snapshot)->Result<Vec<u8>,&'static str> {
     if !s.valid(){return Err(BAD);}
     let payload=if let Some(source)=&s.source {
-        // Volume is bounded before the pack allocates; all remaining bytes
-        // are bounded immediately after serialization.
-        if source.data.len()>MAX/2{return Err("El plano es demasiado grande para guardado automático.");}
-        let raw=source.pack();
-        if raw.len()>MAX{return Err("El plano es demasiado grande para guardado automático.");}
+        let raw=source.pack_limited(MAX)?;
         let mut z=GzEncoder::new(Vec::new(),Compression::fast());
         z.write_all(&raw).map_err(|_|BAD)?;
         z.finish().map_err(|_|BAD)?

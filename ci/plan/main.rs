@@ -72,7 +72,7 @@ fn main()->Result<(),String>{
     std::io::stdin().take(format::FILE_MAX as u64+1).read_to_end(&mut input).map_err(|e|e.to_string())?;
     let lite=std::env::args().nth(1).as_deref()==Some("litematic");
     let clip=format::decode(&input,lite)?;
-    let copy=Blueprint::unpack(&clip.pack())?;
+    let copy=Blueprint::unpack(&clip.pack_limited(blueprint::MAX_PLAN)?)?;
     assert!(clip.same_blocks(&copy));
     for turn in 0..4 {for mirror in [false,true] {
         check(&copy,Pose::new([0;3],turn,mirror).unwrap().with_span(copy.span))?;

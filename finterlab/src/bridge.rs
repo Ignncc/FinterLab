@@ -23,7 +23,7 @@ pub const HANGING_BATCH:usize=24;
 static CAPTURE_SERIAL:Mutex<i64>=Mutex::new(0);
 const CHUNK:usize=12_000;
 const BUDGET:usize=4096;
-const MAX_PLAN:usize=crate::resume_data::MAX;
+use crate::blueprint::MAX_PLAN;
 
 #[derive(PayloadCodec)]
 struct Packet {
@@ -103,8 +103,7 @@ pub fn request(host:&mut dyn ClientHost, op:Operation, pose:Option<Pose>, serial
     if matches!(op,Operation::Check|Operation::Place) && pose.is_none() {
         return Err("Usa /flab all y espera a ver la vista completa.".into());
     }
-    let data=pose.and(clip).map(Blueprint::pack).unwrap_or_default();
-    if data.len()>MAX_PLAN {return Err("El plano supera el límite de transferencia.".into());}
+    let data=pose.and(clip).map(|b|b.pack_limited(MAX_PLAN)).transpose()?.unwrap_or_default();
     let Pose{min:[x,y,z],turn,mirrored,..}=pose.unwrap_or_else(||Pose::new([0;3],0,false).unwrap());
     let packet=Packet{code,serial,dimension,x,y,z,turn:turn.into(),mirrored,overlay,data};
     if UPLOAD.lock().unwrap_or_else(|e|e.into_inner()).is_some(){
