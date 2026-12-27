@@ -93,7 +93,7 @@ impl Sample {
 
 #[derive(Debug,Copy,Clone,PartialEq,Eq)]
 pub enum Click {
-    Guide, Layer(i32), Materials, MatScope(bool), MatPrev, MatNext,
+    Guide, Layer(i32), Materials, MatScope(bool), MatPrev, MatNext, MatSearch, MatMissing,
     Close, Files, Active, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
     Filter(Option<Kind>), Prev, Next, View(i32), Model, Show, Save,
     Move, Rings, Rotate, Flip, Overlay, Check, Place, Cancel, Confirm, Hide, Paste, Undo, Redo,
@@ -117,6 +117,9 @@ pub struct Panel {
     pub progress:Option<String>,
     pub unverified:usize,
     pub mat_offset:usize,
+    pub mat_query:String,
+    pub mat_missing:bool,
+    pub mat_indices:Option<Arc<Vec<usize>>>,
     pub entries:Arc<Vec<Entry>>,
     pub folder:String,
     pub active:bool,
@@ -152,6 +155,20 @@ impl Panel {
             (&layer.rows,layer.unverified)
         } else {(&self.supplies,self.unverified)}
     }
+    pub fn material_count(&self)->usize {
+        self.mat_indices.as_ref().map_or_else(||self.material_rows().0.len(),|v|v.len())
+    }
+    // Rebuild on input/scope changes, never per frame or per world tick.
+    fn filter_materials(&mut self) {
+        self.mat_offset=0;
+        let needle=self.mat_query.trim().to_lowercase().replace(' ',"_");
+        self.mat_indices=if needle.is_empty() && !self.mat_missing {None}else{
+            Some(Arc::new(self.material_rows().0.iter().enumerate().filter_map(|(i,m)|{
+                let shortage=!self.mat_missing || m.missing().is_some_and(|n|n>0);
+                (shortage && m.id.contains(&needle)).then_some(i)
+            }).collect()))
+        };
+    }
 
     pub fn matches(&self)->Vec<usize> {
         let needle=self.query.trim().to_lowercase();
@@ -181,13 +198,15 @@ impl Panel {
 
     pub fn push(&mut self,c:Option<char>) {
         use Click::*;
-        let field=match self.focus {Some(Search)=>&mut self.query,Some(Name)=>&mut self.filename,_=>return};
+        let field=match self.focus {Some(Search)=>&mut self.query,Some(Name)=>&mut self.filename,
+            Some(MatSearch) if self.materials=>&mut self.mat_query,_=>return};
         match c {
             None=>{field.pop();}
             Some(c) if !c.is_control() && c!='§' && field.chars().count()<48=>field.push(c),
             _=>return,
         }
         if self.focus==Some(Search){self.offset=0;self.selected=None;}
+        if self.focus==Some(MatSearch){self.filter_materials();}
         self.targets.clear();
         self.notice=None;
     }
@@ -200,7 +219,8 @@ impl Panel {
         self.focus=None;
         self.targets.clear();
         match what {
-            Search|Name=>self.focus=Some(what),
+            Search|Name|MatSearch=>self.focus=Some(what),
+            MatMissing=>{self.mat_missing=!self.mat_missing;self.filter_materials();}
             Filter(k)=>{self.filter=k;self.offset=0;self.selected=None;}
             Reset=>{self.offset=0;self.query.clear();self.selected=None;}
             Prev|Next=>self.page(what==Next),
@@ -211,13 +231,13 @@ impl Panel {
             MatScope(layer)=>{
                 if self.materials && (!layer || self.layer_supplies.is_some()) {
                     self.mat_layer=layer;
-                    self.mat_offset=0;
+                    self.filter_materials();
                 }
             }
             MatPrev=>self.mat_offset=self.mat_offset.saturating_sub(self.rows.max(1)),
             MatNext=>{
                 let next=self.mat_offset+self.rows.max(1);
-                if next<self.material_rows().0.len(){self.mat_offset=next;}
+                if next<self.material_count(){self.mat_offset=next;}
             }
             Place if self.survival=>{},
             Place=>self.confirm=self.active && self.live.is_some(),
@@ -237,6 +257,8 @@ impl Panel {
         use Click::*;
         match key {
             "key.keyboard.escape" if self.materials=>self.queue(Active),
+            "key.keyboard.tab" if self.materials=>self.queue(MatSearch),
+            "key.keyboard.backspace" if self.materials=>self.push(None),
             "key.keyboard.page.down"|"key.keyboard.right" if self.materials=>self.queue(MatNext),
             "key.keyboard.page.up"|"key.keyboard.left" if self.materials=>self.queue(MatPrev),
             _ if self.materials=>{},
@@ -438,6 +460,25 @@ impl FinterLab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn material_search_is_cached_separate_from_files_and_resets_paging(){
+        use Click::*;
+        let mut p=Panel{survival:true,materials:true,query:"casa".into(),mat_offset:50,..Default::default()};
+        p.supplies=Arc::new([("oak_log",Some(2)),("dark_oak_log",Some(0)),("glass",None)].map(|(name,have)|
+            crate::survival::Material{id:format!("minecraft:{name}"),need:2,have}).to_vec());
+        p.queue(MatSearch);
+        for c in "OAK LOG".chars(){p.push(Some(c));}
+        assert_eq!(p.mat_offset,0);
+        assert_eq!(p.material_count(),2);
+        p.queue(MatMissing);
+        assert_eq!(p.mat_indices.as_ref().unwrap().as_slice(),[1]);
+        p.queue(MatNext);
+        assert_eq!(p.mat_offset,0);
+        assert_eq!(p.query,"casa");
+        p.queue(MatSearch);
+        p.key("key.keyboard.backspace");
+        assert_eq!(p.mat_query,"OAK LO");
+    }
     #[test]
     fn names_allow_spaces_unicode_and_folders_but_cannot_escape() {
         assert_eq!(destination("Casas"," Cabaña del sur.SCHEM ").unwrap().as_str(),"Casas/Cabaña del sur.schem");

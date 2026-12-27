@@ -123,8 +123,12 @@ impl Ui<'_> {
                  icon:&mut impl FnMut(&str,&mut dyn DrawContext,[f32;2],f32)->bool)->usize {
         const ROW:f32=21.;
         let (supplies,_)=p.material_rows();
+        self.field([x,y,w-92.,17.],&p.mat_query,"Buscar material...",MatSearch,p.focus);
+        self.button([x+w-89.,y,89.,17.],"Solo faltantes",MatMissing,if p.mat_missing{ACTIVE}else{TILE});
+        let (y,h)=(y+20.,h-20.);
         let rows=(((h-40.)/ROW).floor() as usize).max(1);
-        let offset=p.mat_offset.min(supplies.len().saturating_sub(1));
+        let total=p.material_count();
+        let offset=p.mat_offset.min(total.saturating_sub(1));
         let step=(w*0.18).clamp(46.,77.);
         let name_width=w-3.*step;
         self.fill([x,y,w,16.],ACTIVE);
@@ -132,7 +136,8 @@ impl Ui<'_> {
         for (i,title) in ["Por usar","Llevas","Faltan"].into_iter().enumerate(){
             self.label(title,[x+name_width+i as f32*step,y,step,16.],PAPER,true);
         }
-        for (i,m) in supplies.iter().skip(offset).take(rows).enumerate() {
+        for (i,j) in (offset..total).take(rows).enumerate() {
+            let m=&supplies[p.mat_indices.as_ref().map_or(j,|v|v[j])];
             let top=y+18.+i as f32*ROW;
             let tint=match m.missing() {Some(0)=>GREEN,Some(_)=>GOLD,None=>MUTED};
             self.fill([x,top,w,ROW-1.],if i%2==0 {TILE}else{0xff1e2236});
@@ -151,13 +156,18 @@ impl Ui<'_> {
                 self.label(&text,[x+name_width+col as f32*step,top,step,ROW-1.],if col==2 {tint}else{LILAC},true);
             }
         }
-        if supplies.is_empty(){self.label("Sin materiales adicionales",[x,y+18.,w,h-40.],GREEN,true);}
+        if total==0 {
+            let text=if supplies.is_empty() {"Sin materiales adicionales"}
+                else if p.mat_missing && supplies.iter().all(|r|r.have.is_none()) {"Inventario no disponible"}
+                else {"Sin coincidencias"};
+            self.label(text,[x,y+18.,w,h-40.],MUTED,true);
+        }
         let by=y+h-17.;
         if offset>0 {self.button([x,by,24.,17.],"<",MatPrev,TILE);}
-        if offset+rows<supplies.len(){self.button([x+w-24.,by,24.,17.],">",MatNext,TILE);}
-        let end=(offset+rows).min(supplies.len());
+        if offset+rows<total{self.button([x+w-24.,by,24.,17.],">",MatNext,TILE);}
+        let end=(offset+rows).min(total);
         let start=(offset+1).min(end);
-        self.label(&format!("{start}–{end} de {}",supplies.len()),[x+24.,by,w-48.,17.],MUTED,true);
+        self.label(&format!("{start}–{end} de {total}"),[x+24.,by,w-48.,17.],MUTED,true);
         rows
     }
     fn listing(&mut self,p:&Panel,[x,y,w,h]:Rect)->(usize,usize) {

@@ -87,13 +87,21 @@ impl FinterLab {
         if let Some(level)=host.client_session().client_level() {
             let mut cache=HashMap::new();
             let mut chunks=HashMap::new();
+            let mut conflicts=Vec::new();
             guide.scan(|pos,expected|{
                 let chunk=(pos[0].div_euclid(16),pos[2].div_euclid(16));
                 if !*chunks.entry(chunk).or_insert_with(||level.is_loaded(host,pos)) {return Mark::Unknown;}
                 let Some(state)=level.block_state(host,pos) else {return Mark::Unknown;};
                 let name=cache.entry(state).or_insert_with(||host.block_state_string(state));
-                name.as_deref().map_or(Mark::Unknown,|actual|survival::compare(expected,actual))
+                let mark=name.as_deref().map_or(Mark::Unknown,|actual|survival::compare(expected,actual));
+                if matches!(mark,Mark::Wrong|Mark::Reorient){conflicts.push((pos,state));}
+                mark
             });
+            if let Some(pos)=guide.hint_position() {
+                if let Some((_,state))=conflicts.iter().find(|(at,_)|*at==pos) {
+                    if let Some(Some(name))=cache.get(state){guide.record_found(name);}
+                }
+            }
         }
         let mut st=self.state();
         if st.serial==serial {st.guide=Some(guide);}

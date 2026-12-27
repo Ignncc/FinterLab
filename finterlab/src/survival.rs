@@ -3,11 +3,21 @@ use crate::{blueprint::{self,Blueprint},scene::{Pos,Pose}};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Mark { Unknown, Missing, Wrong, Reorient, HalfSlab, PotOnly, Done, Outside }
+pub enum Mark {
+    Unknown, Missing, Wrong, Reorient, HalfSlab, PotOnly, Done, Outside,
+    // Keep the per-cell mark one byte even in very large guides.
+    Add1, Add2, Add3, Add4, Add5, Add6, Add7, Excess,
+}
 
 impl Mark {
     pub fn conflict(self)->bool {
-        matches!(self,Self::Wrong|Self::Reorient|Self::HalfSlab|Self::PotOnly)
+        !matches!(self,Self::Unknown|Self::Missing|Self::Done|Self::Outside)
+    }
+    fn partial(self)->usize {
+        match self {
+            Self::HalfSlab|Self::PotOnly|Self::Add1=>1,Self::Add2=>2,Self::Add3=>3,Self::Add4=>4,
+            Self::Add5=>5,Self::Add6=>6,Self::Add7=>7,_=>0,
+        }
     }
     fn actionable(self)->bool {self==Self::Missing || self.conflict()}
 }
@@ -19,9 +29,8 @@ struct Pending { full:usize, partial:usize }
 impl Pending {
     fn update(&mut self,old:Mark,new:Mark) {
         let full=|m|usize::from(matches!(m,Mark::Missing|Mark::Wrong|Mark::Unknown));
-        let partial=|m|usize::from(matches!(m,Mark::HalfSlab|Mark::PotOnly));
         self.full=self.full-full(old)+full(new);
-        self.partial=self.partial-partial(old)+partial(new);
+        self.partial=self.partial-old.partial()+new.partial();
     }
 }
 
@@ -69,6 +78,17 @@ pub fn compare(expected:&str,actual:&str)->Mark {
     }
     if want.ends_with("_slab") && prop(expected,"type")==Some("double")
         && matches!(prop(actual,"type"),Some("top"|"bottom")) {return Mark::HalfSlab;}
+    if want=="minecraft:snow" || want.ends_with("_candle") || want=="minecraft:candle" ||
+        want=="minecraft:sea_pickle" || want=="minecraft:pink_petals" || want=="minecraft:leaf_litter" {
+        let quantity=|s:&str|["layers","candles","pickles","flower_amount","segment_amount"].iter()
+            .find_map(|key|prop(s,key)?.parse::<usize>().ok()).filter(|n|(1..=8).contains(n));
+        if let (Some(target),Some(current))=(quantity(expected),quantity(actual)) {
+            if current>target {return Mark::Excess;}
+            if current<target {
+                return [Mark::Add1,Mark::Add2,Mark::Add3,Mark::Add4,Mark::Add5,Mark::Add6,Mark::Add7][target-current-1];
+            }
+        }
+    }
     // Reusable pieces are still highlighted, but don't ask for another one.
     let mut result=Mark::Done;
     for key in STRUCTURAL {
@@ -140,6 +160,7 @@ pub struct Guide {
     global:usize,
     focus:usize,
     hint:Option<usize>,
+    found:Option<(usize,String)>,
     pub eye:Option<crate::scene::V>,
 }
 
@@ -174,7 +195,7 @@ impl Guide {
         total.unknown=total.total;
         layers.keys().next().ok_or("Sin bloques dentro de la altura del mundo. Mueve el plano.")?;
         let view=View{clip,layer:None,marks:Arc::new(marks)};
-        Ok(Self{view,min,total,layers,pending,global:0,focus:0,hint:None,eye:None})
+        Ok(Self{view,min,total,layers,pending,global:0,focus:0,hint:None,found:None,eye:None})
     }
 
     pub fn current(&self)->Progress {
@@ -301,6 +322,18 @@ impl Guide {
         rows
     }
 
+    pub fn hint_position(&self)->Option<Pos>{
+        let i=self.hint?;
+        let local=blueprint::local(self.view.clip.span,i);
+        Some(std::array::from_fn(|a|self.min[a]+local[a]))
+    }
+    pub fn record_found(&mut self,state:&str){
+        if let Some(i)=self.hint {
+            if !self.found.as_ref().is_some_and(|(at,name)|*at==i && name==state) {
+                self.found=Some((i,state.to_owned()));
+            }
+        }
+    }
     pub fn hint(&self)->String {
         let cur=self.current();
         if self.total.done==self.total.total {return "¡Plano completo! · F8 para ocultar".into();}
@@ -312,19 +345,31 @@ impl Guide {
             let name=&clip.palette[clip.data[i] as usize-1];
             let id=base(name).trim_start_matches("minecraft:");
             let mark=self.view.marks[i];
-            let detail=["facing","axis","half","type","rotation","hinge","face"].iter()
-                .filter_map(|k|prop(name,k)).map(|v|match v {
+            let orientation=|state:&str|["facing","axis","half","type","rotation","hinge","face"].iter()
+                .filter_map(|k|prop(state,k)).map(|v|match v {
                     "north"=>"norte","south"=>"sur","east"=>"este","west"=>"oeste",
                     "x"=>"eje X","y"=>"eje Y","z"=>"eje Z","top"=>"arriba","bottom"=>"abajo",
                     "left"=>"izquierda","right"=>"derecha","double"=>"doble",_=>v,
                 }).collect::<Vec<_>>().join(" ");
             let verb=match mark {
                 Mark::Wrong=>"Corrige",Mark::Reorient=>"Reorienta",Mark::HalfSlab=>"Completa",
-                Mark::PotOnly=>"Planta",_=>"Coloca",
+                Mark::PotOnly=>"Planta",Mark::Excess=>"Reduce",_ if mark.partial()>0=>"Añade",_=>"Coloca",
             };
             let item=if mark==Mark::PotOnly {id.trim_start_matches("potted_")}else{id};
+            let detail=orientation(name);
             let target=format!("{item} {detail}").replace('_'," ");
-            return format!("{verb} {} · {x} {y} {z}",target.trim_end());
+            let extra=match mark {
+                Mark::Excess=>format!(" a {}",requirement(name).1),
+                Mark::Reorient|Mark::Wrong=>self.found.as_ref().filter(|(at,_)|*at==i).map(|(_,s)|{
+                    let actual=if mark==Mark::Reorient {orientation(s)}
+                        else {base(s).trim_start_matches("minecraft:").replace('_'," ")};
+                    format!(" · hay {actual}")
+                }).unwrap_or_default(),
+                Mark::HalfSlab|Mark::PotOnly=>String::new(),
+                _ if mark.partial()>0=>format!(" ×{}",mark.partial()),
+                _=>String::new(),
+            };
+            return format!("{verb} {}{extra} · {x} {y} {z}",target.trim_end());
         }
         if cur.unknown>0 {format!("{} sin verificar · Acércate al plano",cur.unknown)}
         else {"Buscando el siguiente bloque…".into()}
@@ -340,6 +385,24 @@ mod tests {
         Guide::new(Arc::new(bp),[-5,-60,33],(-64,384)).unwrap()
     }
 
+    #[test]
+    fn partial_stacks_and_actual_orientation_do_not_inflate_requirements(){
+        assert_eq!(size_of::<Mark>(),1);
+        let clip=Blueprint::new([2,1,1],vec!["minecraft:snow[layers=8]".into(),
+            "minecraft:red_candle[candles=3]".into()],vec![1,2]).unwrap();
+        let mut g=Guide::new(Arc::new(clip),[0;3],(0,1)).unwrap();
+        g.scan(|p,s|compare(s,if p[0]==0 {"minecraft:snow[layers=1]"}else{"minecraft:red_candle[candles=2]"}));
+        assert_eq!(g.materials(None).iter().map(|r|r.need).collect::<Vec<_>>(),[7,1]);
+        assert_eq!(g.total.wrong,2);
+        g.scan(|p,s|compare(s,if p[0]==0 {s}else{"minecraft:red_candle[candles=4]"}));
+        assert!(g.materials(None).is_empty());
+        assert!(g.hint().contains("Reduce"));
+        let log=Blueprint::new([1;3],vec!["minecraft:oak_log[axis=x]".into()],vec![1]).unwrap();
+        let mut g=Guide::new(Arc::new(log),[0;3],(0,1)).unwrap();
+        g.scan(|_,_|Mark::Reorient);
+        g.record_found("minecraft:oak_log[axis=z]");
+        assert!(g.hint().contains("eje X · hay eje Z"));
+    }
     #[test]
     fn placement_break_repair_unload_and_recheck() {
         let mut g=guide();

@@ -542,7 +542,12 @@ fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:
             let pos=m.origin.map(|n|n as i32);
             match g.mark(pos) {
                 Mark::Done|Mark::Outside=>false,
-                Mark::Wrong|Mark::Reorient|Mark::HalfSlab|Mark::PotOnly=>{
+                mark @ (Mark::Unknown|Mark::Missing)=>{
+                    let alpha=if mark==Mark::Missing {GUIDE_MISSING_ALPHA}else{GUIDE_UNKNOWN_ALPHA};
+                    m.color=opacity.color(m.color,alpha);
+                    true
+                }
+                _=>{
                     let world=std::array::from_fn(|a|min[a] as i32+pos[a]);
                     if let Some(c)=conflicts.as_deref_mut() {
                         c.mark(world,conflict_dist(min,eye,pos));
@@ -550,11 +555,6 @@ fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:
                     m.color=(m.color&0x00ff_ffff)|(GUIDE_WRONG_ALPHA<<24);
                     true
                 }
-                Mark::Unknown|Mark::Missing=>{
-                    let alpha=if g.mark(pos)==Mark::Missing {GUIDE_MISSING_ALPHA}else{GUIDE_UNKNOWN_ALPHA};
-                    m.color=opacity.color(m.color,alpha);
-                    true
-                },
             }
         });
     }
