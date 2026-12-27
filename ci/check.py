@@ -41,4 +41,7 @@ out = Path("dist")
 out.mkdir(exist_ok=True)
 destination = out / f"finterlab-{version}.hmod"
 destination.write_bytes(package.read_bytes())
+if "GITHUB_ENV" in os.environ:
+    with open(os.environ["GITHUB_ENV"], "a") as env:
+        print(f"FINTERLAB_VERSION={version}", file=env)
 print("SHA256", digest, destination.name)

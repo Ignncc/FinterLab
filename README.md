@@ -1,8 +1,17 @@
-# FinterLab 0.9.2 · Guía de supervivencia
+# FinterLab 0.9.3-beta.1 · Compatibilidad
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-0.9.2.hmod`. Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Abre un mundo de un jugador. FinterLab detecta el modo de juego.
+Con Horizon cerrado, instala solo `finterlab-0.9.3-beta.1.hmod` desde [Releases](https://github.com/Ignncc/FinterLab/releases). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+
+## Novedades y límites de la beta
+
+- **F8 → Biblioteca** abre `.litematic`, Sponge `.schem` v1–3 y `.schematic` Alpha (filtro SCHEM). Alpha tiene una tabla parcial de identificadores y metadatos, incluidos troncos, lanas y escaleras. Los bloques sin equivalencia quedan como huecos y se excluyen del progreso. No se reconstruyen todas las conexiones antiguas.
+- El importador intenta adaptar los estados antiguos mediante Horizon según `DataVersion` (también por región). Las propiedades no reconocidas pueden tomar el valor predeterminado del juego. Revisa el aviso y `/flab status` antes de colocar. Los índices ausentes, entidades inválidas, datos incompatibles y algunas regiones incompletas se omiten con contador. Un NBT truncado, dimensiones inseguras o un archivo sin contenido utilizable dan error.
+- Se conservan nombres literales de cofres normales y trampa, incluidos nombres JSON simples y texto Unicode, junto a sus objetos o botín. Las vagonetas con cofre o tolva aceptan pilas simples de archivo. Si hay botín, ranuras contradictorias o componentes incompatibles se omite la vagoneta entera. Al deshacer se intenta retirar solo las vagonetas cuyo inventario sigue coincidiendo. Revisa las entidades omitidas antes de rehacer.
+- En creativo local y sin otros jugadores, `/flab copy` pide al servidor los cuadros y marcos de la selección. Incluye su anclaje, variante u objeto simple y giro. Si faltan sus datos, el anclaje queda fuera o el servidor no responde, se cuentan como omitidos. Las vagonetas con inventario y los bloques con contenedor siguen fuera de la captura.
+- Los avisos de importación describen la lectura del original. Exportar crea una copia Sponge v3 con solo los datos admitidos. Conserva siempre el original. No se ejecutan eventos ni se reenvía NBT arbitrario.
+- La guía prioriza hasta 96 marcas de conflicto cercanas dentro de la muestra visible. Se ajustaron las caras ocultas al girar modelos y los iconos de materiales. La validación visual y de inventarios en Horizon sigue pendiente.
 
 ## Corrección 0.9.2 · Entidades y compatibilidad
 
@@ -17,7 +26,7 @@ Con Horizon cerrado, reemplaza la versión anterior de FinterLab por `finterlab-
 
 ## Construir en supervivencia
 
-1. En **F8 → Biblioteca** elige un .schem o .litematic y pulsa **Ver en mundo**. Para practicar sin archivo usa `/flab demo`.
+1. En **F8 → Biblioteca** elige un .schem, .schematic o .litematic y pulsa **Ver en mundo**. Para practicar sin archivo usa `/flab demo`.
 2. Ajusta el plano con **V** para mover y **R** para girar. Usa el botón central sobre una flecha o un aro y suéltalo antes de continuar.
 3. Pulsa **Enter** o **F8 → Plano actual → Fijar guía**. Empiezas con todas las capas visibles dentro de la altura del mundo. Coloca tú los bloques. La guía solo lee el mundo y el inventario.
 4. Un bloque correcto desaparece del holograma. Si lo rompes, vuelve a aparecer. Un material o una orientación incorrectos tienen pequeñas esquinas rojas. El fantasma conserva el material esperado y aumenta su opacidad en los conflictos. El terreno sólido puede ocultar partes del fantasma bajo tierra. La barra superior prioriza los errores cercanos a la cámara en la vista activa. Si no hay errores señala un bloque pendiente. «Reorienta» indica cómo debe quedar la pieza y «Completa» indica una losa doble a medio colocar. El juego actualiza por tandas la capa visible y el resto del plano.
@@ -94,7 +103,7 @@ Si el holograma excede el presupuesto de dibujo de Horizon, el HUD muestra **Vis
 
 - `/flab copy`, los archivos Sponge y Litematica aceptan soportes para armadura, animales como vacas, cerdos y ovejas, aldeanos y varios otros mobs. La posición de los pies debe quedar dentro de la selección. Los marcadores dorados indican las posiciones de hasta 128 entidades en la vista previa.
 - Gira en **Y** o refleja en X o Z. Se conserva la posición relativa, la orientación y, en los soportes, la pose y las opciones básicas de brazos, tamaño, base y marcador. El historial retira por UUID solo las entidades que creó la operación y que siguen cargadas. Rehacer crea copias nuevas en sus posiciones iniciales.
-- Se copian solo los datos básicos. No se transfieren equipo, inventarios complejos, pasajeros, enlaces ni NBT arbitrario. Las variantes de cuadros y los nombres literales de las nuevas vagonetas importadas se conservan. Jugadores, cojines, cuadros, marcos y vagonetas con contenedor capturados directamente del mundo, y tipos no admitidos quedan fuera. Desde archivo se admiten cuadros y marcos con datos simples y vagonetas de cofre o tolva vacías; no se transfieren componentes complejos. Revisa el contador de omitidas. Al volver a colocar la misma copia, sus entidades se crean otra vez.
+- Se copian solo los datos básicos. No se transfieren equipo, inventarios complejos, pasajeros, enlaces ni NBT arbitrario. Jugadores, cojines y vagonetas con contenedor quedan fuera de la captura directa. Revisa el contador de omitidas. Al volver a colocar la misma copia, sus entidades se crean otra vez.
 - Antes de usar un plano en una construcción importante, verifica en una copia del mundo una rotación, la colocación, Ctrl+Z y Ctrl+Y. Comprueba que las entidades originales permanezcan en su sitio.
 
 ## Rendimiento
@@ -104,7 +113,7 @@ La copia guarda los materiales en una paleta. Las variantes con el mismo modelo 
 ## Abrir tus archivos
 
 1. Abre **Biblioteca** con F8 o `/flab` y pulsa **Abrir carpeta**. Horizon abre `horizon-mod-data/finterlab/` en el explorador de la instancia. Si el sistema rechaza la apertura, entra manualmente en esa ruta.
-2. Copia allí tus archivos `.schem` o `.litematic` con sus propios nombres. Puedes organizarlos en subcarpetas. Regresa al juego y pulsa **Actualizar**. Los planos anteriores, incluidos los archivos `slot-1.schem` y similares, aparecen en la misma lista.
+2. Copia allí tus archivos `.schem`, `.schematic` o `.litematic` con sus propios nombres. Puedes organizarlos en subcarpetas. Regresa al juego y pulsa **Actualizar**. Los planos anteriores, incluidos los archivos `slot-1.schem` y similares, aparecen en la misma lista.
 3. Busca por nombre o filtra por formato. La rueda pasa de página sobre la lista. Haz clic en una carpeta para entrar o usa **<** junto al nombre para subir un nivel.
 4. Selecciona un archivo para ver la miniatura, el tamaño y la cantidad de bloques. Usa las flechas laterales o la rueda sobre la miniatura para verla desde ocho ángulos. Esto solo mueve la cámara de la ficha.
 5. Pulsa **Ver en mundo** para activar el holograma. Arrastra una flecha con el botón central para moverlo. Con **F8 → Plano actual → Anillos**, un clic central sobre el aro resaltado gira 90°.
@@ -135,7 +144,7 @@ La biblioteca permite nombres libres. Los comandos de la versión anterior sigue
 | `/flab save 1` | Guarda la orientación visible en `slot-1.schem` en formato Sponge v3. Sin vista activa guarda la copia original. |
 | `/flab overwrite 1` | Permite reemplazar el plano de esa ranura. |
 | `/flab load 1` | Recupera el plano guardado como fantasma. |
-| `/flab import schem 1` | Abre `1.schem` en formato Sponge v2 o v3. |
+| `/flab import schem 1` | Abre `1.schem` en formato Sponge v1–3. Para `.schematic` usa F8. |
 | `/flab import litematic 1` | Abre `1.litematic` con una o varias regiones. |
 
 Para importar mediante esos comandos, coloca una copia del archivo con el nombre numérico correspondiente en la raíz de la carpeta indicada. Puedes guardar el resultado en una ranura. La importación conserva los bloques y sus estados compatibles con el registro actual. Omite el origen absoluto, biomas, metadatos y puntos de anclaje del archivo. El contenido reaparece frente a ti. Para exportar, copia el archivo `slot-1.schem` fuera de esa carpeta.
@@ -159,7 +168,7 @@ Para importar mediante esos comandos, coloca una copia del archivo con el nombre
 - El gizmo, las puntas, los anillos y las etiquetas XYZ se ven por encima del holograma, también a través de los bloques reales. El contorno, las caras y el marcador de obstáculo mantienen la profundidad normal. `/flab ghost` oculta los controles.
 - La biblioteca lista hasta 1.024 entradas por carpeta. Se recomienda una interfaz de al menos 320 × 240 píxeles de juego. Si la miniatura no está disponible, puedes usar **Ver en mundo** igualmente.
 
-- Los archivos tienen una protección de 16 MiB de entrada y 64 MiB descomprimidos. La paleta usa índices de 16 bits. El formato de salida Sponge admite hasta 32.767 por eje. Los archivos muy grandes pueden exceder la memoria o el tiempo de ejecución de Horizon.
+- Presupuestos independientes: 16 MiB de entrada, 64 MiB descomprimidos, 64 MiB de celdas y 64 MiB de transferencia creativa (incluidos estados y entidades). La paleta usa índices de 16 bits. El formato de salida Sponge admite hasta 32.767 por eje. Los archivos muy grandes pueden exceder la memoria o el tiempo de ejecución de Horizon.
 - Se omiten los componentes complejos de los carteles. Las actualizaciones pendientes del archivo se omiten y se contabilizan, sin ejecutarlas. Los materiales ausentes del registro local siguen sin admitirse.
 - Para escaleras y otros bloques direccionales usa Y. Las inclinaciones X y Z admiten cubos simples y troncos. Si una propiedad es incompatible, vuelve a `/flab paste`.
 - El HUD indica cuántos bloques usan una representación aproximada, por ejemplo una escalera de esquina o un cubo de color para un modelo ausente. Al colocar se usa el estado registrado en Horizon.
