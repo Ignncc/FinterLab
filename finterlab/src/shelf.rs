@@ -108,6 +108,7 @@ impl Sample {
 
 #[derive(Debug,Copy,Clone,PartialEq,Eq)]
 pub enum Click {
+    Graphics, RenderMode, Faces, Frustum, Strength(i32),
     Guide, Layer(i32), Navigate(i32), Materials, MatScope(bool), MatPrev, MatNext, MatSearch, MatMissing,
     Close, Files, Active, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
     Filter(Option<Kind>), Sort, Prev, Next, View(i32), Model, Show, Save,
@@ -124,6 +125,8 @@ pub struct LayerSupplies {
 #[derive(Default,Clone)]
 pub struct Panel {
     pub lang:Language,
+    pub graphics:bool,
+    pub rendering:crate::render::Settings,
     pub survival:bool,
     pub materials:bool,
     pub mat_layer:bool,
@@ -277,7 +280,8 @@ impl Panel {
             Prev|Next=>self.page(what==Next),
             View(step)=>self.angle=(self.angle+step).rem_euclid(8),
             Model=>self.angle=(self.angle+1)%8,
-            Active|Files=>{self.materials=false;self.active=what==Active;self.angle=0;}
+            Graphics=>{self.graphics=!self.graphics;self.materials=false;}
+            Active|Files=>{self.graphics=false;self.materials=false;self.active=what==Active;self.angle=0;}
             Materials=>{self.materials=self.survival && self.progress.is_some();self.mat_offset=0;}
             MatScope(layer)=>{
                 if self.materials && (!layer || self.layer_supplies.is_some()) {
@@ -307,6 +311,8 @@ impl Panel {
     pub fn key(&mut self,key:&str)->bool {
         use Click::*;
         match key {
+            "key.keyboard.escape" if self.graphics=>self.queue(Graphics),
+            _ if self.graphics=>{},
             "key.keyboard.escape" if self.materials=>self.queue(Active),
             "key.keyboard.tab" if self.materials=>self.queue(MatSearch),
             "key.keyboard.backspace" if self.materials=>self.push(None),
@@ -344,6 +350,10 @@ impl FinterLab {
         let (copy,name,p,serial,oriented)={
             let mut state=self.state();
             state.lang=ui.lang;
+            ui.rendering=state.rendering;
+            if let Some(mode)=state.mode {
+                ui.rendering.solid=state.rendering.solid_for(mode,state.guide.is_some());
+            }
             ui.survival=in_survival;
             ui.overlay=state.overlay();
             let oriented=state.guide.as_ref().map(|g|{
@@ -382,6 +392,29 @@ impl FinterLab {
         let confirmed=std::mem::take(&mut ui.confirm);
         match button {
             Close=>return Ok(true),
+            RenderMode|Faces|Frustum|Strength(_) if ui.graphics=>{
+                let current=ui.rendering;
+                let (key,value)=match button {
+                    RenderMode=>("render_mode",u8::from(current.solid).to_string()),
+                    Faces=>("face_culling",(!current.faces).to_string()),
+                    Frustum=>("frustum_culling",(!current.frustum).to_string()),
+                    Strength(delta) if !current.solid=>("ghost_strength",
+                        (current.strength() as i32+delta).clamp(25,150).to_string()),
+                    _=>return Ok(false),
+                };
+                host.set_setting(ID,key,&value);
+                let settings=crate::render::Settings::read(host);
+                let saved=match button {
+                    RenderMode=>settings.solid!=current.solid,
+                    Faces=>settings.faces!=current.faces,
+                    Frustum=>settings.frustum!=current.frustum,
+                    _=>settings.strength().to_string()==value,
+                };
+                if !saved {return Err(ui.lang.text("No se pudo guardar el ajuste.","Could not save setting.").into());}
+                self.state().apply_rendering(settings,button==RenderMode);
+                ui.rendering=settings;
+                if button!=RenderMode {ui.rendering.solid=current.solid;}
+            }
             OpenFolder=>{
                 if !host.open_folder(ClientFolder::Data){return Err(format!("{} {ROOT}",ui.lang.text("Abre la carpeta","Open folder")));}
                 ui.notice=Some((ui.lang.text("Añade tus archivos y pulsa Actualizar.","Add files and press Refresh.").into(),false));

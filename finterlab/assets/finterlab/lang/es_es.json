@@ -6,5 +6,10 @@
   "key.finterlab.undo": "Deshacer",
   "key.finterlab.redo": "Rehacer",
   "key.finterlab.all_layers": "Todas las capas",
+  "setting.finterlab.mode": "Renderizado del plano",
+  "setting.finterlab.solid": "Sólido",
+  "setting.finterlab.hologram": "Holograma",
+  "setting.finterlab.faces": "Ocultar caras internas",
+  "setting.finterlab.frustum": "Recorte por cámara",
   "setting.finterlab.ghost_strength": "Intensidad del holograma (%)"
 }

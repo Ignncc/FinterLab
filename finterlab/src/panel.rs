@@ -244,9 +244,12 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     u.fill([x,y,w,1.],0xffa583f1);
     u.cube(x+14.,y+7.,7.);
     u.text("FinterLab",x+27.,y+11.,PAPER);
-    if w>=350. {u.text(env!("CARGO_PKG_VERSION"),x+83.,y+11.,MUTED);}
-    u.button([right-180.,y+6.,74.,18.],tr("Biblioteca","Library"),Files,if p.active{TILE}else{ACTIVE});
-    u.button([right-103.,y+6.,73.,18.],tr("Plano actual","Active plan"),Active,if p.active{ACTIVE}else{TILE});
+    if w>=420. {u.text(env!("CARGO_PKG_VERSION"),x+83.,y+11.,MUTED);}
+    let gw=if w>=345. {72.}else{22.};
+    u.button([right-183.-gw,y+6.,gw,18.],if gw>22. {tr("Render 3D","Rendering")}else{"3D"},
+        Graphics,if p.graphics{ACTIVE}else{TILE});
+    u.button([right-180.,y+6.,74.,18.],tr("Biblioteca","Library"),Files,if p.active || p.graphics{TILE}else{ACTIVE});
+    u.button([right-103.,y+6.,73.,18.],tr("Plano actual","Active plan"),Active,if p.active && !p.graphics{ACTIVE}else{TILE});
     u.button([right-24.,y+6.,18.,18.],"×",Close,TILE);
 
     let mut rows=p.rows;
@@ -259,7 +262,30 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     let rw=right-9.-rx;
     let bottom=top+body;
     let hint;
-    if p.materials {
+    if p.graphics {
+        let v=p.rendering;
+        let toggle=|on|if on {tr("Activado","On")}else{tr("Desactivado","Off")};
+        let step=(body/4.).floor().min(34.);
+        u.label(tr("Renderizado del plano","Plan rendering"),[left,y+33.,w-112.,17.],LILAC,false);
+        u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Graphics,TILE);
+        for (i,(label,value,action)) in [
+            (tr("Modo","Render mode"),if v.solid {tr("Sólido","Solid")}else{tr("Holograma","Hologram")},RenderMode),
+            (tr("Ocultar caras internas","Face culling"),toggle(v.faces),Faces),
+            (tr("Recorte por cámara","Frustum culling"),toggle(v.frustum),Frustum),
+        ].into_iter().enumerate(){
+            let row=top+step*i as f32;
+            u.label(label,[left,row,w-126.,step-4.],PAPER,false);
+            u.button([right-111.,row,102.,step-4.],value,action,if i==0 {PURPLE}else{TILE});
+        }
+        if !v.solid {
+            let row=top+step*3.;
+            u.label(tr("Opacidad relativa","Relative opacity"),[left,row,w-126.,step-4.],PAPER,false);
+            u.button([right-111.,row,23.,step-4.],"-",Strength(-5),TILE);
+            u.label(&format!("{}%",v.strength()),[right-88.,row,56.,step-4.],LILAC,true);
+            u.button([right-32.,row,23.,step-4.],"+",Strength(5),TILE);
+        }
+        hint=tr("Solo cambia la vista. El mundo se conserva.","Preview only. World blocks stay unchanged.").into();
+    } else if p.materials {
         if let Some(layer)=&p.layer_supplies {
             u.label(tr("Materiales","Materials"),[left,y+33.,w-210.,17.],LILAC,false);
             u.button([right-197.,y+33.,54.,17.],tr("Plano","Plan"),MatScope(false),if p.mat_layer{TILE}else{ACTIVE});
@@ -372,7 +398,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     }
     u.fill([x,y+h-19.,w,19.],0xff101320);
     let (msg,tint)=if let Some((s,err))=&p.notice {(s.as_str(),if *err{GOLD}else{GREEN})}
-        else if let Some(s)=p.key_warning.as_deref().filter(|_|!p.confirm && !p.materials && p.focus.is_none()) {(s,GOLD)}
+        else if let Some(s)=p.key_warning.as_deref().filter(|_|!p.confirm && !p.materials && !p.graphics && p.focus.is_none()) {(s,GOLD)}
         else{(hint.as_str(),MUTED)};
     u.label(msg,[left,y+h-19.,w-18.,19.],tint,false);
     (u.targets,rows,offset)
@@ -401,6 +427,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn graphics_tab_has_live_targets_and_only_shows_strength_for_holograms(){
+        for lang in [Language::Spanish,Language::English] {
+            for size in [[292.,204.],[320.,240.],[640.,360.]] {
+                let mut ui=Panel::default();
+                ui.lang=lang;
+                ui.active=true;
+                let mut d=TestDraw(size,0);
+                ui.targets=paint(&mut d,[0.;2],&ui,|_,_,_,_|false).0;
+                let &([x,y,w,h],_)=ui.targets.iter().find(|(_,c)|*c==Graphics).unwrap();
+                ui.click([x+w/2.,y+h/2.]);
+                assert!(ui.graphics);
+                for solid in [true,false] {
+                    ui.rendering.solid=solid;
+                    ui.targets=paint(&mut d,[0.;2],&ui,|_,_,_,_|false).0;
+                    for action in [RenderMode,Faces,Frustum,Strength(-5),Strength(5)] {
+                        let target=ui.targets.iter().find(|(_,c)|*c==action);
+                        if solid && matches!(action,Strength(_)) {assert!(target.is_none());continue;}
+                        let [x,y,w,h]=target.unwrap().0;
+                        let mut clicked=ui.clone();
+                        clicked.click([x+w/2.,y+h/2.]);
+                        assert_eq!(clicked.pending,Some(action));
+                    }
+                    assert!(!ui.targets.iter().any(|(_,c)|matches!(c,Place|Confirm|Undo|Redo|Show)));
+                }
+                ui.key("key.keyboard.escape");
+                assert!(!ui.graphics && ui.active);
+            }
+        }
+    }
     #[test]
     fn survival_shows_read_only_tools_and_pages_at_small_gui_scales() {
         let mut p=Panel::default();

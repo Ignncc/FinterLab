@@ -40,6 +40,24 @@ impl Default for Settings {
     fn default()->Self {Self{solid:true,faces:true,frustum:true,opacity:Opacity::default()}}
 }
 impl Settings {
+    pub fn register(r:&mut dyn mod_api::Registrar) {
+        use mod_api::SettingSpec;
+        for spec in [
+            SettingSpec::choice("render_mode","setting.finterlab.mode",["setting.finterlab.solid","setting.finterlab.hologram"],0),
+            SettingSpec::toggle("face_culling","setting.finterlab.faces",true),
+            SettingSpec::toggle("frustum_culling","setting.finterlab.frustum",true),
+            SettingSpec::range("ghost_strength","setting.finterlab.ghost_strength",25.,150.,5.,100.),
+        ] {let _=r.register_setting(spec);}
+    }
+    pub fn read(host:&dyn mod_api::ClientHost)->Self {
+        Self{
+            solid:host.setting_choice("render_mode")!=Some(1),
+            faces:host.setting_bool("face_culling").unwrap_or(true),
+            frustum:host.setting_bool("frustum_culling").unwrap_or(true),
+            opacity:Opacity::from_setting(host.setting_f64("ghost_strength")),
+        }
+    }
+    pub fn strength(self)->u32 {self.opacity.0}
     pub fn solid_for(self,mode:Mode,pinned:bool)->bool {
         if pinned {self.solid}else{match mode {Mode::Solid=>true,Mode::Ghost=>false,_=>self.solid}}
     }
@@ -1212,6 +1230,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn solid_default_respects_material_alpha_and_does_not_fade_conflicts(){
+        let mut settings=Settings::default();
+        assert!(settings.solid && settings.faces && settings.frustum);
+        for mode in [Mode::All,Mode::Solid,Mode::Rings(None)] {assert!(settings.solid_for(mode,false));}
+        assert!(!settings.solid_for(Mode::Ghost,false));
+        assert!(settings.solid_for(Mode::Ghost,true));
+        let low=Opacity::from_setting(Some(25.));
+        for mark in [None,Some(Mark::Unknown),Some(Mark::Missing),Some(Mark::Wrong)]{
+            assert_eq!(color_for(u32::MAX,true,mark,low),u32::MAX);
+            assert!(color_for(u32::MAX,false,mark,low)<0xff00_0000);
+        }
+        settings.solid=false;
+        assert!(!settings.solid_for(Mode::All,false));
+        assert!(!settings.solid_for(Mode::Ghost,true));
+        assert!(settings.solid_for(Mode::Solid,false));
+    }
     #[test]
     fn opacity_settings_change_alpha_only_and_solid_and_conflict_are_unchanged() {
         let low=Opacity::from_setting(Some(25.));

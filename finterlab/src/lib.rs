@@ -74,6 +74,7 @@ struct State {
     scratch:render::Scratch,
     palette: Palette,
     rendering:render::Settings,
+    settings_loaded:bool,
     corners:[Option<Pos>;2],
     clip:Option<Arc<blueprint::Blueprint>>,
     demo:bool,
@@ -87,6 +88,13 @@ struct State {
     serial: i64,
 }
 impl State {
+    fn apply_rendering(&mut self,settings:render::Settings,explicit_mode:bool){
+        if explicit_mode && self.guide.is_none() && matches!(self.mode,Some(Mode::Ghost|Mode::Solid)) {
+            self.mode=Some(if settings.solid {Mode::Solid}else{Mode::Ghost});
+        }
+        self.rendering=settings;
+        self.settings_loaded=true;
+    }
     fn overlay(&self)->bool {!self.survival && self.mode.is_some_and(|m|m!=Mode::Selection) && !self.overlay_disabled}
     fn active(&self)->Option<&Arc<blueprint::Blueprint>> {
         if self.demo {None} else {self.clip.as_ref()}
@@ -327,7 +335,7 @@ impl FinterLab {
 impl Hooks for FinterLab {
     fn register(&self,r:&mut dyn Registrar,_:&RegistrationContext) {
         shortcuts::register(r);
-        let _=r.register_setting(mod_api::SettingSpec::range("ghost_strength","setting.finterlab.ghost_strength",25.,150.,5.,100.));
+        render::Settings::register(r);
         bridge::register(r,self.inner.clone());
     }
 
@@ -415,6 +423,7 @@ impl Hooks for FinterLab {
         *self.desk()=shelf::Desk::default();
         let mut state=self.state();
         state.clear();
+        state.settings_loaded=false;
         state.clip_name.clear();
         state.clip=None;
         state.demo=false;
@@ -456,8 +465,16 @@ impl Hooks for FinterLab {
         }
     }
 
+    fn setting_changed(&self,host:&mut dyn ClientHost,event:&mut mod_api::SettingChangedEvent<'_>) {
+        let settings=render::Settings::read(host);
+        self.state().apply_rendering(settings,event.key=="render_mode");
+    }
+
     fn client_tick_pre(&self,host:&mut dyn ClientHost,_:&mut ClientTickPreEvent) {
-        self.state().rendering.opacity=render::Opacity::from_setting(host.setting_f64("ghost_strength"));
+        if !self.state().settings_loaded {
+            let settings=render::Settings::read(host);
+            self.state().apply_rendering(settings,false);
+        }
         self.tick_resume(host);
         self.tick_guide(host);
         self.tick_library(host);
@@ -512,6 +529,7 @@ impl Hooks for FinterLab {
         if host.mod_screen()!=Some(shelf::ID){return Flow::Continue;}
         if let Some(p)=self.desk().panel.as_mut() {
             use shelf::Click::*;
+            if p.graphics {return Flow::Cancel;}
             let dy=event.scroll[1];
             let over_model=p.targets.iter().any(|(r,c)|*c==Model && shelf::inside(*r,event.screen.mouse));
             if dy!=0. {
@@ -693,6 +711,17 @@ impl Hooks for FinterLab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preparing_or_failed_frames_cannot_authorize_creative_edits(){
+        let mut state=State{mode:Some(Mode::All),scene:Some(Scene::from_pose(scene::Pose::new([0;3],0,false).unwrap())),..Default::default()};
+        state.report=Report{frames:1,copies:5,excluded:8,sampled:2,pending:1,..Default::default()};
+        assert!(state.prepare(Operation::Place).is_err());
+        state.report.pending=0;
+        state.report.incompatible=true;
+        assert!(state.prepare(Operation::Place).is_err());
+        state.report.incompatible=false;
+        assert!(state.prepare(Operation::Check).is_ok());
+    }
     #[test]
     fn help_preserves_commands_and_describes_layer_reset_in_both_languages(){
         for (lang,key) in [(Language::Spanish,"Inicio · Todas las capas"),(Language::English,"Home · All layers")]{

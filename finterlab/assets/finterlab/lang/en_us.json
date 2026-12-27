@@ -6,5 +6,10 @@
   "key.finterlab.undo": "Undo",
   "key.finterlab.redo": "Redo",
   "key.finterlab.all_layers": "All layers",
+  "setting.finterlab.mode": "Plan rendering",
+  "setting.finterlab.solid": "Solid",
+  "setting.finterlab.hologram": "Hologram",
+  "setting.finterlab.faces": "Face culling",
+  "setting.finterlab.frustum": "Frustum culling",
   "setting.finterlab.ghost_strength": "Hologram intensity (%)"
 }
