@@ -593,6 +593,7 @@ pub fn decode(input:&[u8],lite:bool)->Result<Blueprint> {
     if input.len()>FILE_MAX {return Err(LARGE);}
     let mut buf=Vec::new();
     let rest=if input.starts_with(&[31,139]) {
+        // The BufRead decoder consumes only the first member of the slice.
         let mut gz=GzDecoder::new(input);
         (&mut gz).take(DECODED as u64+1).read_to_end(&mut buf).map_err(|_|BAD)?;
         if buf.len()>DECODED {return Err(LARGE);}
@@ -659,29 +660,29 @@ pub fn encode(clip:&Blueprint,version:i32)->Result<Vec<u8>> {
         let start=out.len();
         out.extend([0;4]);
         let mut n=0i32;
-        for (i,&cell) in clip.data.iter().enumerate() {
-            let Some(kind)=cell.checked_sub(1).and_then(|m|kinds[usize::from(m)]) else {continue};
+        for (&i,cargo) in &clip.cargo {
+            let Some(kind)=clip.data.get(i).and_then(|&cell|cell.checked_sub(1))
+                .and_then(|m|kinds.get(usize::from(m)).copied()).flatten() else {continue};
             tag(&mut out,8,"Id");string(&mut out,kind);
             tag(&mut out,11,"Pos");out.extend(3i32.to_be_bytes());
             for x in crate::blueprint::local(clip.span,i) {out.extend(x.to_be_bytes());}
             tag(&mut out,10,"Data");
-            match clip.cargo.get(&i) {
-                Some(Cargo::Loot(id,seed))=>{
+            match cargo {
+                Cargo::Loot(id,seed)=>{
                     tag(&mut out,8,"LootTable");string(&mut out,id);
                     tag(&mut out,4,"LootTableSeed");out.extend(seed.to_be_bytes());
                 }
-                Some(Cargo::Items(items))=>encode_stacks(&mut out,items),
-                Some(Cargo::Comparator(value))=>int(&mut out,"OutputSignal",i32::from(*value)),
-                Some(Cargo::Crafter{disabled,items})=>{
+                Cargo::Items(items)=>encode_stacks(&mut out,items),
+                Cargo::Comparator(value)=>int(&mut out,"OutputSignal",i32::from(*value)),
+                Cargo::Crafter{disabled,items}=>{
                     encode_stacks(&mut out,items);
                     tag(&mut out,11,"disabled_slots");out.extend(disabled.count_ones().to_be_bytes());
                     for slot in 0i32..9 {if disabled&(1u16<<slot)!=0{out.extend(slot.to_be_bytes());}}
                 }
-                Some(Cargo::Sign{front,back,waxed})=>{
+                Cargo::Sign{front,back,waxed}=>{
                     encode_sign_side(&mut out,"front_text",front);encode_sign_side(&mut out,"back_text",back);
                     tag(&mut out,1,"is_waxed");out.push(u8::from(*waxed));
                 }
-                None=>{},
             }
             out.extend([0,0]);
             if out.len()>DECODED {return Err(LARGE);}
@@ -736,7 +737,10 @@ pub fn encode(clip:&Blueprint,version:i32)->Result<Vec<u8>> {
     if out.len()>DECODED {return Err(LARGE);}
     let mut gz=GzEncoder::new(Vec::new(),Compression::fast());
     gz.write_all(&out).map_err(|_|BAD)?;
-    gz.finish().map_err(|_|BAD)
+    let bytes=gz.finish().map_err(|_|BAD)?;
+    // `decode` rejects files above FILE_MAX; never emit one it cannot read.
+    if bytes.len()>FILE_MAX {return Err(LARGE);}
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -759,6 +763,9 @@ mod tests {
             assert!(rotated.same_blocks(&decode(&saved,false).unwrap()));
         }
         assert!(decode(&bytes,true).is_err());
+        let mut trailing=bytes.clone();
+        trailing.extend_from_slice(&[1,2,3,4]);
+        assert!(decode(&trailing,false).is_err());
         bytes.pop();
         assert!(decode(&bytes,false).is_err());
     }

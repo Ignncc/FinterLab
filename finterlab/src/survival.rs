@@ -104,6 +104,10 @@ fn requirement(state:&str)->(String,usize) {
         "sweet_berry_bush"=>"sweet_berries","cocoa"=>"cocoa_beans",
         _ if id.contains("_wall_sign") || id.ends_with("_wall_banner") ||
             id.ends_with("_wall_hanging_sign")=>return (name.replace("_wall_","_"),quantity),
+        _ if id.ends_with("_wall_skull")=>
+            return (format!("minecraft:{}_skull",id.trim_end_matches("_wall_skull")),quantity),
+        _ if id.ends_with("_wall_head")=>
+            return (format!("minecraft:{}_head",id.trim_end_matches("_wall_head")),quantity),
         _=>id,
     };
     (format!("minecraft:{item}"),quantity)
@@ -403,6 +407,8 @@ mod tests {
         assert_eq!(requirement("minecraft:red_bed[part=head]").1,0);
         assert_eq!(requirement("minecraft:redstone_wire[power=4]"),("minecraft:redstone".into(),1));
         assert_eq!(requirement("minecraft:oak_wall_sign").0,"minecraft:oak_sign");
+        assert_eq!(requirement("minecraft:skeleton_wall_skull").0,"minecraft:skeleton_skull");
+        assert_eq!(requirement("minecraft:player_wall_head").0,"minecraft:player_head");
         assert_eq!(requirement("minecraft:leaf_litter[segment_amount=3]").1,3);
     }
 

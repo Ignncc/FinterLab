@@ -52,6 +52,7 @@ pub struct Report {
     pub faces_error: bool,
     pub text_error: bool,
     pub no_camera: bool,
+    pub conflicts_hidden: usize,
 }
 
 impl Report {
@@ -71,6 +72,7 @@ impl Report {
         if self.interior>0 {s.push_str(&format!(" · {} visibles · {} interiores omitidos",self.copies.saturating_sub(self.interior),self.interior));}
         if self.sampled>0 {s.push_str(&format!(" · vista reducida · {} fuera de muestra",self.sampled));}
         if self.approximate>0 {s.push_str(&format!(" · {} aproximados solo en pantalla",self.approximate));}
+        if self.conflicts_hidden>0 {s.push_str(&format!(" · {} conflictos lejanos sin marcar",self.conflicts_hidden));}
         if self.incompatible {s.push_str(" · vista incompleta");}
         if self.lines_error {s.push_str(" · error de bordes");}
         if self.faces_error {s.push_str(" · error de caras");}
@@ -107,20 +109,43 @@ fn offset_selection(lines:&mut [WorldLine],quads:&mut [WorldQuad],eye:V) {
     }
 }
 
-// The source oak_log is vertical. Rotate the whole unit cube about its centre.
-// The engine culls in model space, so invert the face mapping too.
-fn horizontal(copy:&mut ModelInstance, along_x:bool) {
-    let (matrix, world_face)=if along_x {
-        ([0.,1.,0.,0., -1.,0.,0.,1., 0.,0.,1.,0.],[4,5,2,3,1,0])
-    } else {
-        ([1.,0.,0.,0., 0.,0.,-1.,1., 0.,1.,0.,0.],[2,3,1,0,4,5])
-    };
-    copy.transform=matrix;
-    let mask=copy.hidden_faces;
-    copy.hidden_faces=0;
-    for (local,world) in world_face.into_iter().enumerate() {
-        if mask & (1<<world)!=0 { copy.hidden_faces|=1<<local; }
+// The engine culls faces by their baked local `cull` side, while neighbour
+// scans produce world directions. Derive the mapping from the instance's final
+// transform so rotated logs, stairs, trapdoors and connected parts hide exactly
+// the faces that touch a solid neighbour.
+const FACE_NORMAL: [[f32;3];6] = [
+    [0.,-1.,0.], [0.,1.,0.], [0.,0.,-1.], [0.,0.,1.], [-1.,0.,0.], [1.,0.,0.],
+];
+
+fn world_face(t:&[f32;12],local:usize)->usize {
+    let [x,y,z]=FACE_NORMAL[local];
+    let dir=[t[0]*x+t[1]*y+t[2]*z, t[4]*x+t[5]*y+t[6]*z, t[8]*x+t[9]*y+t[10]*z];
+    let mut best=(0usize,0f32);
+    for (axis,&v) in dir.iter().enumerate() {
+        if v.abs()>best.1 {best=(axis,v.abs());}
     }
+    match (best.0,dir[best.0]<0.) {
+        (0,true)=>4, (0,false)=>5,
+        (1,true)=>0, (1,false)=>1,
+        (2,true)=>2, _=>3,
+    }
+}
+
+fn local_hidden(world_mask:u8,t:&[f32;12])->u8 {
+    let mut hidden=0;
+    for local in 0..6 {
+        if world_mask & (1<<world_face(t,local))!=0 {hidden|=1<<local;}
+    }
+    hidden
+}
+
+// The source oak_log is vertical. Rotate the whole unit cube about its centre.
+fn horizontal(copy:&mut ModelInstance, along_x:bool) {
+    copy.transform=if along_x {
+        [0.,1.,0.,0., -1.,0.,0.,1., 0.,0.,1.,0.]
+    } else {
+        [1.,0.,0.,0., 0.,0.,-1.,1., 0.,1.,0.,0.]
+    };
 }
 
 fn arch(draw:&mut dyn WorldDrawContext, scene:&Scene, models:Palette, mode:Mode, eye:V, r:&mut Report,opacity:Opacity) {
@@ -132,9 +157,9 @@ fn arch(draw:&mut dyn WorldDrawContext, scene:&Scene, models:Palette, mode:Mode,
         let mut batch=Vec::with_capacity(10);
         for &(p,material,hidden) in &cells {
             if material==index {
-                let mut copy=ModelInstance::at(p,0xffff_ffff)
-                    .with_hidden_faces(hidden).with_color(color);
+                let mut copy=ModelInstance::at(p,0xffff_ffff).with_color(color);
                 if index==LOG && pose.log_axis()!=1 {horizontal(&mut copy,pose.log_axis()==0);}
+                copy.hidden_faces=local_hidden(hidden,&copy.transform);
                 offset_model(&mut copy,eye);
                 batch.push(copy);
             }
@@ -400,16 +425,17 @@ pub fn prepare(host:&dyn mod_api::ClientHost,source:&crate::blueprint::Blueprint
         let (proxy,approx,color,group,primary_turn,details)=&styles[m];
         let mut copy=ModelInstance::at(pos.map(f64::from),if *proxy {0xffff_ffff} else {*color})
             .with_color(if *proxy {*color} else {0xffff_ffff});
-        copy.hidden_faces=mask;
         if !*proxy {orient_model(&mut copy,&clip.palette[m]);}
         let mut primary=copy;
         rotate_y(&mut primary,*primary_turn);
+        primary.hidden_faces=local_hidden(mask,&primary.transform);
         out.batches[*group].1.push(primary);
         if !details.is_empty() {
             if out.detail_instances+details.len()<=detail_limit {
                 for &(index,turn) in details {
                     let mut part=copy;
                     rotate_y(&mut part,turn);
+                    part.hidden_faces=local_hidden(mask,&part.transform);
                     out.details[index].1.push(part);
                 }
                 out.detail_instances+=details.len();
@@ -428,8 +454,40 @@ fn sample_slot(n:usize)->usize {
     ((x^(x>>16)) as usize)%n
 }
 
+const CONFLICT_LIMIT:usize=96;
+#[cfg(test)]
+const CONFLICT_LINES:usize=24;
+
+#[derive(Default)]
+struct Conflicts {
+    nearest:std::collections::BinaryHeap<(u64,Pos)>,
+    hidden:usize,
+}
+impl Conflicts {
+    fn mark(&mut self,pos:Pos,dist_sq:f64) {
+        // Non-negative squared distances have the same bit and numeric order.
+        let key=(dist_sq.to_bits(),pos);
+        if self.nearest.len()<CONFLICT_LIMIT {
+            self.nearest.push(key);
+        } else {
+            self.hidden+=1;
+            if let Some(mut far)=self.nearest.peek_mut() {
+                if key<*far {*far=key;}
+            }
+        }
+    }
+    fn draw(&self,lines:&mut Vec<WorldLine>) {
+        for &(_,pos) in &self.nearest {guide_conflict(pos,lines);}
+    }
+}
+
+fn conflict_dist(min:V,eye:V,pos:Pos)->f64 {
+    let rel:V=std::array::from_fn(|a|min[a]+pos[a] as f64+0.5-eye[a]);
+    rel.iter().map(|v|v*v).sum()
+}
+
 fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:bool,
-         guide:Option<&View>,mut warnings:Option<&mut Vec<WorldLine>>,opacity:Opacity) {
+         guide:Option<&View>,mut conflicts:Option<&mut Conflicts>,opacity:Opacity) {
     // Reuse the same allocation across materials and frames. Rebuild from
     // immutable local positions so moving the camera cannot accumulate bias.
     batch.clear();
@@ -440,8 +498,9 @@ fn stage(batch:&mut Vec<ModelInstance>,local:&[ModelInstance],min:V,eye:V,solid:
             match g.mark(pos) {
                 Mark::Done|Mark::Outside=>false,
                 Mark::Wrong|Mark::Reorient|Mark::HalfSlab|Mark::PotOnly=>{
-                    if let Some(lines)=warnings.as_deref_mut().filter(|l|l.len()<96*24) {
-                        guide_conflict(std::array::from_fn(|a|min[a] as i32+pos[a]),lines);
+                    let world=std::array::from_fn(|a|min[a] as i32+pos[a]);
+                    if let Some(c)=conflicts.as_deref_mut() {
+                        c.mark(world,conflict_dist(min,eye,pos));
                     }
                     m.color=(m.color&0x00ff_ffff)|(GUIDE_WRONG_ALPHA<<24);
                     true
@@ -473,6 +532,7 @@ fn blueprint(draw:&mut dyn WorldDrawContext,scene:&Scene,view:&Prepared,mode:Mod
     let total:usize=view.batches.iter().map(|g|g.1.len()).sum();
     if remaining==0 && total!=0 {r.incompatible=true;return;}
     let mut seen=0usize;
+    let mut conflicts=Conflicts::default();
     for (handle,block_set) in &view.batches {
         if block_set.is_empty(){continue;}
         let start=seen;
@@ -480,11 +540,13 @@ fn blueprint(draw:&mut dyn WorldDrawContext,scene:&Scene,view:&Prepared,mode:Mod
         let keep=if remaining>=total {block_set.len()} else {seen*remaining/total-start*remaining/total};
         r.sampled+=block_set.len()-keep;
         if keep==0 {continue;}
-        stage(batch,&block_set[..keep],scene.min,eye,mode==Mode::Solid,guide,Some(lines),opacity);
+        stage(batch,&block_set[..keep],scene.min,eye,mode==Mode::Solid,guide,Some(&mut conflicts),opacity);
         if batch.is_empty(){continue;}
         if draw.draw_model_instances(*handle,batch).is_ok() {r.copies+=batch.len();}
         else {r.incompatible=true;}
     }
+    conflicts.draw(lines);
+    r.conflicts_hidden=conflicts.hidden;
     // Other mods share the same view. Never displace a primary block or
     // duplicate its conflict markers to spend the budget on decoration.
     if view.detailed_blocks==0 {return;}
@@ -718,26 +780,47 @@ mod tests {
     }
 
     #[test]
-    fn log_ends_and_local_masks_follow_the_world_axis() {
-        for (x,faces) in [(true,[4,5,2,3,1,0]),(false,[2,3,1,0,4,5])] {
-            for (local,&world) in faces.iter().enumerate() {
-                let mut copy=ModelInstance::at([0.;3],0xffffffff).with_hidden_faces(1<<world);
-                horizontal(&mut copy,x);
-                assert_eq!(copy.hidden_faces,1<<local);
-                let map=|[a,b,c]:[f32;3]|-> [f32;3] {
-                    std::array::from_fn(|i| {
-                        let m=&copy.transform[4*i..];
-                        a*m[0]+b*m[1]+c*m[2]+m[3]
-                    })
-                };
-                assert_eq!(map([0.5;3]),[0.5;3]);
-                assert_eq!(map([0.5,1.,0.5]),if x {[1.,0.5,0.5]} else {[0.5,0.5,1.]});
-                for n in 0..8 {
-                    let corner=std::array::from_fn(|i| ((n>>i)&1) as f32);
-                    assert!(map(corner).iter().all(|&v|v==0. || v==1.));
+    fn local_hidden_faces_follow_the_final_transform() {
+        let map=|[a,b,c]:[f32;3],t:&[f32;12]|-> [f32;3] {
+            std::array::from_fn(|i| {
+                let m=&t[4*i..];
+                a*m[0]+b*m[1]+c*m[2]
+            })
+        };
+        // Every orientation used by the preview hides the same world side
+        // after transforming the local face normal: logs, top stairs,
+        // trapdoors and multipart sides.
+        for along_x in [true,false] {
+            let mut log=ModelInstance::at([0.;3],0xffffffff);
+            horizontal(&mut log,along_x);
+            let faces=if along_x {[4,5,2,3,1,0]} else {[2,3,1,0,4,5]};
+            for (local,&expected) in faces.iter().enumerate() {
+                assert_eq!(world_face(&log.transform,local),expected);
+                assert_eq!(local_hidden(1<<expected,&log.transform),1<<local);
+                assert_eq!(map(FACE_NORMAL[local],&log.transform),FACE_NORMAL[expected].map(f32::from));
+            }
+            assert_eq!(log.hidden_faces,0);
+        }
+        for name in ["minecraft:oak_stairs[facing=north,half=top,shape=straight]",
+                     "minecraft:oak_stairs[facing=east,half=bottom,shape=outer_left]",
+                     "minecraft:oak_trapdoor[facing=south,half=top,open=true]",
+                     "minecraft:spruce_trapdoor[facing=west,half=bottom,open=false]"] {
+            for turn in 0..4 {
+                let mut copy=ModelInstance::at([0.;3],0xffffffff);
+                orient_model(&mut copy,name);
+                rotate_y(&mut copy,turn);
+                for world in 0..6 {
+                    let local=local_hidden(1<<world,&copy.transform);
+                    assert_eq!(local.count_ones(),1,"{name} turn {turn} world {world}");
+                    assert_eq!(map(FACE_NORMAL[local.trailing_zeros() as usize],&copy.transform),
+                               FACE_NORMAL[world].map(f32::from));
                 }
             }
         }
+        let mut copy=ModelInstance::at([0.;3],0xffffffff);
+        assert_eq!(local_hidden(0b11_1111,&copy.transform),0b11_1111);
+        offset_model(&mut copy,[12.,70.,6.]);
+        assert_eq!(local_hidden(0b101010,&copy.transform),0b101010);
     }
 
     #[test]
@@ -867,13 +950,38 @@ mod tests {
     }
 
     #[test]
+    fn conflict_markers_prioritise_the_nearest_blocks_under_the_shared_cap() {
+        let clip=crate::blueprint::Blueprint::new([130,1,1],vec!["minecraft:stone".into()],vec![1;130]).unwrap();
+        let mut marks=vec![Mark::Done;130];
+        for i in 0..10 {marks[i]=Mark::Wrong;}
+        for i in 20..130 {marks[i]=Mark::Wrong;}
+        let view=View{clip:std::sync::Arc::new(clip),layer:Some(0),marks:std::sync::Arc::new(marks)};
+        let near=(0..10).map(|x|ModelInstance::at([x as f64,0.,0.],0xffffffff)).collect::<Vec<_>>();
+        let far=(20..130).map(|x|ModelInstance::at([x as f64,0.,0.],0xffffffff)).collect::<Vec<_>>();
+        let mut lines=vec![];
+        let mut conflicts=Conflicts::default();
+        for local in [&far,&near] {
+            let mut batch=vec![];
+            stage(&mut batch,local,[0.;3],[0.5,0.5,0.5],false,Some(&view),Some(&mut conflicts),Opacity::default());
+        }
+        conflicts.draw(&mut lines);
+        assert_eq!(conflicts.nearest.len(),CONFLICT_LIMIT);
+        assert_eq!(lines.len(),CONFLICT_LIMIT*CONFLICT_LINES);
+        assert_eq!(conflicts.hidden,120-CONFLICT_LIMIT);
+        // All 10 nearby conflicts win the budget over distant ones.
+        assert_eq!(lines.iter().filter(|l|l.from[0]<15. && l.to[0]<15.).count(),10*CONFLICT_LINES);
+    }
+
+    #[test]
     fn guide_hides_correct_blocks_and_marks_wrong_positions() {
         let clip=crate::blueprint::Blueprint::new([3,1,1],vec!["minecraft:stone".into()],vec![1;3]).unwrap();
         let view=View{clip:std::sync::Arc::new(clip),layer:Some(0),
             marks:std::sync::Arc::new(vec![Mark::Done,Mark::Missing,Mark::Wrong])};
         let local=[0.,1.,2.].map(|x|ModelInstance::at([x,0.,0.],0xffffffff));
         let (mut batch,mut lines)=(vec![],vec![]);
-        stage(&mut batch,&local,[17.,-53.,-12.],[0.;3],false,Some(&view),Some(&mut lines),Opacity::default());
+        let mut conflicts=Conflicts::default();
+        stage(&mut batch,&local,[17.,-53.,-12.],[0.;3],false,Some(&view),Some(&mut conflicts),Opacity::default());
+        conflicts.draw(&mut lines);
         assert_eq!(batch.len(),2);
         assert_eq!(lines.len(),24);
         assert_eq!(batch[0].color,(GUIDE_MISSING_ALPHA<<24)|0x00ff_ffff);
@@ -934,7 +1042,9 @@ mod tests {
         let posts=[0.,1.,2.,3.].map(|x|ModelInstance::at([x,0.,0.],0xffffffff));
         let sides=posts.map(|p|pane_parts(p,[0;4])[1].1);
         let (mut batch,mut lines)=(vec![],vec![]);
-        stage(&mut batch,&posts,[1.;3],[0.;3],false,Some(&view),Some(&mut lines),Opacity::default());
+        let mut conflicts=Conflicts::default();
+        stage(&mut batch,&posts,[1.;3],[0.;3],false,Some(&view),Some(&mut conflicts),Opacity::default());
+        conflicts.draw(&mut lines);
         let primary=batch.clone();
         stage(&mut batch,&sides,[1.;3],[0.;3],false,Some(&view),None,Opacity::default());
         assert_eq!(batch.len(),3);

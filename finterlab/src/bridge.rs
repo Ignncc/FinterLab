@@ -18,6 +18,7 @@ const OBSTACLE:i32=20;
 const FRAGMENT:i32=30;
 const CHUNK:usize=12_000;
 const BUDGET:usize=4096;
+const MAX_PLAN:usize=crate::resume_data::MAX;
 
 #[derive(PayloadCodec)]
 struct Packet {
@@ -93,6 +94,7 @@ pub fn request(host:&mut dyn ClientHost, op:Operation, pose:Option<Pose>, serial
         return Err("Usa /flab all y espera a ver la vista completa.".into());
     }
     let data=pose.and(clip).map(Blueprint::pack).unwrap_or_default();
+    if data.len()>MAX_PLAN {return Err("El plano supera el límite de transferencia.".into());}
     let Pose{min:[x,y,z],turn,mirrored,..}=pose.unwrap_or_else(||Pose::new([0;3],0,false).unwrap());
     let packet=Packet{code,serial,dimension,x,y,z,turn:turn.into(),mirrored,overlay,data};
     if UPLOAD.lock().unwrap_or_else(|e|e.into_inner()).is_some(){
@@ -122,9 +124,16 @@ fn fragment(p:&Packet,at:usize)->Packet {
 pub fn pump(host:&mut dyn ClientHost) {
     let pending=UPLOAD.lock().unwrap_or_else(|e|e.into_inner()).take();
     let Some((p,mut at))=pending else{return};
-    if dimension(host).as_deref()!=Some(&p.dimension){return;}
+    if dimension(host).as_deref()!=Some(&p.dimension) {
+        let _=host.chat_line(crate::line("Transferencia cancelada al cambiar de dimensión.".into()));
+        return;
+    }
     for _ in 0..4 {
-        if let Err(e)=send(host,&fragment(&p,at)){let _=host.chat_line(crate::line(e));return;}
+        if let Err(e)=send(host,&fragment(&p,at)) {
+            // Never leave a half-sent plan blocking future requests.
+            let _=host.chat_line(crate::line(format!("{e} Vuelve a enviar el plano.")));
+            return;
+        }
         at+=CHUNK;
         if at>=p.data.len(){return;}
     }
@@ -146,7 +155,7 @@ fn assemble(partial:&mut Option<(Packet,usize)>,mut p:Packet)->Result<Option<Pac
         last
     };
     if at==0 {
-        if total<=CHUNK || total>isize::MAX as usize{return Err(BAD);}
+        if total<=CHUNK || total>MAX_PLAN || total>isize::MAX as usize{return Err(BAD);}
         *partial=None;
     }
     let end=at.checked_add(payload.len()-9).ok_or(BAD)?;

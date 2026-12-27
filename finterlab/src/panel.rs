@@ -137,14 +137,15 @@ impl Ui<'_> {
             let tint=match m.missing() {Some(0)=>GREEN,Some(_)=>GOLD,None=>MUTED};
             self.fill([x,top,w,ROW-1.],if i%2==0 {TILE}else{0xff1e2236});
             self.fill([x,top,2.,ROW-1.],tint);
-            let slot=[x+5.,top+2.];
-            self.fill([slot[0],slot[1],16.,16.],DARK);
+            let slot=[x+4.,top+1.,19.,19.];
+            self.fill(slot,0xff3a415e);
+            self.fill([slot[0]+1.,slot[1]+1.,slot[2]-2.,slot[3]-2.],DARK);
             // Native inventory model, including non-block ingredients.
-            if !icon(&m.id,self.d,slot,16.) {
-                self.label("?",[slot[0],slot[1],16.,16.],MUTED,true);
+            if !icon(&m.id,self.d,[slot[0],slot[1]],19.) {
+                self.label("?",slot,MUTED,true);
             }
             let title=m.id.trim_start_matches("minecraft:").replace('_'," ");
-            self.label(&title,[x+26.,top,name_width-28.,ROW-1.],PAPER,false);
+            self.label(&title,[x+27.,top,name_width-29.,ROW-1.],PAPER,false);
             for (col,n) in [Some(m.need),m.have,m.missing()].into_iter().enumerate() {
                 let text=n.map_or_else(||"–".into(),|v|v.to_string());
                 self.label(&text,[x+name_width+col as f32*step,top,step,ROW-1.],if col==2 {tint}else{LILAC},true);
@@ -409,7 +410,7 @@ mod tests {
             let next=buttons.iter().find(|(_,c)|*c==MatNext).unwrap().0;
             for (i,(id,[x,y],s)) in calls.iter().enumerate() {
                 assert_eq!(id,&format!("minecraft:material_{i}"));
-                assert_eq!(*s,16.);
+                assert_eq!(*s,19.);
                 assert!(*x>=0. && *y>=0. && *x+s<=size[0] && *y+s<=next[1]);
                 if i>0 {assert!(*y>=calls[i-1].1[1]+16.);}
             }

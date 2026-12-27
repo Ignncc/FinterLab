@@ -313,7 +313,9 @@ impl Blueprint {
     }
     fn facing_cargo(&self,i:usize,cargo:&Cargo,mirror:bool)->Cargo {
         let mut out=cargo.clone();
-        if mirror && self.palette[self.data[i] as usize-1].split('[').next().unwrap_or("").ends_with("_shelf") {
+        let shelf=mirror && self.data.get(i).and_then(|id|id.checked_sub(1)).and_then(|id|self.palette.get(usize::from(id)))
+            .is_some_and(|name|name.split('[').next().unwrap_or("").ends_with("_shelf"));
+        if shelf {
             if let Cargo::Items(v)=&mut out {
                 for item in v.iter_mut(){item.slot=2-item.slot;}
                 v.reverse();
