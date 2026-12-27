@@ -1,5 +1,5 @@
 //! Read-only planner. The client supplies observations; no world handles or edits here.
-use crate::{blueprint::{self,Blueprint},scene::{Pos,Pose}};
+use crate::{blueprint::{self,Blueprint},lang::Language,scene::{Pos,Pose}};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -207,8 +207,8 @@ impl Guide {
     pub fn current(&self)->Progress {
         self.view.layer.map_or(self.total,|y|self.layers[&y])
     }
-    pub fn layer_name(&self)->String {
-        self.view.layer.map_or_else(||"Todas".into(),|y|format!("Y {}",self.min[1]+y))
+    pub fn layer_name(&self,lang:Language)->String {
+        self.view.layer.map_or_else(||lang.text("Todas","All").into(),|y|format!("Y {}",self.min[1]+y))
     }
     pub fn change(&mut self,dir:i32){
         self.view.layer=match (dir.signum(),self.view.layer) {
@@ -247,15 +247,16 @@ impl Guide {
         };
         if back {words.rev().find_map(find)}else{words.find_map(find)}
     }
-    pub fn navigate(&mut self,dir:i32)->Result<String,String>{
+    pub fn navigate(&mut self,dir:i32,lang:Language)->Result<String,String>{
         if dir==0 {
             self.view.selected=None;
             self.hint=None;
             self.found=None;
-            return Ok("Guía · Prioridad por cercanía.".into());
+            return Ok(lang.text("Guía · Prioridad por cercanía.","Guide · Nearest first.").into());
         }
         let range=self.view.range();
-        if self.current().wrong==0 {return Err("Sin errores detectados en la vista actual.".into());}
+        let empty=lang.text("Sin errores detectados en la vista actual.","No errors detected in this view.");
+        if self.current().wrong==0 {return Err(empty.into());}
         let at=self.hint.filter(|&i|range.contains(&i) && self.view.marks[i].conflict());
         let next=if dir>0 {
             let split=at.map_or(range.start,|i|i+1);
@@ -263,11 +264,11 @@ impl Guide {
         }else{
             let split=at.unwrap_or(range.end);
             self.find_error(range.start..split,true).or_else(||self.find_error(split..range.end,true))
-        }.ok_or("Sin errores detectados en la vista actual.")?;
+        }.ok_or(empty)?;
         self.view.selected=Some(next);
         self.hint=Some(next);
         self.found=None;
-        Ok(self.hint())
+        Ok(self.hint(lang))
     }
 
     // Bound both reads and empty-cell traversal. Prioritize the visible layer
@@ -393,10 +394,10 @@ impl Guide {
             }
         }
     }
-    pub fn hint(&self)->String {
+    pub fn hint(&self,lang:Language)->String {
         let cur=self.current();
-        if self.total.done==self.total.total {return "¡Plano completo! · F8 para ocultar".into();}
-        if cur.done==cur.total {return "Capa lista · Re Pág para subir".into();}
+        if self.total.done==self.total.total {return lang.text("¡Plano completo! · F8 para ocultar","Plan complete! · F8 to hide").into();}
+        if cur.done==cur.total {return lang.text("Capa lista · Re Pág para subir","Layer complete · PgUp to move up").into();}
         if let Some(i)=self.hint {
             let clip=&self.view.clip;
             let local=blueprint::local(clip.span,i);
@@ -406,23 +407,28 @@ impl Guide {
             let mark=self.view.marks[i];
             let orientation=|state:&str|["facing","axis","half","type","rotation","hinge","face"].iter()
                 .filter_map(|k|prop(state,k)).map(|v|match v {
+                    "x"=>lang.text("eje X","X axis"),"y"=>lang.text("eje Y","Y axis"),"z"=>lang.text("eje Z","Z axis"),
+                    _ if lang==Language::English=>v,
                     "north"=>"norte","south"=>"sur","east"=>"este","west"=>"oeste",
-                    "x"=>"eje X","y"=>"eje Y","z"=>"eje Z","top"=>"arriba","bottom"=>"abajo",
-                    "left"=>"izquierda","right"=>"derecha","double"=>"doble",_=>v,
+                    "top"|"upper"=>"arriba","bottom"|"lower"=>"abajo",
+                    "left"=>"izquierda","right"=>"derecha","double"=>"doble",
+                    "floor"=>"suelo","wall"=>"pared","ceiling"=>"techo",_=>v,
                 }).collect::<Vec<_>>().join(" ");
             let verb=match mark {
-                Mark::Wrong=>"Corrige",Mark::Reorient=>"Reorienta",Mark::HalfSlab=>"Completa",
-                Mark::PotOnly=>"Planta",Mark::Excess=>"Reduce",_ if mark.partial()>0=>"Añade",_=>"Coloca",
+                Mark::Wrong=>lang.text("Corrige","Expected"),Mark::Reorient=>lang.text("Reorienta","Reorient"),
+                Mark::HalfSlab=>lang.text("Completa","Complete"),Mark::PotOnly=>lang.text("Planta","Plant"),
+                Mark::Excess=>lang.text("Reduce","Reduce"),_ if mark.partial()>0=>lang.text("Añade","Add"),
+                _=>lang.text("Coloca","Place"),
             };
             let item=if mark==Mark::PotOnly {id.trim_start_matches("potted_")}else{id};
             let detail=orientation(name);
             let target=format!("{item} {detail}").replace('_'," ");
             let extra=match mark {
-                Mark::Excess=>format!(" a {}",requirement(name).1),
+                Mark::Excess=>format!(" {} {}",lang.text("a","to"),requirement(name).1),
                 Mark::Reorient|Mark::Wrong=>self.found.as_ref().filter(|(at,_)|*at==i).map(|(_,s)|{
                     let actual=if mark==Mark::Reorient {orientation(s)}
                         else {base(s).trim_start_matches("minecraft:").replace('_'," ")};
-                    format!(" · hay {actual}")
+                    format!(" · {} {actual}",lang.text("hay","found"))
                 }).unwrap_or_default(),
                 Mark::HalfSlab|Mark::PotOnly=>String::new(),
                 _ if mark.partial()>0=>format!(" ×{}",mark.partial()),
@@ -430,14 +436,15 @@ impl Guide {
             };
             return format!("{verb} {}{extra} · {x} {y} {z}",target.trim_end());
         }
-        if cur.unknown>0 {format!("{} sin verificar · Acércate al plano",cur.unknown)}
-        else {"Buscando el siguiente bloque…".into()}
+        if cur.unknown>0 {format!("{} {}",cur.unknown,lang.text("sin verificar · Acércate al plano","unchecked · Move closer to the plan"))}
+        else {lang.text("Buscando el siguiente bloque…","Looking for the next block…").into()}
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use Language::{Spanish,English};
     fn guide()->Guide {
         let bp=Blueprint::new([2,3,1],vec!["minecraft:stone".into(),"minecraft:oak_slab[type=double]".into()],
             vec![1,1,0,0,2,0]).unwrap();
@@ -452,7 +459,7 @@ mod tests {
         g.scan(wrong);g.scan(wrong);
         g.change(1);g.change(1);
         for (dir,x) in [(-1,66),(1,0),(1,61),(1,66),(-1,61)] {
-            g.navigate(dir).unwrap();
+            g.navigate(dir,Spanish).unwrap();
             let mut reads=0;
             g.scan(|p,s|{reads+=1;wrong(p,s)});
             assert!(reads<=192);
@@ -461,16 +468,16 @@ mod tests {
         g.scan(|p,s|if p==[61,1,0] {Mark::Done}else{wrong(p,s)});
         assert_eq!(g.view.selected,None);
         assert_eq!(g.current().wrong,2);
-        g.navigate(1).unwrap();
+        g.navigate(1,Spanish).unwrap();
         g.scan(|_,_|Mark::Unknown);
-        assert!(g.navigate(-1).is_err());
+        assert!(g.navigate(-1,Spanish).is_err());
         assert_eq!(g.view.selected,None);
         g.change(0);
         g.scan(wrong);
-        g.navigate(1).unwrap();
-        g.navigate(0).unwrap();
+        g.navigate(1,Spanish).unwrap();
+        g.navigate(0,Spanish).unwrap();
         assert_eq!(g.view.selected,None);
-        g.navigate(-1).unwrap();
+        g.navigate(-1,Spanish).unwrap();
         g.change(1);
         assert_eq!(g.view.selected,None);
     }
@@ -485,12 +492,14 @@ mod tests {
         assert_eq!(g.total.wrong,2);
         g.scan(|p,s|compare(s,if p[0]==0 {s}else{"minecraft:red_candle[candles=4]"}));
         assert!(g.materials(None).is_empty());
-        assert!(g.hint().contains("Reduce"));
+        assert!(g.hint(Spanish).contains("Reduce"));
+        assert!(g.hint(English).contains("Reduce red candle to 3"));
         let log=Blueprint::new([1;3],vec!["minecraft:oak_log[axis=x]".into()],vec![1]).unwrap();
         let mut g=Guide::new(Arc::new(log),[0;3],(0,1)).unwrap();
         g.scan(|_,_|Mark::Reorient);
         g.record_found("minecraft:oak_log[axis=z]");
-        assert!(g.hint().contains("eje X · hay eje Z"));
+        assert!(g.hint(Spanish).contains("eje X · hay eje Z"));
+        assert!(g.hint(English).contains("X axis · found Z axis"));
     }
     #[test]
     fn placement_break_repair_unload_and_recheck() {
@@ -500,7 +509,7 @@ mod tests {
             [-5,-60,33]=>Mark::Wrong,[-4,-60,33]=>Mark::Done,[-5,-58,33]=>Mark::Missing,_=>panic!(),
         });
         assert_eq!(g.total,Progress{total:3,done:1,wrong:1,unknown:0});
-        assert!(g.hint().contains("Corrige stone"));
+        assert!(g.hint(Spanish).contains("Corrige stone"));
         assert_eq!(g.current().wrong,1);
         g.scan(|_,_|Mark::Done);
         assert_eq!(g.total.done,3);
@@ -524,7 +533,7 @@ mod tests {
         g.change(1);
         assert_eq!(g.view.range(),4..6);
         g.change(1);
-        assert_eq!(g.layer_name(),"Y -58");
+        assert_eq!(g.layer_name(Spanish),"Y -58");
         g.change(-1);
         assert_eq!(g.current().total,2);
         g.change(0);
@@ -569,17 +578,17 @@ mod tests {
         let mut g=guide();
         g.eye=Some([-3.5,-59.5,33.5]);
         g.scan(|_,_|Mark::Missing);
-        assert!(g.hint().contains("-4 -60 33"));
+        assert!(g.hint(Spanish).contains("-4 -60 33"));
         g.scan(|p,_|if p[1]==-58 {Mark::HalfSlab}else{Mark::Missing});
-        assert!(g.hint().contains("Completa oak slab doble · -5 -58 33"));
+        assert!(g.hint(Spanish).contains("Completa oak slab doble · -5 -58 33"));
         g.change(1);
         g.scan(|p,_|if p[1]==-58 {Mark::HalfSlab}else{Mark::Missing});
-        assert!(g.hint().contains("-4 -60 33"));
+        assert!(g.hint(Spanish).contains("-4 -60 33"));
         g.eye=Some([-5.,-60.,33.]);
         g.scan(|_,_|Mark::Missing);
-        assert!(g.hint().contains("-5 -60 33"));
+        assert!(g.hint(Spanish).contains("-5 -60 33"));
         g.scan(|p,_|if p[0]==-5 {Mark::Done}else{Mark::Missing});
-        assert!(g.hint().contains("-4 -60 33"));
+        assert!(g.hint(Spanish).contains("-4 -60 33"));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Keyboard shortcuts are armed by a rendered world frame. Horizon can report
 //! a key *after* that same key dismissed a screen, including the chat screen.
 use mod_api::{ClientHost,KeyAction,KeyRegistration,KeyConflictContext,Registrar};
-use crate::{State,scene::Mode,shelf::{ID,Language}};
+use crate::{State,scene::Mode,lang::Language,shelf::ID};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Shortcut { Rings, Move, Place, Undo, Redo }
@@ -68,9 +68,21 @@ impl Bindings {
         }
         None
     }
-    pub fn hints(&self)->String {
-        self.warning(Language::Spanish).unwrap_or_else(||format!("{} Anillos   ·   {} Mover   ·   {} Colocar",
-            self.label(0),self.label(1),self.label(2)))
+    fn hints(&self,lang:Language,survival:bool)->String {
+        self.warning(lang).unwrap_or_else(||{
+            let action=if survival {lang.text("Fijar guía","Pin guide")}else{lang.text("Colocar","Place")};
+            format!("{} {}   ·   {} {}   ·   {} {action}",self.label(0),lang.text("Anillos","Rings"),
+                self.label(1),lang.text("Mover","Move"),self.label(2))
+        })
+    }
+    fn guide_hints(&self,lang:Language)->String {
+        self.warning(lang).unwrap_or_else(||{
+            let mut text=lang.text("Re / Av Pág · Capas    F8 · Materiales","PgUp / PgDn · Layers    F8 · Materials").to_owned();
+            if self.0[1].0!="key.keyboard.unknown" {
+                text.push_str(&format!("    {} · {}",self.label(1),lang.text("Mover","Move")));
+            }
+            text
+        })
     }
 }
 
@@ -78,11 +90,13 @@ impl Bindings {
 pub struct Keyboard {
     pub bindings:Option<Bindings>,
     pub hints:Option<std::sync::Arc<str>>,
+    pub guide_hints:Option<std::sync::Arc<str>>,
     pub armed:bool,
 }
 impl Keyboard {
-    pub fn configure(&mut self,bindings:Bindings) {
-        self.hints=Some(bindings.hints().into());
+    pub fn configure(&mut self,bindings:Bindings,lang:Language,survival:bool) {
+        self.hints=Some(bindings.hints(lang,survival).into());
+        self.guide_hints=Some(bindings.guide_hints(lang).into());
         self.bindings=Some(bindings);
     }
     pub fn suspend(&mut self){*self=Self::default();}
@@ -122,7 +136,7 @@ mod tests {
     use crate::scene::{Action,Operation,Ray,Scene};
     fn keys()->Keyboard {
         let mut k=Keyboard::default();
-        k.configure(Bindings(KEYS.map(|(op,_,key,_)|(key.to_string(),default_mods(op)))));
+        k.configure(Bindings(KEYS.map(|(op,_,key,_)|(key.to_string(),default_mods(op)))),Language::Spanish,false);
         k.armed=true;
         k
     }
@@ -181,10 +195,27 @@ mod tests {
         assert_eq!(k.resolve("key.keyboard.enter",0),None);
         assert_eq!(k.resolve("key.keyboard.p",0),None);
         assert_eq!(k.resolve("key.keyboard.p",2),Some(Shortcut::Place));
-        assert!(k.hints().contains("Ctrl+P"));
+        assert!(k.hints(Language::Spanish,false).contains("Ctrl+P"));
         k.0[2]=k.0[1].clone();
         assert_eq!(k.resolve("key.keyboard.v",0),None);
-        assert!(k.hints().contains("V repetido"));
+        assert!(k.hints(Language::Spanish,false).contains("V repetido"));
+    }
+
+    #[test]
+    fn guide_keys_use_applied_bindings_and_language_without_changing_actions() {
+        let mut keyboard=keys();
+        let mut k=keyboard.bindings.take().unwrap();
+        k.0[1]=("key.keyboard.m".into(),2);
+        keyboard.configure(k.clone(),Language::English,true);
+        assert!(keyboard.guide_hints.as_deref().unwrap().contains("Ctrl+M · Move"));
+        assert!(keyboard.hints.as_deref().unwrap().contains("Enter Pin guide"));
+        assert_eq!(keyboard.press("key.keyboard.m",KeyAction::Press,2,true),Some(Shortcut::Move));
+        keyboard.configure(k.clone(),Language::Spanish,false);
+        assert!(keyboard.hints.as_deref().unwrap().contains("Enter Colocar"));
+        k.0[1]=("key.keyboard.unknown".into(),0);
+        assert!(!k.guide_hints(Language::English).contains("Move"));
+        keyboard.suspend();
+        assert!(keyboard.hints.is_none() && keyboard.guide_hints.is_none());
     }
 
     #[test]

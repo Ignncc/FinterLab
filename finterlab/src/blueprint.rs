@@ -404,14 +404,18 @@ impl Blueprint {
         let p=pose.with_span(self.span);
         self.cargo.iter().map(|(&i,c)|(p.remap(local(self.span,i)),self.facing_cargo(i,c,p.mirrored))).collect()
     }
-    pub fn cargo_notice(&self)->String {
+    pub fn cargo_notice(&self,lang:crate::lang::Language)->String {
         let mut parts=Vec::new();
-        if self.skipped_regions>0 {parts.push(format!("{} regiones omitidas",self.skipped_regions));}
-        if self.skipped_blocks>0 {parts.push(format!("{} bloques omitidos",self.skipped_blocks));}
-        if self.ignored>0 {parts.push(format!("{} datos omitidos",self.ignored));}
-        if self.adjusted_states>0 {parts.push(format!("{} estados adaptados",self.adjusted_states));}
-        if let Some(name)=&self.first_unknown {parts.push(format!("Ej.: {name}"));}
-        if !self.cargo.is_empty(){parts.push(format!("{} bloques con datos",self.cargo.len()));}
+        for (n,label) in [
+            (self.skipped_regions,lang.text("regiones omitidas","regions skipped")),
+            (self.skipped_blocks,lang.text("bloques omitidos","blocks skipped")),
+            (self.ignored,lang.text("datos omitidos","data entries skipped")),
+            (self.adjusted_states,lang.text("estados adaptados","states adjusted")),
+        ] {
+            if n>0 {parts.push(format!("{n} {label}"));}
+        }
+        if let Some(name)=&self.first_unknown {parts.push(format!("{} {name}",lang.text("Ej.:","Example:")));}
+        if !self.cargo.is_empty(){parts.push(format!("{} {}",self.cargo.len(),lang.text("bloques con datos","blocks with data")));}
         parts.join(" · ")
     }
     pub fn same_blocks(&self,other:&Self)->bool {

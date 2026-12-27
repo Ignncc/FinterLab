@@ -60,23 +60,26 @@ impl Report {
         self.no_camera || self.incompatible || self.missing!=0 || self.rejected!=0 ||
             self.lines_error || self.faces_error || self.text_error
     }
-    pub fn details(&self) -> String {
-        if self.no_camera {return "La cámara todavía no está disponible.".into();}
-        if self.frames==0 {return "Esperando la primera vista del mundo.".into();}
-        let mut s=format!("{} vistas · última entrega al motor · {} bloques · {} líneas · {} caras",
-            self.frames,self.copies,self.lines,self.quads);
+    pub fn details(&self,lang:crate::lang::Language) -> String {
+        if self.no_camera {return lang.text("La cámara todavía no está disponible.","Camera not available yet.").into();}
+        if self.frames==0 {return lang.text("Esperando la primera vista del mundo.","Waiting for the first world frame.").into();}
+        let mut s=format!("{} {} · {} {} · {} {} · {} {}",self.frames,
+            lang.text("vistas · última entrega al motor","frames · last submission"),
+            self.copies,lang.text("bloques","blocks"),self.lines,lang.text("líneas","lines"),self.quads,lang.text("caras","faces"));
         for (i,id) in MODELS.iter().enumerate() {
-            if self.missing & (1<<i)!=0 {s.push_str(&format!(" · falta {id}"));}
-            if self.rejected & (1<<i)!=0 {s.push_str(&format!(" · rechazado {id}"));}
+            if self.missing & (1<<i)!=0 {s.push_str(&format!(" · {} {id}",lang.text("falta","missing")));}
+            if self.rejected & (1<<i)!=0 {s.push_str(&format!(" · {} {id}",lang.text("rechazado","rejected")));}
         }
-        if self.interior>0 {s.push_str(&format!(" · {} visibles · {} interiores omitidos",self.copies.saturating_sub(self.interior),self.interior));}
-        if self.sampled>0 {s.push_str(&format!(" · vista reducida · {} fuera de muestra",self.sampled));}
-        if self.approximate>0 {s.push_str(&format!(" · {} aproximados solo en pantalla",self.approximate));}
-        if self.conflicts_hidden>0 {s.push_str(&format!(" · {} conflictos lejanos sin marcar",self.conflicts_hidden));}
-        if self.incompatible {s.push_str(" · vista incompleta");}
-        if self.lines_error {s.push_str(" · error de bordes");}
-        if self.faces_error {s.push_str(" · error de caras");}
-        if self.text_error {s.push_str(" · error de etiquetas");}
+        if self.interior>0 {s.push_str(&format!(" · {} {} · {} {}",self.copies.saturating_sub(self.interior),
+            lang.text("visibles","visible"),self.interior,lang.text("interiores omitidos","interior blocks skipped")));}
+        if self.sampled>0 {s.push_str(&format!(" · {} · {} {}",lang.text("vista reducida","partial preview"),
+            self.sampled,lang.text("fuera de muestra","outside sample")));}
+        if self.approximate>0 {s.push_str(&format!(" · {} {}",self.approximate,lang.text("aproximados solo en pantalla","approximate previews")));}
+        if self.conflicts_hidden>0 {s.push_str(&format!(" · {} {}",self.conflicts_hidden,lang.text("conflictos lejanos sin marcar","distant conflicts hidden")));}
+        if self.incompatible {s.push_str(lang.text(" · vista incompleta"," · incomplete preview"));}
+        if self.lines_error {s.push_str(lang.text(" · error de bordes"," · edge error"));}
+        if self.faces_error {s.push_str(lang.text(" · error de caras"," · face error"));}
+        if self.text_error {s.push_str(lang.text(" · error de etiquetas"," · label error"));}
         s
     }
 }

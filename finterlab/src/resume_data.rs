@@ -219,13 +219,15 @@ mod tests {
         let mut s=fixture();
         let b=Arc::make_mut(s.source.as_mut().unwrap());
         b.skipped_blocks=3;b.skipped_regions=1;b.adjusted_states=5;b.first_unknown=Some("mod:tile".into());
-        let notice=b.cargo_notice();
+        let notice=b.cargo_notice(crate::lang::Language::Spanish);
         let mut bytes=encode(&k,&s).unwrap();
         assert!(bytes.starts_with(WITH_NOTICES));
         assert_eq!(owner(&bytes).unwrap(),k);
         s.layer=None;
         let changed=relayer(&k,&s,&bytes).unwrap();
-        assert_eq!(decode(&k,&changed).unwrap().source.unwrap().cargo_notice(),notice);
+        let restored=decode(&k,&changed).unwrap().source.unwrap();
+        assert_eq!(restored.cargo_notice(crate::lang::Language::Spanish),notice);
+        assert!(restored.cargo_notice(crate::lang::Language::English).contains("blocks skipped"));
         let end=bytes.len()-split(&k,&bytes).unwrap().payload.len();
         for n in 0..=end {assert!(decode(&k,&bytes[..n]).is_err());}
         bytes[end-1]=b'\n';

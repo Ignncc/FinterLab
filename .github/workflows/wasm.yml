@@ -49,7 +49,7 @@ jobs:
           key: ${{ steps.sdk.outputs.cache-primary-key }}
       - name: Test clipboard, 3D rotations, ring input, placement and history
         run: |
-          printf 'mod scene; mod placement; mod gizmo; mod blueprint; mod survival;\n' > finterlab/src/verify.rs
+          printf 'mod lang; mod scene; mod placement; mod gizmo; mod blueprint; mod survival;\n' > finterlab/src/verify.rs
           rustc --test --edition=2024 finterlab/src/verify.rs -o "$RUNNER_TEMP/test_scene"
           "$RUNNER_TEMP/test_scene"
           rm finterlab/src/verify.rs

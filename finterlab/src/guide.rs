@@ -2,7 +2,8 @@
 //! inventory only. This module never constructs or submits a server operation.
 use crate::{FinterLab,State,clipboard,scene::{Mode,Operation},survival::{self,Guide,Inventory,Mark}};
 use mod_api::{ClientHost,GameMode,DrawContext};
-use std::{collections::HashMap,sync::Arc};
+use std::{borrow::Cow,collections::HashMap,sync::Arc};
+use crate::lang::Language;
 
 pub fn mode(host:&dyn ClientHost)->Option<GameMode>{
     host.local_player()?.game_mode(host)
@@ -19,6 +20,10 @@ pub fn inventory(host:&dyn ClientHost)->Option<Inventory> {
 }
 
 impl State {
+    fn pinned(&mut self)->Result<&mut Guide,String>{
+        self.guide.as_mut().ok_or_else(||self.lang.text("Fija primero la guía en supervivencia.",
+            "Pin a guide in survival first.").into())
+    }
     pub fn set_survival(&mut self,enabled:bool) {
         if self.survival==enabled {return;}
         self.survival=enabled;
@@ -29,26 +34,30 @@ impl State {
     }
 
     pub fn navigate(&mut self,dir:i32)->Result<String,String>{
-        self.guide.as_mut().ok_or("Fija primero la guía con Enter en supervivencia.")?.navigate(dir)
+        let lang=self.lang;
+        self.pinned()?.navigate(dir,lang)
     }
     pub fn layer(&mut self,dir:i32)->Result<String,String> {
-        let guide=self.guide.as_mut().ok_or("Fija primero la guía con Enter en supervivencia.")?;
+        let lang=self.lang;
+        let guide=self.pinned()?;
         guide.change(dir);
-        let label=guide.layer_name();
+        let label=guide.layer_name(lang);
         self.preview=None;
         self.serial=self.serial.wrapping_add(1);
-        Ok(format!("Guía · {label}"))
+        Ok(format!("{} · {label}",lang.text("Guía","Guide")))
     }
 }
 
 impl FinterLab {
     pub fn start_guide(&self,host:&dyn ClientHost,op:Operation)->Result<(),String>{
+        let lang=self.state().lang;
         if !matches!(op,Operation::Place|Operation::Check) {
-            return Err("En supervivencia construyes a mano. El historial es de creativo.".into());
+            return Err(lang.text("En supervivencia construyes a mano. El historial es de creativo.",
+                "Build by hand in survival. History is only available in creative.").into());
         }
         if mode(host)!=Some(GameMode::Survival) ||
             !host.client_session().client_server().is_some_and(|s|s.integrated_local) {
-            return Err("Abre un mundo local en supervivencia para usar la guía.".into());
+            return Err(lang.text("Abre un mundo local en supervivencia para usar la guía.","Open a local survival world to use the guide.").into());
         }
         let (source,pose,serial)={
             let mut st=self.state();
@@ -58,18 +67,18 @@ impl FinterLab {
                 return Ok(());
             }
             let pose=st.scene.filter(|s|!s.dragging() && st.mode.is_some_and(Mode::models))
-                .and_then(|s|s.pose()).ok_or("Muestra el plano con F8 y suelta los controles.")?;
+                .and_then(|s|s.pose()).ok_or(lang.text("Muestra el plano con F8 y suelta los controles.","Show the plan with F8 and release the controls."))?;
             (st.active().cloned(),pose,st.serial)
         };
         let height=host.client_session().client_level().and_then(|l|l.height(host))
-            .ok_or("No se pudo leer la altura de la dimensión.")?;
+            .ok_or(lang.text("No se pudo leer la altura de la dimensión.","Could not read dimension height."))?;
         let clip=match source {
             Some(c)=>clipboard::oriented(host,&c,pose)?,
             None=>survival::arch(pose)?,
         };
         let guide=Guide::new(Arc::new(clip),pose.min,height)?;
         let mut st=self.state();
-        if st.serial!=serial {return Err("La vista cambió. Inténtalo otra vez.".into());}
+        if st.serial!=serial {return Err(lang.text("La vista cambió. Inténtalo otra vez.","The view changed. Try again.").into());}
         st.invalidate();
         st.preview=None;
         st.report=Default::default();
@@ -113,36 +122,87 @@ impl FinterLab {
 
 pub struct Hud {
     title:String, short:String, detail:String, progress:f32, alert:bool,
+    keys:Arc<str>, positioned:bool,
 }
+
+// Preserve the complete location when shortening an instruction. Binary
+// search bounds the number of host measurements even for long block IDs.
+fn fit(text:&str,positioned:bool,limit:f32,mut width:impl FnMut(&str)->f32)->Cow<'_,str> {
+    if width(text)<=limit {return Cow::Borrowed(text);}
+    let (body,suffix)=if positioned {
+        if let Some((body,pos))=text.rsplit_once(" · ") {
+            if width(pos)>limit {return Cow::Borrowed("");}
+            let suffix=&text[body.len()..];
+            if width(&format!("…{suffix}"))>limit {return Cow::Borrowed(pos);}
+            (body,suffix)
+        }else{(text,"")}
+    }else{(text,"")};
+    if width("…")>limit {return Cow::Borrowed("");}
+    let (mut lo,mut hi)=(0,body.len());
+    let mut candidate=String::with_capacity(text.len()+3);
+    while lo<hi {
+        let mid=body.ceil_char_boundary((lo+hi).div_ceil(2));
+        candidate.clear();
+        candidate.push_str(&body[..mid]);
+        candidate.push('…');
+        candidate.push_str(suffix);
+        if width(&candidate)<=limit {lo=mid;}
+        else {hi=body.floor_char_boundary(mid-1);}
+    }
+    candidate.truncate(lo);
+    candidate.push('…');
+    candidate.push_str(suffix);
+    Cow::Owned(candidate)
+}
+
 impl Hud {
-    pub fn new(g:&Guide,report:crate::render::Report)->Self {
+    pub fn new(g:&Guide,report:crate::render::Report,lang:Language,keys:Option<Arc<str>>)->Self {
         let p=g.current();
         let t=g.total;
-        let label=g.layer_name();
+        let label=g.layer_name(lang);
         let outside=g.view.clip.count-t.total;
-        let warning=if report.failed() {" · Error de vista".to_string()}
-            else if report.sampled>0 {" · Vista parcial".to_string()}
-            else if p.wrong>0 {format!(" · {} en rojo",p.wrong)}
-            else if p.unknown>0 {format!(" · {} por revisar",p.unknown)}
-            else if outside>0 {format!(" · {outside} fuera")}else{String::new()};
+        let mut warning=if report.failed() {lang.text(" · Error de vista"," · Preview error").to_string()}
+            else if p.wrong==1 {" · 1 error".to_string()}
+            else if p.wrong>0 {format!(" · {} {}",p.wrong,lang.text("errores","errors"))}
+            else if p.unknown>0 {format!(" · {} {}",p.unknown,lang.text("por revisar","unchecked"))}
+            else if outside>0 {format!(" · {outside} {}",lang.text("fuera","outside"))}else{String::new()};
+        if report.sampled>0 {warning.push_str(lang.text(" · Vista parcial"," · Partial preview"));}
         let short=format!("{label} · {}/{}{warning}",p.done,p.total);
-        let title=format!("Guía · {short}   |   Plano {}/{}",t.done,t.total);
-        Self{title,short,detail:g.hint(),progress:p.done as f32/p.total as f32,alert:p.wrong>0}
+        let title=format!("{} · {short}   |   {} {}/{}",lang.text("Guía","Guide"),lang.text("Plano","Plan"),t.done,t.total);
+        let keys=keys.unwrap_or_else(||lang.text("F8 · Materiales","F8 · Materials").into());
+        Self{title,short,detail:g.hint(lang),progress:p.done as f32/p.total as f32,
+            alert:p.wrong>0,keys,positioned:g.hint_position().is_some()}
     }
     pub fn draw(self,d:&mut dyn DrawContext,width:f32) {
         let header=if d.text_width(&self.title)+20.<=width {self.title}else{self.short};
-        let keys="Re / Av Pág · Capas    F8 · Materiales    V · Mover";
+        let keys=&*self.keys;
         let w=(d.text_width(&header).max(d.text_width(&self.detail)).max(d.text_width(keys))+18.)
             .min(width-6.).max(8.);
         let x=((width-w)*0.5).floor();
         let color=if self.alert {0xffff848d}else{0xff83e1c7};
         d.fill([x,6.,w,42.],0xde151528);
         d.fill([x,6.,2.,42.],color);
-        for (i,(mut s,tint)) in [(header,0xffd8bfff),(self.detail,color),(keys.to_owned(),0xffbdc1db)].into_iter().enumerate() {
-            while !s.is_empty() && d.text_width(&s)+12.>w {s.pop();}
-            d.text(&s,[x+7.,10.+12.*i as f32],tint,true);
+        for (i,(s,tint)) in [(header.as_str(),0xffd8bfff),(self.detail.as_str(),color),(keys,0xffbdc1db)].into_iter().enumerate() {
+            let fitted=fit(s,i==1 && self.positioned,w-14.,|s|d.text_width(s));
+            d.text(&fitted,[x+7.,10.+12.*i as f32],tint,true);
         }
         d.fill([x,47.,w,2.],0xff40365a);
         if self.progress>0. {d.fill([x,47.,w*self.progress,2.],color);}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn narrow_hud_keeps_whole_coordinates_and_multibyte_text() {
+        let pos="-123456 64 -987654";
+        let text=format!("Añade vela ×2 · {pos}");
+        for limit in 0..48 {
+            let fitted=fit(&text,true,limit as f32,|s|s.chars().count() as f32);
+            assert!(fitted.chars().count()<=limit);
+            if limit>=pos.len(){assert!(fitted.ends_with(pos));}else{assert!(fitted.is_empty());}
+            if limit>=text.chars().count(){assert_eq!(fitted,text);}
+        }
     }
 }

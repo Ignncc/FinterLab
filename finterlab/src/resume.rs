@@ -23,6 +23,9 @@ fn world(host:&dyn ClientHost)->Option<WorldKey>{
 }
 fn path(key:&WorldKey)->Result<ConfigPath,String> {ConfigPath::new(&key.path()).map_err(|e|e.to_string())}
 fn notice(host:&mut dyn ClientHost,message:String) {let _=host.chat_line(crate::line(message));}
+fn restored(lang:crate::lang::Language)->String {
+    lang.text("Guía recuperada · Comprobando bloques del mundo.","Guide restored · Checking world blocks.").into()
+}
 
 fn saved(host:&dyn ClientHost,key:&WorldKey)->Result<Option<Vec<u8>>,String>{
     let path=path(key)?;
@@ -72,13 +75,15 @@ impl FinterLab {
     }
 
     pub fn resume_command(&self,host:&dyn ClientHost)->Result<String,String>{
-        if guide::mode(host)!=Some(GameMode::Survival){return Err("La guía guardada se recupera en supervivencia.".into());}
-        let key=world(host).ok_or("Abre un mundo local.")?;
+        let lang=self.state().lang;
+        if guide::mode(host)!=Some(GameMode::Survival){return Err(lang.text("La guía guardada se recupera en supervivencia.","Resume saved guides in survival.").into());}
+        let key=world(host).ok_or(lang.text("Abre un mundo local.","Open a local world."))?;
         let mut tracker=Tracker{world:Some(key.clone()),attempted:true,..Default::default()};
         let result=self.restore_checkpoint(host,&key,&mut tracker);
         if result.is_err(){tracker.blocked=true;}
         *self.resume.lock().unwrap_or_else(|e|e.into_inner())=tracker;
-        result.map(|found|if found {"Guía recuperada · Comprobando bloques del mundo.".into()}else{"No hay una guía guardada en este mundo y dimensión.".into()})
+        result.map(|found|if found {restored(lang)}else{lang.text("No hay una guía guardada en este mundo y dimensión.",
+            "No saved guide in this world and dimension.").into()})
     }
 
     pub fn tick_resume(&self,host:&mut dyn ClientHost){
@@ -104,9 +109,16 @@ impl FinterLab {
             tracker.attempted=true;
             if self.state().mode.is_none() {
                 match self.restore_checkpoint(host,&key,&mut tracker){
-                    Ok(true)=>notice(host,"Guía recuperada · Comprobando bloques del mundo.".into()),
+                    Ok(true)=>{
+                        let message=restored(crate::language(host));
+                        notice(host,message);
+                    }
                     Ok(false)=>{},
-                    Err(e)=>{tracker.blocked=true;notice(host,format!("No se pudo recuperar la guía · {e}"));}
+                    Err(e)=>{
+                        tracker.blocked=true;
+                        let message=crate::language(host).text("No se pudo recuperar la guía","Could not restore the guide");
+                        notice(host,format!("{message} · {e}"));
+                    }
                 }
             }
         }
@@ -129,7 +141,11 @@ impl FinterLab {
                 })();
                 match result {
                     Ok(bytes)=>{tracker.encoded=Some(bytes);tracker.blocked=false;}
-                    Err(e)=>{tracker.encoded=None;tracker.blocked=true;notice(host,format!("No se pudo guardar la guía · {e}"));}
+                    Err(e)=>{
+                        tracker.encoded=None;tracker.blocked=true;
+                        let message=crate::language(host).text("No se pudo guardar la guía","Could not save the guide");
+                        notice(host,format!("{message} · {e}"));
+                    }
                 }
                 // Don't retry a failed disk write on every tick. Another
                 // position/layer change or a new pin can try again.
@@ -142,7 +158,10 @@ impl FinterLab {
                 if saved(host,&key)?.is_some(){host.data_files().delete(&path(&key)?).map_err(|e|e.to_string())?;}
                 Ok(())
             })();
-            if let Err(e)=result {notice(host,format!("No se pudo quitar la guía guardada · {e}"));}
+            if let Err(e)=result {
+                let message=crate::language(host).text("No se pudo quitar la guía guardada","Could not remove the saved guide");
+                notice(host,format!("{message} · {e}"));
+            }
             tracker.encoded=None;
         }
         *self.resume.lock().unwrap_or_else(|e|e.into_inner())=tracker;
@@ -163,7 +182,7 @@ mod tests {
         let oriented=Arc::new(source.oriented(pose,source.palette.clone()).unwrap());
         let mut guide=Guide::new(oriented,pose.min,(-64,384)).unwrap();
         guide.restore_layer(Some(1));
-        assert_eq!(guide.layer_name(),"Y 65");
+        assert_eq!(guide.layer_name(crate::lang::Language::Spanish),"Y 65");
         assert_eq!(guide.total.done,0);
         assert_eq!(guide.total.unknown,6);
         let mut state=State::default();

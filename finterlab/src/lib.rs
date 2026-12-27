@@ -1,5 +1,6 @@
 //! Integrated-world placement probe with a purely visual client preview.
 mod blueprint;
+mod lang;
 mod clipboard;
 mod format;
 mod bridge;
@@ -26,6 +27,11 @@ use mod_api::{
 };
 use scene::{Tool, Action, Mode, Ray, Scene, AXES, MODES, CONTROLS, Operation, Pos};
 use render::{MODELS, Palette, Report};
+use lang::Language;
+
+fn language(host:&dyn ClientHost)->Language {
+    Language::from_code(host.client_session().client_language().as_deref())
+}
 
 const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\nR · Anillos   V · Mover   Enter · Fijar guía o colocar en creativo\nSupervivencia · /flab guide · /flab layer up|down|all · /flab resume · F8 Materiales\nErrores · /flab error next|prev|auto\nCreativo · Ctrl+Z · Deshacer   Ctrl+Y · Rehacer\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab overlay on|off · Superponer bloques (activo al abrir un plano)\n/flab check · place (coloca en creativo) · undo · redo";
 
@@ -38,6 +44,7 @@ const MIDDLE:i32=2;
 
 #[derive(Default)]
 struct State {
+    lang:Language,
     survival:bool,
     guide:Option<survival::Guide>,
     keys:shortcuts::Keyboard,
@@ -95,11 +102,12 @@ impl State {
     }
 
     fn command(&mut self,action:Action)->String {
+        let lang=self.lang;
         if self.mode==Some(Mode::Selection) {
             match action {
                 Action::Here|Action::Show(_)=>self.clear(),
                 Action::Rotate(_)|Action::Turn(_,_)|Action::Flip(_)|Action::Move(_,_)=>{
-                    return "Usa /flab copy antes de mover o girar.".into();
+                    return lang.text("Usa /flab copy antes de mover o girar.","Use /flab copy before moving or rotating.").into();
                 }
                 _=>{}
             }
@@ -107,48 +115,51 @@ impl State {
         match action {
             Action::Help=>return HELP.into(),
             Action::Overlay(enabled)=>{
-                if self.survival{return "Superponer solo está disponible en creativo.".into();}
-                if self.mode.is_none() || self.mode==Some(Mode::Selection){return "Muestra un plano primero.".into();}
+                if self.survival{return lang.text("Superponer solo está disponible en creativo.","Overlay is only available in creative.").into();}
+                if self.mode.is_none() || self.mode==Some(Mode::Selection){return lang.text("Muestra un plano primero.","Show a plan first.").into();}
                 self.overlay_disabled=!enabled;
                 self.invalidate();
-                return if enabled {"Superponer activo · Reemplaza bloques y conserva contenedores.".into()}
-                       else {"Superponer desactivado · Solo espacio libre.".into()};
+                return if enabled {lang.text("Superponer activo · Reemplaza bloques y conserva contenedores.",
+                    "Overlay on · Replaces blocks and preserves containers.").into()}
+                       else {lang.text("Superponer desactivado · Solo espacio libre.","Overlay off · Empty space only.").into()};
             }
-            Action::Clear=>{self.clear();return "Vista previa eliminada.".into();}
+            Action::Clear=>{self.clear();return lang.text("Vista previa eliminada.","Preview cleared.").into();}
             Action::Status=>{
                 if let Some(g)=&self.guide {
                     let p=g.total;
-                    let mut status=format!("{} · {}/{} bloques · {} por corregir · {} sin verificar · {} fuera de altura · {}",
-                        g.layer_name(),p.done,p.total,p.wrong,p.unknown,g.view.clip.count-p.total,g.hint());
-                    let note=g.view.clip.cargo_notice();
+                    let mut status=format!("{} · {}/{} {} · {} {} · {} {} · {} {} · {}",
+                        g.layer_name(lang),p.done,p.total,lang.text("bloques","blocks"),p.wrong,lang.text("por corregir","to fix"),
+                        p.unknown,lang.text("sin verificar","unchecked"),g.view.clip.count-p.total,
+                        lang.text("fuera de altura","outside build height"),g.hint(lang));
+                    let note=g.view.clip.cargo_notice(lang);
                     if !note.is_empty(){status.push_str(&format!(" · {note}"));}
-                    if g.view.clip.omitted>0 {status.push_str(&format!(" · {} entidades omitidas",g.view.clip.omitted));}
+                    if g.view.clip.omitted>0 {status.push_str(&format!(" · {} {}",g.view.clip.omitted,lang.text("entidades omitidas","entities skipped")));}
                     return status;
                 }
-                let Some(mode)=self.mode else {return "Sin vista previa. Usa /flab all.".into()};
-                let mut s=format!("{} · {}",mode.label(),self.report.details());
+                let Some(mode)=self.mode else {return lang.text("Sin vista previa. Usa /flab all.","No preview. Use /flab all.").into()};
+                let mut s=format!("{} · {}",mode.label(lang),self.report.details(lang));
                 if let Some(e)=self.preview.as_ref().and_then(|v|v.error.as_ref()) {s.push_str(&format!(" · {e}"));}
-                if self.overlay() {s.push_str(" · Superponer activo");}
+                if self.overlay() {s.push_str(lang.text(" · Superponer activo"," · Overlay on"));}
                 if let Some(c)=self.active() {
-                    let note=c.cargo_notice();
+                    let note=c.cargo_notice(lang);
                     if !note.is_empty(){s.push_str(&format!(" · {note}"));}
                 }
                 if let Some(scene)=self.scene {
                     let [x,y,z]=scene.min;
-                    s.push_str(&format!(" · origen {x} {y} {z} · {}",scene.orientation()));
-                    if let Some([a,b,c])=self.blocked {s.push_str(&format!(" · obstáculo {a} {b} {c}"));}
+                    s.push_str(&format!(" · {} {x} {y} {z} · {}",lang.text("origen","origin"),scene.orientation(lang)));
+                    if let Some([a,b,c])=self.blocked {s.push_str(&format!(" · {} {a} {b} {c}",lang.text("obstáculo","obstacle")));}
                 }
                 return s;
             }
             Action::Library(_)|Action::Request(_)=>return HELP.into(),
             Action::Rotate(_)|Action::Turn(_,_)|Action::Flip(_)|Action::Move(_,_)=>{
-                let Some(scene)=self.scene.as_mut() else {return "Primero usa /flab all.".into();};
+                let Some(scene)=self.scene.as_mut() else {return lang.text("Primero usa /flab all.","Use /flab all first.").into();};
                 scene.transform(action);
                 let [x,y,z]=scene.min;
-                let orientation=scene.orientation();
+                let orientation=scene.orientation(lang);
                 self.invalidate();
                 self.report=Report::default();
-                return format!("{orientation} · origen {x} {y} {z} · /flab check");
+                return format!("{orientation} · {} {x} {y} {z} · /flab check",lang.text("origen","origin"));
             }
             Action::Here=>{self.scene=None;self.mode=Some(self.mode.unwrap_or(Mode::All));}
             Action::Show(mode)=>{
@@ -160,12 +171,14 @@ impl State {
         self.report=Report::default();
         let mode=self.mode.unwrap_or(Mode::All);
         let hint=if matches!(mode,Mode::Rings(_)) {
-            "Botón central sobre el aro para girar 90° o arrastrar. /flab all vuelve a las flechas."
-        } else if self.survival && mode.models() {"Enter fija la guía. F8 muestra los materiales."}
-          else if mode.models() {"Gira con /flab rings · /flab check · /flab place coloca bloques reales."}
-                 else if mode.axes() {"Apunta a una flecha y arrastra con el botón central."}
-                 else {"Usa /flab here para centrar o /flab clear para quitar."};
-        format!("{} · {hint}",mode.label())
+            lang.text("Botón central sobre el aro para girar 90° o arrastrar. /flab all vuelve a las flechas.",
+                "Middle-click a ring to rotate 90° or drag it. /flab all returns to the arrows.")
+        } else if self.survival && mode.models() {lang.text("F8 para fijar la guía y ver materiales.","F8 to pin the guide and see materials.")}
+          else if mode.models() {lang.text("Gira con /flab rings · /flab check · /flab place coloca bloques reales.",
+              "Rotate with /flab rings · /flab check · /flab place places real blocks.")}
+          else if mode.axes() {lang.text("Apunta a una flecha y arrastra con el botón central.","Middle-drag an arrow to move.")}
+          else {lang.text("Usa /flab here para centrar o /flab clear para quitar.","Use /flab here to center or /flab clear to hide.")};
+        format!("{} · {hint}",mode.label(lang))
     }
 
     fn mouse(&mut self,button:i32,pressed:bool,playing:bool)->bool {
@@ -247,10 +260,12 @@ impl FinterLab {
         };
         let actors=clip.actors.len();
         let omitted=clip.omitted;
-        let note=clip.cargo_notice();
+        let lang=self.state().lang;
+        let note=clip.cargo_notice(lang);
         let details=if note.is_empty(){String::new()}else{format!(" · {note}")};
         self.show_clip(clip,name);
-        Ok(format!("Plano · {w}×{h}×{d} · {count} bloques · {actors} entidades · {omitted} omitidas{details} · F8"))
+        Ok(format!("{} · {w}×{h}×{d} · {count} {} · {actors} {} · {omitted} {}{details} · F8",
+            lang.text("Plano","Plan"),lang.text("bloques","blocks"),lang.text("entidades","entities"),lang.text("omitidas","skipped")))
     }
 
     fn show_clip(&self,clip:Arc<blueprint::Blueprint>,name:String) {
@@ -331,6 +346,8 @@ impl Hooks for FinterLab {
     fn command(&self,host:&mut dyn ClientHost,event:&mut CommandEvent<'_>)->Flow {
         // Also cover commands fired from chat before the final Enter event.
         self.state().keys.suspend();
+        let lang=language(host);
+        self.state().lang=lang;
         if matches!(event.command.trim(),"flab"|"flab gui"|"flab library"|"flab menu") {
             // Closing chat can finish after this callback.
             self.desk().open=5;
@@ -338,7 +355,7 @@ impl Hooks for FinterLab {
         }
         let guide_action=match event.command.trim() {
             "flab resume"=>Some(self.resume_command(host)),
-            "flab guide"=>Some(self.start_guide(host,Operation::Check).map(|_|"Guía activa · F8 para ver materiales.".into())),
+            "flab guide"=>Some(self.start_guide(host,Operation::Check).map(|_|lang.text("Guía activa · F8 para ver materiales.","Guide active · F8 for materials.").into())),
             "flab layer up"=>Some(self.state().layer(1)),
             "flab layer down"=>Some(self.state().layer(-1)),
             "flab layer all"=>Some(self.state().layer(0)),
@@ -506,10 +523,14 @@ impl Hooks for FinterLab {
         let playing=host.playing() && host.mouse_grabbed() && host.mod_screen().is_none()
             && host.window_focused() && self.desk().open==0;
         let configure=playing && self.state().keys.bindings.is_none();
-        let bindings=configure.then(||shortcuts::Bindings::read(host));
+        let bindings=configure.then(||(shortcuts::Bindings::read(host),language(host)));
         let mode={
             let mut state=self.state();
-            if let Some(bindings)=bindings {state.keys.configure(bindings);}
+            if let Some((bindings,lang))=bindings {
+                state.lang=lang;
+                let survival=state.survival;
+                state.keys.configure(bindings,lang,survival);
+            }
             if !playing {state.keys.suspend();}
             state.keys.armed=playing;
             state.mode
@@ -557,60 +578,66 @@ impl Hooks for FinterLab {
     }
 
     fn render_gui_post(&self,host:&dyn ClientHost,event:&mut RenderGuiPostEvent<'_>) {
-        let (mode,scene,report,expected,second,hints,actors,omitted,overlay,survival,hud)={
+        let (mode,scene,report,expected,second,hints,actors,omitted,overlay,lang,hud)={
             let state=self.state();
             let Some(mode)=state.mode else {return};
-            (mode,state.scene,state.report,state.expected(),state.corners[1].is_some(),state.keys.hints.clone(),state.active().map_or(0,|c|c.actors.len()),state.active().map_or(0,|c|c.omitted),state.overlay(),state.survival,state.guide.as_ref().map(|g|guide::Hud::new(g,state.report)))
+            let hud=state.guide.as_ref().map(|g|guide::Hud::new(g,state.report,state.lang,state.keys.guide_hints.clone()));
+            (mode,state.scene,state.report,state.expected(),state.corners[1].is_some(),state.keys.hints.clone(),
+                state.active().map_or(0,|c|c.actors.len()),state.active().map_or(0,|c|c.omitted),state.overlay(),state.lang,hud)
         };
         if !host.playing() || host.mod_screen()==Some(shelf::ID) {return;}
         let draw=&mut *event.draw;
         let [width,_]=draw.size();
         if let Some(hud)=hud {hud.draw(draw,width);return;}
+        let reduced=||format!("{} · {expected} {}",lang.text("Vista reducida","Partial preview"),lang.text("bloques","blocks"));
+        let entities=||format!("{actors} ent. · {omitted} {}",lang.text("omitidas","skipped"));
+        let release=lang.text("Suelta para fijar","Release to confirm");
         let mut color=0xffc9a5ff;
         let line=if report.failed() {
             color=0xffffa679;
-            "FinterLab  ·  Revisa /flab status".to_owned()
+            lang.text("FinterLab  ·  Revisa /flab status","FinterLab  ·  Check /flab status").to_owned()
         } else if let Some(scene)=scene {
             let [w,h,d]=scene.size();
             let suffix=if mode==Mode::Selection {
-                if second {"Selección · /flab copy".into()} else {"Esquina 1 · /flab pos2".into()}
+                if second {lang.text("Selección · /flab copy","Selection · /flab copy").into()}
+                else {lang.text("Esquina 1 · /flab pos2","Corner 1 · /flab pos2").into()}
             } else if let Mode::Rings(only)=mode {
                 if let Some(spin)=scene.spin {
                     color=0xffffd56a;
                     if spin.moved {
-                        format!("{}  {:+}°  ·  Suelta para fijar",AXES[spin.hit.axis],(spin.steps%4)*90)
-                    } else {format!("{}  ·  Suelta para girar 90°",AXES[spin.hit.axis])}
+                        format!("{}  {:+}°  ·  {release}",AXES[spin.hit.axis],(spin.steps%4)*90)
+                    } else {format!("{}  ·  {}",AXES[spin.hit.axis],lang.text("Suelta para girar 90°","Release to rotate 90°"))}
                 } else if let Some(axis)=scene.axis() {
                     color=0xffffd56a;
-                    format!("{}  ·  Clic central o arrastra",AXES[axis])
+                    format!("{}  ·  {}",AXES[axis],lang.text("Clic central o arrastra","Middle-click or drag"))
                 } else if let Some(axis)=only {
                     color=render::AXIS_COLORS[axis];
-                    format!("Anillo {}  ·  Apunta al aro",AXES[axis])
-                } else {"Anillos  ·  Apunta a un aro".to_string()}
+                    format!("{} {}  ·  {}",lang.text("Anillo","Ring"),AXES[axis],lang.text("Apunta al aro","Aim at the ring"))
+                } else {lang.text("Anillos  ·  Apunta a un aro","Rings  ·  Aim at a ring").to_string()}
             } else if let Some(axis)=scene.axis() {
                 color=render::AXIS_COLORS[axis];
                 if scene.dragging() {
-                    format!("{}  {}  ·  Suelta para fijar",AXES[axis],scene.min[axis])
-                } else {format!("{}  ·  Arrastra con botón central",AXES[axis])}
+                    format!("{}  {}  ·  {release}",AXES[axis],scene.min[axis])
+                } else {format!("{}  ·  {}",AXES[axis],lang.text("Arrastra con botón central","Drag with middle button"))}
             } else if mode.models() {
-                format!("{}  ·  {}/{} bloques",mode.label(),report.copies,expected)
-            } else {mode.label().to_string()};
-            let suffix=if report.sampled>0 {format!("Vista reducida · {expected} bloques")}else{suffix};
-            let suffix=if actors+omitted>0 {format!("{suffix} · {actors} ent. · {omitted} omitidas")}else{suffix};
+                format!("{}  ·  {}/{} {}",mode.label(lang),report.copies,expected,lang.text("bloques","blocks"))
+            } else {mode.label(lang).to_string()};
+            let suffix=if report.sampled>0 {reduced()}else{suffix};
+            let suffix=if actors+omitted>0 {format!("{suffix} · {}",entities())}else{suffix};
             let suffix=if report.approximate>0 {
-                format!("{suffix} · {} aprox.",report.approximate)
+                format!("{suffix} · {} {}",report.approximate,lang.text("aprox.","approx."))
             } else {suffix};
-            format!("FinterLab  ·  {w}×{h}×{d}  ·  {}  ·  {suffix}",scene.orientation())
-        } else {"FinterLab  ·  Esperando vista  ·  /flab status".to_owned()};
-        let line=if overlay {color=0xffffc48d;format!("Superponer · {line}")}else{line};
+            format!("FinterLab  ·  {w}×{h}×{d}  ·  {}  ·  {suffix}",scene.orientation(lang))
+        } else {lang.text("FinterLab  ·  Esperando vista  ·  /flab status","FinterLab  ·  Waiting for preview  ·  /flab status").to_owned()};
+        let line=if overlay {color=0xffffc48d;format!("{} · {line}",lang.text("Superponer","Overlay"))}else{line};
         let line=if draw.text_width(&line)+16.0>width {
-            if overlay {"FinterLab · Superponer activo".into()}
+            if overlay {lang.text("FinterLab · Superponer activo","FinterLab · Overlay on").into()}
             else if report.failed() {"FinterLab · /flab status".to_string()}
             else if let Some(spin)=scene.and_then(|s|s.spin) {
                 format!("{}  {:+}°",AXES[spin.hit.axis],if spin.moved {(spin.steps%4)*90} else {90})
-            } else if omitted>0 {format!("FinterLab · {actors} ent. · {omitted} omitidas")}
-            else if report.sampled>0 {format!("Vista reducida · {expected} bloques")}
-            else {format!("FinterLab · {}",mode.label())}
+            } else if omitted>0 {format!("FinterLab · {}",entities())}
+            else if report.sampled>0 {reduced()}
+            else {format!("FinterLab · {}",mode.label(lang))}
         } else {line};
         let w=draw.text_width(&line)+14.0;
         let x=((width-w)*0.5).floor().max(0.0);
@@ -619,7 +646,6 @@ impl Hooks for FinterLab {
         draw.text(&line,[x+7.0,11.0],color,true);
         if mode.models() && !report.failed() && scene.is_some_and(|s|!s.dragging()) {
             if let Some(hints)=hints {
-                let hints=if survival {hints.replace("Colocar","Fijar guía")}else{hints.to_string()};
                 let size=draw.text_width(&hints)+12.;
                 if size+6.<=width {
                     let left=((width-size)*0.5).floor();
@@ -634,6 +660,26 @@ impl Hooks for FinterLab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn language_switch_keeps_progress_selected_error_and_coordinates() {
+        let mut st=State{survival:true,lang:Language::English,..Default::default()};
+        let mut clip=blueprint::Blueprint::new([2,1,1],vec!["minecraft:red_candle[candles=3]".into()],vec![1,1]).unwrap();
+        clip.skipped_blocks=4;
+        let mut guide=survival::Guide::new(Arc::new(clip),[-4,68,3],(-64,384)).unwrap();
+        guide.scan(|p,_|if p[0]==-4 {survival::Mark::Done}else{survival::Mark::Add2});
+        st.guide=Some(guide);
+        assert!(st.navigate(1).unwrap().contains("Add red candle ×2 · -3 68 3"));
+        let english=st.command(Action::Status);
+        assert!(english.contains("All · 1/2 blocks") && english.contains("4 blocks skipped"));
+        st.lang=Language::Spanish;
+        let spanish=st.command(Action::Status);
+        assert!(spanish.contains("Todas · 1/2 bloques") && spanish.contains("Añade red candle ×2 · -3 68 3"));
+        assert_eq!(st.guide.as_ref().unwrap().view.selected,Some(1));
+        st.lang=Language::English;
+        assert_eq!(st.layer(1).unwrap(),"Guide · Y 68");
+        assert!(st.navigate(0).unwrap().contains("Nearest first"));
+    }
+
     #[test]
     fn survival_never_prepares_edits_and_releases_the_guide_safely() {
         let mut st=State::default();

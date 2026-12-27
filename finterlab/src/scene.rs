@@ -19,11 +19,12 @@ impl Mode {
     pub fn edges(self) -> bool { matches!(self, Self::Box | Self::Selection | Self::Gizmo | Self::All | Self::Rings(_)) }
     pub fn faces(self) -> bool { matches!(self, Self::Faces | Self::All) }
     pub fn axes(self) -> bool { matches!(self, Self::Gizmo | Self::All | Self::Rings(_)) }
-    pub fn label(self) -> &'static str {
+    pub fn label(self,lang:crate::lang::Language) -> &'static str {
         match self {
-            Self::Ghost => "Fantasma", Self::Solid => "Opaco", Self::Box => "Bordes",
-            Self::Faces => "Caras", Self::Gizmo => "Ejes", Self::All => "Conjunto",
-            Self::Rings(_) => "Anillos", Self::Selection => "Selección",
+            Self::Ghost => lang.text("Fantasma","Ghost"), Self::Solid => lang.text("Opaco","Solid"),
+            Self::Box => lang.text("Bordes","Edges"), Self::Faces => lang.text("Caras","Faces"),
+            Self::Gizmo => lang.text("Ejes","Axes"), Self::All => lang.text("Conjunto","All"),
+            Self::Rings(_) => lang.text("Anillos","Rings"), Self::Selection => lang.text("Selección","Selection"),
         }
     }
 }
@@ -360,10 +361,10 @@ impl Scene {
         if !self.min.iter().all(|v| v.fract()==0.) { return None; }
         Pose::new(self.min.map(|v|v as i32),self.turn.into(),self.mirrored).map(|p|p.with_span(self.span))
     }
-    pub fn orientation(&self) -> String {
+    pub fn orientation(&self,lang:crate::lang::Language) -> String {
         let yaw=90*u16::from(self.turn%4);
         let tilt=TILT_LABEL[(self.turn/4) as usize];
-        let mirror=if self.mirrored {" · espejo"} else {""};
+        let mirror=if self.mirrored {lang.text(" · espejo"," · mirrored")} else {""};
         if tilt.is_empty() {format!("Y{yaw}°{mirror}")}
         else {format!("Y{yaw}° {tilt}{mirror}")}
     }

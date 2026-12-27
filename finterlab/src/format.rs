@@ -971,7 +971,7 @@ mod tests {
         assert_eq!(versions,[Some(3105),Some(4671)]);
         assert_eq!(c.data,[1,2,0]);
         assert_eq!((c.count,c.skipped_blocks,c.skipped_regions,c.actors.len(),c.omitted),(2,2,1,1,3));
-        assert!(c.cargo_notice().contains("future_block"));
+        assert!(c.cargo_notice(crate::lang::Language::Spanish).contains("future_block"));
     }
     #[test]
     fn sponge_version_and_ambiguous_palette_are_handled_per_cell(){

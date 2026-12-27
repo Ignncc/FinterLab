@@ -1,6 +1,7 @@
 //! Headless check of the actual importer for private bug reports. No Horizon,
 //! directory access or file uploads. Read a plan on stdin and write Sponge v3.
 #![allow(dead_code)]
+#[path="../../finterlab/src/lang.rs"] mod lang;
 #[path="../../finterlab/src/blueprint.rs"] mod blueprint;
 #[path="../../finterlab/src/format.rs"] mod format;
 #[path="../../finterlab/src/gizmo.rs"] mod gizmo;

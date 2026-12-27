@@ -7,19 +7,7 @@ pub const ID:&str="finterlab";
 pub const ROOT:&str="horizon-mod-data/finterlab/";
 pub type Rect=[f32;4];
 
-#[derive(Clone,Copy,Default,Debug,PartialEq,Eq)]
-pub enum Language { #[default] Spanish, English }
-impl Language {
-    pub fn from_code(code:Option<&str>)->Self {
-        match code.and_then(|s|s.split(['_','-']).next()) {
-            Some(id) if id.eq_ignore_ascii_case("en")=>Self::English,
-            _=>Self::Spanish,
-        }
-    }
-    pub fn text(self,es:&'static str,en:&'static str)->&'static str {
-        if self==Self::English {en}else{es}
-    }
-}
+use crate::lang::Language;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord)]
 pub enum Kind { Folder,Schem,Lite }
@@ -346,16 +334,17 @@ impl Panel {
 
 impl FinterLab {
     fn snapshot(&self,host:&dyn ClientHost,ui:&mut Panel)->Result<(),String> {
-        ui.lang=Language::from_code(host.client_session().client_language().as_deref());
+        ui.lang=crate::language(host);
         ui.key_warning=crate::shortcuts::Bindings::read(host).warning(ui.lang).map(Arc::from);
         let in_survival=crate::guide::mode(host)==Some(mod_api::GameMode::Survival);
         let inventory=if in_survival {crate::guide::inventory(host)}else{None};
         let (copy,name,p,serial,oriented)={
-            let state=self.state();
+            let mut state=self.state();
+            state.lang=ui.lang;
             ui.survival=in_survival;
             ui.overlay=state.overlay();
             let oriented=state.guide.as_ref().map(|g|{
-                let label=if g.view.layer.is_none(){ui.lang.text("Todas","All").to_owned()}else{g.layer_name()};
+                let label=g.layer_name(ui.lang);
                 ui.progress=Some(format!("{label} · {}/{}",g.total.done,g.total.total));
                 ui.supplies=Arc::new(g.materials(inventory.as_ref()));
                 ui.unverified=g.total.unknown;
@@ -406,30 +395,30 @@ impl FinterLab {
                 else {
                     ui.selected=None;
                     let clip=clipboard::read_plan(host,path.as_str(),entry.kind==Kind::Lite)?;
-                    let note=clip.cargo_notice();
+                    let note=clip.cargo_notice(ui.lang);
                     ui.notice=(!note.is_empty()).then_some((note,clip.ignored+clip.skipped_blocks+clip.adjusted_states+clip.skipped_regions>0));
                     ui.selected=Some(Sample::new(host,entry.name.clone(),clip)?);
                     ui.angle=0;
                 }
             }
             Show=>{
-                let chosen=ui.selected.as_ref().ok_or("Selecciona un plano.")?;
+                let chosen=ui.selected.as_ref().ok_or(ui.lang.text("Selecciona un plano.","Select a plan."))?;
                 self.show_clip(chosen.clip.clone(),chosen.name.clone());
                 return Ok(true);
             }
             Save=>{
-                let plan=ui.current.as_ref().ok_or("Primero copia o carga un plano.")?;
+                let plan=ui.current.as_ref().ok_or(ui.lang.text("Primero copia o carga un plano.","Copy or load a plan first."))?;
                 let dest=destination(&ui.folder,&ui.filename)?;
                 let fs=host.data_files();
                 if fs.stat(&dest).map_err(|e|e.to_string())?.is_some(){
-                    return Err("Ya existe. Elige otro nombre.".into());
+                    return Err(ui.lang.text("Ya existe. Elige otro nombre.","Already exists. Choose another name.").into());
                 }
                 clipboard::write_schem(host,&dest,&plan.clip,Pose::new([0;3],0,false).unwrap())?;
                 ui.filename.clear();
                 ui.query.clear();ui.filter=None;
                 ui.scan(host,ui.folder.clone())?;
                 ui.active=false;
-                ui.notice=Some((format!("Guardado · {}",dest.as_str()),false));
+                ui.notice=Some((format!("{} · {}",ui.lang.text("Guardado","Saved"),dest.as_str()),false));
             }
             Overlay=>{
                 let mut state=self.state();
@@ -452,7 +441,7 @@ impl FinterLab {
             Paste=>{self.library(host,Tool::Paste)?;return Ok(true);}
             Guide|Layer(_)|Navigate(_)=>{
                 if !ui.survival || ui.live.is_none() || self.state().serial!=ui.serial {
-                    return Err("Revisa de nuevo el plano en supervivencia.".into());
+                    return Err(ui.lang.text("Revisa de nuevo el plano en supervivencia.","Check the plan again in survival.").into());
                 }
                 if let Layer(dir)=button {self.state().layer(dir)?;}
                 else if let Navigate(dir)=button {self.state().navigate(dir)?;}

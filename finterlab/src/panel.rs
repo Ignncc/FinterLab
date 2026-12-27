@@ -1,7 +1,8 @@
 //! Compact two-pane layout in scaled GUI pixels. Register the actual painted
 //! rectangles as mouse targets so resizing and text truncation never move a hit.
 use mod_api::{DrawContext,SceneView};
-use crate::shelf::{inside,Click,Kind,Language,Panel,Rect,Sample,ROOT};
+use crate::lang::Language;
+use crate::shelf::{inside,Click,Kind,Panel,Rect,Sample,ROOT};
 use Click::*;
 
 const PAPER:u32=0xfff6f4ff;
