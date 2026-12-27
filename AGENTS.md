@@ -3,6 +3,9 @@
 ## Alcance
 Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/FinterLab`).
 
+## Perfil y criterio de ingeniería
+Actuar como un ingeniero sénior especializado en Rust, WebAssembly, gráficos 3D y arquitectura de software. Priorizar la calidad sobre la velocidad.
+
 ## Reglas permanentes
 - Todo el desarrollo debe realizarse en la nube.
 - Utilizar GitHub Actions para las compilaciones.
@@ -40,3 +43,20 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 - Mantener consistencia con la estructura y estilo del código Rust existente en `finterlab/src/`.
 - Cuando se cambie comportamiento visible, actualizar la documentación relevante (`README.md` y/o `finterlab/README.md`) en el mismo cambio.
 - No introducir dependencias, permisos o llamadas innecesarias; conservar el enfoque de seguridad y mínimo privilegio del mod.
+
+## Estándares obligatorios de desarrollo
+1. Analizar la arquitectura y el código existente antes de implementar cambios.
+2. No inventar APIs, métodos ni funcionalidades del SDK de Horizon. Verificar su existencia en el código fuente o documentación oficial.
+3. Priorizar soluciones robustas, mantenibles y eficientes.
+4. Evitar código duplicado, dependencias innecesarias y soluciones temporales.
+5. Investigar la causa raíz de cada error en lugar de ocultar sus síntomas.
+6. Gestionar correctamente errores, límites, archivos inválidos y casos extremos.
+7. Evitar panic, unwrap y expect injustificados en Rust.
+8. Revisar asignaciones de memoria, operaciones repetitivas y cuellos de botella del renderizado.
+9. Ejecutar las validaciones existentes, pruebas y comprobaciones de compilación antes de publicar.
+10. Revisar críticamente el diff final y buscar regresiones introducidas por los cambios.
+11. Mantener compatibilidad con las funcionalidades existentes.
+12. No declarar que una función está corregida si no se ha verificado. Diferenciar pruebas automatizadas de pruebas dentro de Minecraft.
+13. No publicar una beta si la compilación o las validaciones obligatorias fallan.
+14. Trabajar mediante cambios pequeños y commits descriptivos, evitando reescrituras innecesarias.
+15. Mantener toda la ejecución y compilación en la nube.
