@@ -108,7 +108,7 @@ impl Sample {
 
 #[derive(Debug,Copy,Clone,PartialEq,Eq)]
 pub enum Click {
-    Graphics, RenderMode, Faces, Frustum, Strength(i32),
+    Graphics, RenderMode, Faces, Frustum, Strength(i32), GizmoSize(i32),
     Guide, Layer(i32), Navigate(i32), Materials, MatScope(bool), MatPrev, MatNext, MatSearch, MatMissing,
     Close, Files, Active, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
     Filter(Option<Kind>), Sort, Prev, Next, View(i32), Model, Show, Save,
@@ -390,18 +390,19 @@ impl FinterLab {
     fn run_button(&self,host:&mut dyn ClientHost,ui:&mut Panel,button:Click)->Result<bool,String> {
         use Click::*;
         let confirmed=std::mem::take(&mut ui.confirm);
-        if !matches!(button,Close|RenderMode|Faces|Frustum|Strength(_)) {
+        if !matches!(button,Close|RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_)) {
             let state=self.state();
             if state.build.is_some(){return Err(state.busy().into());}
         }
         match button {
             Close=>return Ok(true),
-            RenderMode|Faces|Frustum|Strength(_) if ui.graphics=>{
+            RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_) if ui.graphics=>{
                 let current=ui.rendering;
                 let (key,value)=match button {
                     RenderMode=>("render_mode",u8::from(current.solid).to_string()),
                     Faces=>("face_culling",(!current.faces).to_string()),
                     Frustum=>("frustum_culling",(!current.frustum).to_string()),
+                    GizmoSize(delta)=>("gizmo_size",(current.gizmo_size as i32+delta).clamp(60,140).to_string()),
                     Strength(delta) if !current.solid=>("ghost_strength",
                         (current.strength() as i32+delta).clamp(25,150).to_string()),
                     _=>return Ok(false),
@@ -412,6 +413,7 @@ impl FinterLab {
                     RenderMode=>settings.solid!=current.solid,
                     Faces=>settings.faces!=current.faces,
                     Frustum=>settings.frustum!=current.frustum,
+                    GizmoSize(_)=>settings.gizmo_size.to_string()==value,
                     _=>settings.strength().to_string()==value,
                 };
                 if !saved {return Err(ui.lang.text("No se pudo guardar el ajuste.","Could not save setting.").into());}

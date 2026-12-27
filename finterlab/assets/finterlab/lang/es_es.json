@@ -11,5 +11,6 @@
   "setting.finterlab.hologram": "Holograma",
   "setting.finterlab.faces": "Ocultar caras internas",
   "setting.finterlab.frustum": "Recorte por cámara",
-  "setting.finterlab.ghost_strength": "Intensidad del holograma (%)"
+  "setting.finterlab.ghost_strength": "Intensidad del holograma (%)",
+  "setting.finterlab.gizmo_size": "Tamaño del gizmo (%)"
 }

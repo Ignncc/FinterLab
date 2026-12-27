@@ -29,6 +29,10 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   se separa de las pruebas de visibilidad del modo sólido. `guide.rs` y
   `shelf.rs` impiden reemplazar la operación activa. Pasan 173 pruebas de
   biblioteca en Codespaces tras la integración inicial.
+- `8b597c5` guarda el canal y el holograma. F8 → Render 3D permite ajustar
+  el tamaño de los controles entre 60 y 140 % en ambos modos. Pasan 45
+  pruebas de panel, render y atajos, incluida la puntería descentrada con
+  tres posiciones de cámara simuladas. Falta la comprobación de F5 real.
 - En curso: pruebas integradas de confirmaciones, rotación, caras expuestas,
   liberación y cancelación; comparación del banco de CPU de beta.1.
 - Pendiente: pruebas automatizadas, validación de paquete con Actions, publicar

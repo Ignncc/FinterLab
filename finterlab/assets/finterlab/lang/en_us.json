@@ -11,5 +11,6 @@
   "setting.finterlab.hologram": "Hologram",
   "setting.finterlab.faces": "Face culling",
   "setting.finterlab.frustum": "Frustum culling",
-  "setting.finterlab.ghost_strength": "Hologram intensity (%)"
+  "setting.finterlab.ghost_strength": "Hologram intensity (%)",
+  "setting.finterlab.gizmo_size": "Gizmo size (%)"
 }

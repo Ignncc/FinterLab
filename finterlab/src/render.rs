@@ -35,9 +35,10 @@ impl Opacity {
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct Settings {
     pub solid:bool, pub faces:bool, pub frustum:bool, pub opacity:Opacity,
+    pub gizmo_size:u32,
 }
 impl Default for Settings {
-    fn default()->Self {Self{solid:true,faces:true,frustum:true,opacity:Opacity::default()}}
+    fn default()->Self {Self{solid:true,faces:true,frustum:true,opacity:Opacity::default(),gizmo_size:100}}
 }
 impl Settings {
     pub fn register(r:&mut dyn mod_api::Registrar) {
@@ -47,6 +48,7 @@ impl Settings {
             SettingSpec::toggle("face_culling","setting.finterlab.faces",true),
             SettingSpec::toggle("frustum_culling","setting.finterlab.frustum",true),
             SettingSpec::range("ghost_strength","setting.finterlab.ghost_strength",25.,150.,5.,100.),
+            SettingSpec::range("gizmo_size","setting.finterlab.gizmo_size",60.,140.,10.,100.),
         ] {let _=r.register_setting(spec);}
         let _=r.show_setting_when_choice("ghost_strength","render_mode",mod_api::SettingValue::Choice(1));
     }
@@ -56,6 +58,8 @@ impl Settings {
             faces:host.setting_bool("face_culling").unwrap_or(true),
             frustum:host.setting_bool("frustum_culling").unwrap_or(true),
             opacity:Opacity::from_setting(host.setting_f64("ghost_strength")),
+            gizmo_size:host.setting_f64("gizmo_size").filter(|v|v.is_finite())
+                .map_or(100,|v|v.round().clamp(60.,140.) as u32),
         }
     }
     pub fn strength(self)->u32 {self.opacity.0}
@@ -970,6 +974,32 @@ mod tests {
     }
 
     #[test]
+    fn active_camera_centre_picks_scaled_ring_off_axis_in_all_three_views(){
+        let mut scene=fixture();
+        let pose=scene.pose();
+        let pivot=scene.pivot();
+        for (distance,sign) in [(12.,1.),(16.,1.),(8.,-1.)] {
+            for size in [60,100,140] {
+                let mut projection=[0.;16];
+                projection[5]=1.5;
+                let mut view=[0.;16];
+                view[10]=sign as f32;
+                // The reticle looks along +/-Z at a point on the X edge,
+                // not at the pivot. Changing F5 may reverse the ray entirely.
+                let radius=distance*0.36*f64::from(size)/150.;
+                let eye=shift(shift(pivot,0,radius),2,sign*distance);
+                scene.project_handles(eye,&view,&projection,size);
+                scene.track_rings(Ray::from_view(eye,&view).unwrap(),Some(2));
+                assert_eq!(scene.axis(),Some(2));
+                assert!((scene.handle_scale*RADIUS-radius).abs()<1e-8);
+                scene.release();
+                assert_eq!(scene.pose(),pose);
+                assert_eq!(scene.pivot(),pivot);
+            }
+        }
+    }
+
+    #[test]
     fn projected_controls_match_hit_regions_and_preserve_world_units(){
         for (distance,sign) in [(2.,1.),(9.,1.),(13.,1.),(13.,-1.),(256.,-1.),(512.,1.)] {
             for degrees in [35f32,70.,105.] {
@@ -982,7 +1012,7 @@ mod tests {
                 let pose=scene.pose().unwrap();
                 let pivot=scene.pivot();
                 let eye=shift(pivot,2,sign*distance);
-                scene.project_handles(eye,&matrix,&projection);
+                scene.project_handles(eye,&matrix,&projection,100);
                 let scale=scene.handle_scale;
                 let mut lines=vec![];
                 let mut quads=vec![];
@@ -1003,7 +1033,7 @@ mod tests {
                 scene.finish();
                 assert_eq!(scene.pose(),Some(pose.rotated(2,1)));
                 let mut scene=Scene::from_pose(pose);
-                scene.project_handles(eye,&matrix,&projection);
+                scene.project_handles(eye,&matrix,&projection,100);
                 let target=shift(pivot,0,TIP*scale);
                 scene.track(aim(shift(target,1,0.4*scale)));
                 assert!(!scene.press());
@@ -1012,7 +1042,7 @@ mod tests {
                 scene.track(aim(shift(target,0,1.)));
                 scene.finish();
                 assert_eq!(scene.min,shift(pose.min.map(f64::from),0,1.));
-                scene.project_handles(shift(pivot,2,-sign*distance),&matrix,&projection);
+                scene.project_handles(shift(pivot,2,-sign*distance),&matrix,&projection,100);
                 assert_eq!(scene.handle_scale,0.);
                 assert!(!scene.press());
             }

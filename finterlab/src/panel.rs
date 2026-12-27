@@ -265,7 +265,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     if p.graphics {
         let v=p.rendering;
         let toggle=|on|if on {tr("Activado","On")}else{tr("Desactivado","Off")};
-        let step=(body/4.).floor().min(34.);
+        let step=(body/if v.solid {4.}else{5.}).floor().min(34.);
         u.label(tr("Renderizado del plano","Plan rendering"),[left,y+33.,w-112.,17.],LILAC,false);
         u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Graphics,TILE);
         for (i,(label,value,action)) in [
@@ -277,12 +277,16 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
             u.label(label,[left,row,w-126.,step-4.],PAPER,false);
             u.button([right-111.,row,102.,step-4.],value,action,if i==0 {PURPLE}else{TILE});
         }
-        if !v.solid {
-            let row=top+step*3.;
-            u.label(tr("Opacidad relativa","Relative opacity"),[left,row,w-126.,step-4.],PAPER,false);
-            u.button([right-111.,row,23.,step-4.],"-",Strength(-5),TILE);
-            u.label(&format!("{}%",v.strength()),[right-88.,row,56.,step-4.],LILAC,true);
-            u.button([right-32.,row,23.,step-4.],"+",Strength(5),TILE);
+        for (i,(label,value,less,more)) in [
+            (tr("Tamaño del gizmo","Gizmo size"),v.gizmo_size,GizmoSize(-10),GizmoSize(10)),
+            (tr("Opacidad relativa","Relative opacity"),v.strength(),Strength(-5),Strength(5)),
+        ].into_iter().enumerate(){
+            if i==1 && v.solid {break;}
+            let row=top+step*(3+i) as f32;
+            u.label(label,[left,row,w-126.,step-4.],PAPER,false);
+            u.button([right-111.,row,23.,step-4.],"-",less,TILE);
+            u.label(&format!("{value}%"),[right-88.,row,56.,step-4.],LILAC,true);
+            u.button([right-32.,row,23.,step-4.],"+",more,TILE);
         }
         hint=tr("Solo cambia la vista. El mundo se conserva.","Preview only. World blocks stay unchanged.").into();
     } else if p.materials {
@@ -442,7 +446,7 @@ mod tests {
                 for solid in [true,false] {
                     ui.rendering.solid=solid;
                     ui.targets=paint(&mut d,[0.;2],&ui,|_,_,_,_|false).0;
-                    for action in [RenderMode,Faces,Frustum,Strength(-5),Strength(5)] {
+                    for action in [RenderMode,Faces,Frustum,GizmoSize(-10),GizmoSize(10),Strength(-5),Strength(5)] {
                         let target=ui.targets.iter().find(|(_,c)|*c==action);
                         if solid && matches!(action,Strength(_)) {assert!(target.is_none());continue;}
                         let [x,y,w,h]=target.unwrap().0;

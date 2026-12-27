@@ -667,16 +667,17 @@ impl Hooks for FinterLab {
         let (scene,palette,frames,blocked,clip,mut cache,serial,mut scratch,guide,settings,hidden)={
             let mut state=self.state();
             let clip=state.active().cloned();
+            let size=state.rendering.gizmo_size;
             let scene=state.scene.get_or_insert_with(||match &clip {
                 Some(c)=>Scene::for_clip(ray,c.span),None=>Scene::in_front(ray)
             });
             let before=scene.pose();
-            if mode.axes(){scene.project_handles(ray.eye,&cam.view,&cam.projection);}
+            if mode.axes(){scene.project_handles(ray.eye,&cam.view,&cam.projection,size);}
             if !interactive {scene.release();}
             else if let Mode::Rings(only)=mode {scene.track_rings(ray,only);}
             else {
                 scene.track(ray);
-                if scene.dragging(){scene.project_handles(ray.eye,&cam.view,&cam.projection);}
+                if scene.dragging(){scene.project_handles(ray.eye,&cam.view,&cam.projection,size);}
             }
             let snapshot=*scene;
             if before!=snapshot.pose() {state.invalidate();state.report=Report::default();}

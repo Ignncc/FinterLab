@@ -317,14 +317,14 @@ impl Scene {
     }
 
     pub fn handle_pivot(&self)->V {self.spin.map_or_else(||self.pivot(),|s|s.pivot)}
-    pub fn project_handles(&mut self,eye:V,view:&[f32;16],projection:&[f32;16]) {
+    pub fn project_handles(&mut self,eye:V,view:&[f32;16],projection:&[f32;16],percent:u32) {
         // Vertical NDC radius 0.36 = 18% of viewport height. Camera-space
         // depth (not radial distance) avoids growing near the screen edges.
         let delta=minus(self.handle_pivot(),eye);
         let depth=-(0..3).map(|a|delta[a]*f64::from(view[4*a+2])).sum::<f64>()-f64::from(view[14]);
         let focal=f64::from(projection[5]).abs();
         self.handle_scale=if depth.is_finite() && depth>0.05 && focal.is_finite() && focal>1e-6 {
-            depth*0.36/(focal*gizmo::RADIUS)
+            depth*(0.0036*f64::from(percent))/(focal*gizmo::RADIUS)
         }else{0.};
         if self.handle_scale==0. {self.release();}
     }

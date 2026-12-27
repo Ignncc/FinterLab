@@ -221,6 +221,7 @@ mod tests {
                 assert!(!labels[&format!("key.finterlab.{id}")].is_empty());
             }
             assert!(!labels["setting.finterlab.ghost_strength"].is_empty());
+            assert!(!labels["setting.finterlab.gizmo_size"].is_empty());
         }
     }
 
