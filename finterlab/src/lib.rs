@@ -429,12 +429,8 @@ impl Hooks for FinterLab {
         let operation={
             let mut state=self.state();
             let Some(action)=state.keys.press(event.key,event.action,event.modifiers,true) else {
-                if state.keys.armed && state.guide.is_some() && event.modifiers==0 {
-                    match event.key {
-                        "key.keyboard.page.up"=>{let _=state.layer(1);}
-                        "key.keyboard.page.down"=>{let _=state.layer(-1);}
-                        _=>{}
-                    }
+                if state.guide.is_some() && let Some(step)=state.keys.page_step(event.key,event.modifiers) {
+                    let _=state.layer(step);
                 }
                 return;
             };

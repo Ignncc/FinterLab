@@ -13,7 +13,7 @@ const KEYS:[(Shortcut,&str,&str);6]=[
     (Shortcut::Redo,"redo","key.keyboard.y"),
     (Shortcut::AllLayers,"all_layers","key.keyboard.home"),
 ];
-const ALL:usize=5;
+const ALL:usize=Shortcut::AllLayers as usize;
 fn default_mods(action:Shortcut)->u32 {
     if matches!(action,Shortcut::Undo|Shortcut::Redo){2}else{0}
 }
@@ -26,20 +26,24 @@ pub fn register(r:&mut dyn Registrar) {
 }
 
 #[derive(Clone,Debug)]
-pub struct Bindings([(String,u32);KEYS.len()],bool);
+pub struct Bindings {
+    keys:[(String,u32);KEYS.len()],
+    all_layers_conflict:bool,
+}
 impl Bindings {
     pub fn read(host:&dyn ClientHost)->Self {
-        let mut bindings=Self(KEYS.map(|(action,id,default)|host.mod_key(ID,id)
-            .map(|(key,mods)|(key,mods.bits)).unwrap_or_else(||(default.into(),default_mods(action)))),false);
+        let keys=KEYS.map(|(action,id,default)|host.mod_key(ID,id)
+            .map(|(key,mods)|(key,mods.bits)).unwrap_or_else(||(default.into(),default_mods(action))));
+        let mut bindings=Self{keys,all_layers_conflict:false};
         // Only refresh on control reactivation or when opening F8, never per tick.
-        if bindings.0[ALL].0!="key.keyboard.unknown" {
+        if bindings.keys[ALL].0!="key.keyboard.unknown" {
             bindings.check_external(&host.all_keybinds());
         }
         bindings
     }
     fn check_external(&mut self,registered:&[mod_api::RegisteredKeyBind]){
-        let (key,bits)=&self.0[ALL];
-        self.1=registered.iter().any(|b|b.owner!=ID && b.key==*key && b.modifiers==*bits &&
+        let (key,bits)=&self.keys[ALL];
+        self.all_layers_conflict=registered.iter().any(|b|b.owner!=ID && b.key==*key && b.modifiers==*bits &&
             b.context.conflicts(KeyConflictContext::InGame));
     }
     fn reserved(key:&str,bits:u32)->bool {
@@ -49,18 +53,18 @@ impl Bindings {
     fn resolve(&self,key:&str,bits:u32)->Option<Shortcut> {
         if !key.starts_with("key.keyboard.") || key=="key.keyboard.unknown" {return None;}
         let mut found=None;
-        for (i,(binding,mods)) in self.0.iter().enumerate() {
+        for (i,(binding,mods)) in self.keys.iter().enumerate() {
             let keypad=KEYS[i].0==Shortcut::Place && binding=="key.keyboard.enter" && key=="key.keyboard.keypad.enter";
             if (binding==key || keypad) && bits==*mods {
                 if found.is_some(){return None;}
                 found=Some(KEYS[i].0);
             }
         }
-        found.filter(|&action|action!=Shortcut::AllLayers || !(self.1 || Self::reserved(key,bits)))
+        found.filter(|&action|action!=Shortcut::AllLayers || !(self.all_layers_conflict || Self::reserved(key,bits)))
     }
 
     fn label(&self,i:usize,lang:Language)->String {
-        let (key,bits)=&self.0[i];
+        let (key,bits)=&self.keys[i];
         let key=match key.as_str() {
             "key.keyboard.enter"=>"Enter".to_string(),
             "key.keyboard.keypad.enter"=>"Num Enter".into(),
@@ -72,7 +76,7 @@ impl Bindings {
                 if bits&4!=0{"Alt+"}else{""},key)
     }
     pub fn warning(&self,lang:Language)->Option<String>{
-        for (i,(key,bits)) in self.0.iter().enumerate(){
+        for (i,(key,bits)) in self.keys.iter().enumerate(){
             if i==ALL && key.starts_with("key.mouse.") {
                 return Some(lang.text("Todas las capas requiere una tecla del teclado.",
                     "All layers requires a keyboard key.").into());
@@ -90,7 +94,7 @@ impl Bindings {
         None
     }
     pub fn all_layers_label(&self,lang:Language)->Option<String>{
-        let (key,bits)=&self.0[ALL];
+        let (key,bits)=&self.keys[ALL];
         if self.resolve(key,*bits)!=Some(Shortcut::AllLayers){return None;}
         Some(self.label(ALL,lang))
     }
@@ -108,7 +112,7 @@ impl Bindings {
                 text.push_str(&format!("{key} · {}    ",lang.text("Todas","All layers")));
             }
             text.push_str(lang.text("Re/Av Pág · Capas    F8 · Materiales","PgUp/PgDn · Layers    F8 · Materials"));
-            if self.0[1].0!="key.keyboard.unknown" {
+            if self.keys[1].0!="key.keyboard.unknown" {
                 text.push_str(&format!("    {} · {}",self.label(1,lang),lang.text("Mover","Move")));
             }
             text
@@ -133,6 +137,17 @@ impl Keyboard {
     pub fn press(&self,key:&str,action:KeyAction,bits:u32,playing:bool)->Option<Shortcut>{
         if !playing || !self.armed || action!=KeyAction::Press {return None;}
         self.bindings.as_ref()?.resolve(key,bits)
+    }
+    // A rejected binding must not fall through to a different layer action.
+    pub fn page_step(&self,key:&str,bits:u32)->Option<i32>{
+        if !self.armed || bits!=0 {return None;}
+        let step=match key {
+            "key.keyboard.page.up"=>1,
+            "key.keyboard.page.down"=>-1,
+            _=>return None,
+        };
+        let assigned=self.bindings.as_ref()?.keys.iter().any(|(k,m)|k==key && *m==bits);
+        (!assigned).then_some(step)
     }
 }
 
@@ -170,7 +185,8 @@ mod tests {
     use crate::scene::{Action,Operation,Ray,Scene};
     fn keys()->Keyboard {
         let mut k=Keyboard::default();
-        k.configure(Bindings(KEYS.map(|(op,_,key)|(key.to_string(),default_mods(op))),false),Language::Spanish,false);
+        let keys=KEYS.map(|(op,_,key)|(key.to_string(),default_mods(op)));
+        k.configure(Bindings{keys,all_layers_conflict:false},Language::Spanish,false);
         k.armed=true;
         k
     }
@@ -227,18 +243,29 @@ mod tests {
         assert_eq!(k.resolve("key.keyboard.home",0),Some(Shortcut::AllLayers));
         for key in ["f8","page.up","page.down","v","enter","keypad.enter"] {
             let key=format!("key.keyboard.{key}");
-            k.0[ALL]=(key.clone(),0);
+            k.keys[ALL]=(key.clone(),0);
             assert!(k.resolve(&key,0).is_none());
             assert!(k.warning(Language::Spanish).is_some());
             assert!(k.all_layers_label(Language::English).is_none());
         }
-        k.0[ALL]=("key.keyboard.l".into(),2);
+        k.keys[ALL]=("key.keyboard.l".into(),2);
         assert_eq!(k.resolve("key.keyboard.home",0),None);
         assert_eq!(k.resolve("key.keyboard.l",2),Some(Shortcut::AllLayers));
         assert_eq!(k.resolve("key.keyboard.l",0),None);
         assert_eq!(k.all_layers_label(Language::English).as_deref(),Some("Ctrl+L"));
-        k.0[ALL]=("key.keyboard.unknown".into(),0);
+        k.keys[ALL]=("key.keyboard.unknown".into(),0);
         assert_eq!(k.all_layers_label(Language::English),None);
+    }
+
+    #[test]
+    fn conflicting_reset_never_turns_into_a_page_step(){
+        for (key,dir) in [("key.keyboard.page.up",1),("key.keyboard.page.down",-1)] {
+            let mut keyboard=keys();
+            assert_eq!(keyboard.page_step(key,0),Some(dir));
+            keyboard.bindings.as_mut().unwrap().keys[ALL]=(key.into(),0);
+            assert_eq!(keyboard.press(key,KeyAction::Press,0,true),None);
+            assert_eq!(keyboard.page_step(key,0),None);
+        }
     }
 
     #[test]
@@ -294,12 +321,12 @@ mod tests {
     #[test]
     fn remaps_are_respected_and_duplicate_assignments_do_nothing() {
         let mut k=keys().bindings.unwrap();
-        k.0[2]=("key.keyboard.p".into(),2);
+        k.keys[2]=("key.keyboard.p".into(),2);
         assert_eq!(k.resolve("key.keyboard.enter",0),None);
         assert_eq!(k.resolve("key.keyboard.p",0),None);
         assert_eq!(k.resolve("key.keyboard.p",2),Some(Shortcut::Place));
         assert!(k.hints(Language::Spanish,false).contains("Ctrl+P"));
-        k.0[2]=k.0[1].clone();
+        k.keys[2]=k.keys[1].clone();
         assert_eq!(k.resolve("key.keyboard.v",0),None);
         assert!(k.hints(Language::Spanish,false).contains("V repetido"));
     }
@@ -308,14 +335,14 @@ mod tests {
     fn guide_keys_use_applied_bindings_and_language_without_changing_actions() {
         let mut keyboard=keys();
         let mut k=keyboard.bindings.take().unwrap();
-        k.0[1]=("key.keyboard.m".into(),2);
+        k.keys[1]=("key.keyboard.m".into(),2);
         keyboard.configure(k.clone(),Language::English,true);
         assert!(keyboard.guide_hints.as_deref().unwrap().contains("Ctrl+M · Move"));
         assert!(keyboard.hints.as_deref().unwrap().contains("Enter Pin guide"));
         assert_eq!(keyboard.press("key.keyboard.m",KeyAction::Press,2,true),Some(Shortcut::Move));
         keyboard.configure(k.clone(),Language::Spanish,false);
         assert!(keyboard.hints.as_deref().unwrap().contains("Enter Colocar"));
-        k.0[1]=("key.keyboard.unknown".into(),0);
+        k.keys[1]=("key.keyboard.unknown".into(),0);
         assert!(!k.guide_hints(Language::English).contains("Move"));
         keyboard.suspend();
         assert!(keyboard.hints.is_none() && keyboard.guide_hints.is_none());
@@ -325,16 +352,16 @@ mod tests {
     fn warnings_respect_modifiers_unbound_keys_and_keypad_aliases(){
         let mut k=keys().bindings.unwrap();
         assert!(k.warning(Language::Spanish).is_none());
-        k.0[0]=("key.keyboard.keypad.enter".into(),2);
+        k.keys[0]=("key.keyboard.keypad.enter".into(),2);
         assert!(k.warning(Language::English).is_none());
-        k.0[0].1=0;
+        k.keys[0].1=0;
         assert!(k.warning(Language::English).unwrap().contains("Num Enter conflict"));
         assert_eq!(k.resolve("key.keyboard.enter",0),Some(Shortcut::Place));
         assert_eq!(k.resolve("key.keyboard.keypad.enter",0),None);
-        k.0[0]=("key.keyboard.f8".into(),0);
+        k.keys[0]=("key.keyboard.f8".into(),0);
         assert!(k.warning(Language::Spanish).unwrap().contains("F8"));
-        k.0[0]=("key.keyboard.unknown".into(),0);
-        k.0[1]=k.0[0].clone();
+        k.keys[0]=("key.keyboard.unknown".into(),0);
+        k.keys[1]=k.keys[0].clone();
         assert!(k.warning(Language::Spanish).is_none());
     }
 
