@@ -1,0 +1,29 @@
+# Cambios de FinterLab
+
+Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
+
+## 0.9.4-beta.1 · Hologramas y guía
+
+- Modelos de puertas según orientación, mitad, apertura y bisagra. Indicadores orientados de marcos y cuadros. Ocultación de caras compartidas por vidrio idéntico en la vista libre.
+- Reutilización de la cuadrícula original sin giro ni reflejo, y presupuesto de líneas compartido con otros mods.
+- Material u orientación encontrados en el aviso de error. Descuento incremental de cantidades parciales y filtro de faltantes con búsqueda en materiales.
+
+## 0.9.3-beta.1 · Compatibilidad
+
+- Apertura parcial de Sponge v1–3, Litematica y MCEdit Alpha. Lectura de UTF-8 modificado de Java. Adaptación de estados con la versión de datos de cada región.
+- Avisos por elementos omitidos. Validación del tamaño de la cuadrícula, GZIP, índices de paleta y transferencias. El servidor mantiene sus comprobaciones de edición.
+- Nombres literales de cofres, pilas simples de vagonetas y captura de cuadros y marcos en creativo local. El historial compara las ranuras antes de retirar una vagoneta.
+- Caras ocultas según la transformación final y prioridad de conflictos por cercanía. Ajustes de iconos y recuento de cabezas de pared.
+- El empaquetado de Actions toma la versión del manifiesto comprobado.
+
+## 0.9.2 · Entidades
+
+- Tocadiscos vacío, cuadros, marcos con objetos simples y vagonetas de cofre o tolva vacías desde archivo. [Validaciones históricas](wiki.md).
+
+## 0.9.1 · Decoración
+
+- Fogatas, vasijas y tratamiento de metadatos de bloques no portátiles.
+
+## 0.9.0 · Reanudación
+
+- Persistencia de guías por mundo y dimensión, conexiones en el holograma y control de opacidad.

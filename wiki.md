@@ -1,6 +1,6 @@
 # FinterLab · Guía de desarrollo para survival
 
-**26 de diciembre de 2026** · FinterLab 0.9.2 · Horizon `c666da0` · Rust → WASM → `.hmod`
+**27 de diciembre de 2026** · FinterLab · Horizon `c666da0` · Rust → WASM → `.hmod` · [Estado de las betas](ROADMAP.md)
 
 En un mundo local de supervivencia, el jugador construye a mano. Abre la biblioteca con **F8** y elige **Ver en mundo**. Usa **V** para mover el plano, **R** para girarlo y **Enter** para fijar la guía. Después, usa **Enter** o **Re Pág** para subir una capa y **Av Pág** para bajar. **F8 → Plano actual → Materiales** compara el trabajo pendiente con el inventario al abrir el menú.
 
@@ -16,7 +16,7 @@ Para retomar una tarea, lee hasta la tabla y abre los archivos de la fila corres
 | Mundo e inventario | [guide.rs](finterlab/src/guide.rs) · `start_guide`, `tick_guide`, `inventory` | Todas las capas al fijar la guía. Si se elige una capa, esa capa tiene prioridad. El límite es de 192 lecturas por ciclo, hasta 96 en la primera pasada de la capa. |
 | Materiales y menú | [survival.rs](finterlab/src/survival.rs) · `requirement`, `materials` → [shelf.rs](finterlab/src/shelf.rs) · `snapshot` → [panel.rs](finterlab/src/panel.rs) | La vista Y filtra la capa elegida y Plano suma todas. Ambas incluyen las posiciones sin verificar. Un inventario desconocido se muestra con un guion. |
 | Holograma y giro | [scene.rs](finterlab/src/scene.rs) · `Pose`, [clipboard.rs](finterlab/src/clipboard.rs) · `oriented`, [render.rs](finterlab/src/render.rs) · `prepare`, `stage` | Dibujar y comparar la misma orientación. Los aciertos desaparecen y los errores aparecen en rojo. |
-| Importación | [format.rs](finterlab/src/format.rs) · `decode`, `lite_region`, `litematic`, `check_tiles` → [blueprint.rs](finterlab/src/blueprint.rs) | Distinguir errores de lectura de un bloque ausente del registro de Horizon en `clipboard::resolve`. |
+| Importación | [format.rs](finterlab/src/format.rs) · `decode_with`, `lite_region`, `lite_resolved`, `check_tiles` → [blueprint.rs](finterlab/src/blueprint.rs) | `clipboard::read_plan` resuelve cada región antes de mezclarla. `clipboard::resolve` sigue validando la colocación en el servidor. |
 | Teclas y permisos | [shortcuts.rs](finterlab/src/shortcuts.rs), [lib.rs](finterlab/src/lib.rs) · `request`, [bridge.rs](finterlab/src/bridge.rs) · `validate` | Cerrar el chat con Enter debe dejar el mundo intacto. Colocación, deshacer y rehacer quedan en creativo. |
 
 ## Qué aprovechar de Litematica

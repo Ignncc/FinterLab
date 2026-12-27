@@ -1,10 +1,17 @@
-# FinterLab 0.9.3-beta.1 · Compatibilidad
+# FinterLab 0.9.4-beta.1 · Hologramas y guía
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, instala solo `finterlab-0.9.3-beta.1.hmod` desde [Releases](https://github.com/Ignncc/FinterLab/releases). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+Con Horizon cerrado, instala solo `finterlab-0.9.4-beta.1.hmod` desde [Releases](https://github.com/Ignncc/FinterLab/releases). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
 
-## Novedades y límites de la beta
+## Novedades de 0.9.4-beta.1
+
+- El holograma libre utiliza modelos de puertas según mitad, bisagra, apertura y dirección. Oculta las caras internas entre vidrios idénticos. Con la guía fijada conserva las caras para que sigan visibles cuando desaparezca un vecino ya construido.
+- El indicador de cuadros y marcos es un cuadrado con una línea hacia el frente. Indica orientación y centro, sin representar el tamaño real de cada cuadro ni el objeto. Si otros mods agotan las líneas, el dibujo prioriza los controles.
+- En supervivencia el aviso de error muestra el material o la orientación encontrados junto a los esperados. La guía descuenta cantidades parciales de nieve, velas, pepinos de mar, pétalos y hojarasca. Si sobran unidades en esa posición pide reducir la cantidad.
+- **F8 → Plano actual → Materiales**: busca por identificador, por ejemplo `oak log`. **Solo faltantes** muestra lo que falta conseguir según el inventario al abrir F8. El filtro se conserva al alternar entre plano y capa.
+
+## Compatibilidad de 0.9.3-beta.1
 
 - **F8 → Biblioteca** abre `.litematic`, Sponge `.schem` v1–3 y `.schematic` Alpha (filtro SCHEM). Alpha tiene una tabla parcial de identificadores y metadatos, incluidos troncos, lanas y escaleras. Los bloques sin equivalencia quedan como huecos y se excluyen del progreso. No se reconstruyen todas las conexiones antiguas.
 - El importador intenta adaptar los estados antiguos mediante Horizon según `DataVersion` (también por región). Las propiedades no reconocidas pueden tomar el valor predeterminado del juego. Revisa el aviso y `/flab status` antes de colocar. Los índices ausentes, entidades inválidas, datos incompatibles y algunas regiones incompletas se omiten con contador. Un NBT truncado, dimensiones inseguras o un archivo sin contenido utilizable dan error.
