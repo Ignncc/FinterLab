@@ -155,16 +155,16 @@ impl Section {
                 let first=index(geo.clip.span,[self.low[0],y,z]);
                 for x in 0..self.span[0] {
                     let p=[self.low[0]+x,y,z];
-                    self.set(j,geo.code(p,first+x as usize,layer));
+                    let code=geo.code(p,first+x as usize,layer);
+                    // A uniform prefix needs no allocation. On the first
+                    // exception, set() materializes the rest with that default.
+                    if j==0 && code==INTERIOR {
+                        self.interior=self.span.into_iter().map(|v|v as usize).product();
+                    }
+                    self.set(j,code);
                     j+=1;
                 }
             }
-        }
-        // A homogeneous buried section is represented by its counters alone.
-        // On a survival edit set() reconstitutes only the touched section.
-        if self.interior==j {
-            self.codes=Vec::new();
-            self.visible=Vec::new();
         }
         self.ready=true;
     }
@@ -285,6 +285,7 @@ impl Grid {
         for &(_,j,away) in &self.queue {
             let s=&self.sections[j];
             if stats.submitted==capacity {stats.sampled+=s.count;continue;}
+            let straddles=camera.solid && away.count_ones()<3;
             let mut seen=0;
             'words: for (w,&bits) in s.visible.iter().enumerate() {
                 let mut bits=bits;
@@ -300,7 +301,7 @@ impl Grid {
                     let p=std::array::from_fn(|a|s.low[a]+rel[a]);
                     // If a section straddles the eye, opposite boundary faces
                     // can point away even when no section-wide test applies.
-                    if camera.solid && code&OPAQUE!=0 {
+                    if straddles && code&OPAQUE!=0 {
                         for (a,face) in [4,0,2].into_iter().enumerate() {
                             let d=eye[a]-f64::from(p[a]);
                             if d>0.5 {mask|=1<<face;}

@@ -603,15 +603,16 @@ impl Hooks for FinterLab {
             else {scene.track(ray);}
             let snapshot=*scene;
             if before!=snapshot.pose() {state.invalidate();state.report=Report::default();}
-            (snapshot,state.palette,state.report.frames,state.blocked,clip,state.preview.take(),state.serial,std::mem::take(&mut state.scratch),state.guide.as_ref().map(|g|g.view.clone()),state.rendering)
+            let guide=state.guide.as_ref().map(|g|g.render_view(state.rendering.solid));
+            (snapshot,state.palette,state.report.frames,state.blocked,clip,state.preview.take(),state.serial,std::mem::take(&mut state.scratch),guide,state.rendering)
         };
         let source=guide.as_ref().map(|g|g.clip.as_ref()).or(clip.as_deref());
         let view=if let Some(source)=source.filter(|_|mode.models()) {
             let Some(pose)=scene.pose() else {self.state().report=Report::default();return;};
-            if cache.as_ref().is_none_or(|v|!v.matches(pose) || v.faces!=settings.faces) {
+            if cache.as_ref().is_none_or(|v|!v.matches(pose)) {
                 cache=Some(render::prepare(host,source,pose,guide.is_some(),settings.faces,cache));
             }
-            cache.as_mut().map(|v|(v,source))
+            cache.as_mut().map(|v|{v.set_faces(settings.faces);(v,source)})
         } else {None};
         let frustum=camera.filter(|c|settings.frustum && c.position==event.view.camera)
             .and_then(|c|sections::Frustum::new(&c.view,&c.projection));

@@ -35,6 +35,23 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
 - `Mark::Excess` cubre cantidades sobrantes. Conservar la exclusión de celdas cero:
   aire, saltos y huecos entre regiones comparten representación.
 
+## Caché y lotes
+
+- `8bbd394`: banco en Actions, seis pruebas de secciones correctas en Codespaces.
+  Se mantiene 16³ como compromiso: en 100×30×100 macizo el lado 8 fue
+  más rápido al mover la cámara; en la versión dispersa el 16 consumió
+  menos memoria y tiempo que el 8. En 128³ el 32 retuvo más memoria.
+- Implementado: reutilizar lotes completos si cámara, capa, ajustes, capacidad
+  y geometría coinciden; resolver una sola vez las rutas compartidas, evitar
+  asignaciones en interiores y mostrar el error del HUD en modo sólido.
+  Los cambios de opacidad por revisión de celdas en guía transparente
+  exigen recalcular el color al preparar sus instancias.
+- Se corrigió la conversión de `Identifier::parse` (`Result`) y la expectativa
+  del test con la cámara dentro de una capa (se conservan ambas tapas).
+  167 casos pasaron en la primera ejecución y el restante pasó tras el ajuste.
+  Siguiente: diferir por completo las secciones fuera de cámara sin perder
+  la contabilidad de la vista previa creativa; verificar limpieza de recursos.
+
 ## Pendiente de validación
 
 Revisar contrato de Horizon (instancias por vista, profundidad, cámara y

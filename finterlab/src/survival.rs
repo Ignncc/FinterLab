@@ -209,6 +209,15 @@ impl Guide {
     pub fn current(&self)->Progress {
         self.view.layer.map_or(self.total,|y|self.layers[&y])
     }
+    // Show the current HUD error through a solid preview even if the model
+    // budget is exhausted. Never change the user's navigation selection.
+    pub fn render_view(&self,solid:bool)->View {
+        let mut view=self.view.clone();
+        if solid && view.selected.is_none() {
+            view.selected=self.hint.filter(|&i|view.marks[i].conflict() && view.range().contains(&i));
+        }
+        view
+    }
     pub fn layer_name(&self,lang:Language)->String {
         self.view.layer.map_or_else(||lang.text("Todas","All").into(),|y|format!("Y {}",self.min[1]+y))
     }
@@ -457,6 +466,20 @@ mod tests {
         Guide::new(Arc::new(bp),[-5,-60,33],(-64,384)).unwrap()
     }
 
+    #[test]
+    fn automatic_solid_outline_tracks_excess_without_changing_navigation(){
+        let mut g=guide();
+        let excess=compare("minecraft:candle[candles=2]","minecraft:candle[candles=3]");
+        assert_eq!(excess,Mark::Excess);
+        g.scan(|[x,_,_],_|if x== -4 {excess}else{Mark::Missing});
+        assert_eq!(g.render_view(true).selected,Some(1));
+        assert_eq!(g.render_view(false).selected,None);
+        assert_eq!(g.view.selected,None);
+        g.navigate(1,Spanish).unwrap();
+        assert_eq!(g.render_view(false).selected,Some(1));
+        g.scan(|_,_|Mark::Done);
+        assert_eq!(g.render_view(true).selected,None);
+    }
     #[test]
     fn error_navigation_wraps_in_layer_and_releases_on_correction_or_unload(){
         let clip=Blueprint::new([67,3,1],vec!["minecraft:stone".into()],vec![1;201]).unwrap();

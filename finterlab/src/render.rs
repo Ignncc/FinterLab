@@ -301,25 +301,70 @@ impl Part {
 }
 struct Style { primary:Part, details:Vec<Part>, approximate:bool }
 
+#[derive(Clone,Copy,PartialEq)]
+struct FrameKey {
+    camera:Camera, layer:Option<i32>, remaining:usize, lines:usize, opacity:Opacity,
+}
+
+#[derive(Default)]
+struct Frame {
+    last:Option<(FrameKey,Report)>,
+    batches:Vec<Vec<ModelInstance>>,
+    active:Vec<usize>,
+    reserved:usize,
+    conflicts:Conflicts,
+}
+impl Frame {
+    fn reset(&mut self) {
+        self.last=None;
+        for i in self.active.drain(..) {self.batches[i].clear();}
+        self.conflicts.nearest.clear();
+        self.conflicts.hidden=0;
+    }
+    fn push(&mut self,part:&Part,at:V,mask:u8,color:u32,r:&mut Report){
+        let instance=part.instance(at,mask,color);
+        r.masked+=instance.hidden_faces.count_ones() as usize;
+        let batch=&mut self.batches[part.group];
+        if batch.is_empty(){self.active.push(part.group);}
+        let old=batch.capacity();
+        batch.push(instance);
+        self.reserved+=batch.capacity()-old;
+    }
+}
+
 pub struct Prepared {
     pub pose:crate::scene::Pose,
     pub error:Option<String>,
     map:Mapping,
-    pub faces:bool,
+    faces:bool,
     shapes:Vec<Shape>,
     styles:Vec<Style>,
     grid:Option<Grid>,
     slice:Option<Grid>,
-    batches:Vec<(ModelRef,Vec<ModelInstance>)>,
+    models:Vec<ModelRef>,
+    frame:Frame,
     actors:Vec<(V,Option<usize>)>,
 }
 
 impl Prepared {
+    fn new(pose:crate::scene::Pose,pinned:bool,faces:bool)->Self {
+        Self{pose,error:None,map:Mapping::new(pose,pinned),faces,shapes:vec![],styles:vec![],
+            grid:None,slice:None,models:vec![],frame:Frame::default(),actors:vec![]}
+    }
+    pub fn set_faces(&mut self,faces:bool){
+        if self.faces!=faces {
+            self.faces=faces;
+            self.grid=None;
+            self.slice=None;
+            self.frame.last=None;
+        }
+    }
     pub fn matches(&self,p:crate::scene::Pose)->bool {
         self.pose.turn==p.turn && self.pose.mirrored==p.mirrored && self.pose.span==p.span
     }
     pub fn patch(&mut self,guide:&View,changed:&[Pos]){
         if changed.is_empty() || self.error.is_some(){return;}
+        self.frame.last=None;
         let geo=Geometry{clip:&guide.clip,shapes:&self.shapes,guide:Some(guide),faces:self.faces};
         for g in [&mut self.grid,&mut self.slice].into_iter().flatten(){g.patch(&geo,changed);}
     }
@@ -412,11 +457,11 @@ fn connected_models(name:&str)->Option<Vec<(String,usize)>> {
     Some(parts)
 }
 
-fn detail_group(path:String,model:ModelRef,groups:&mut std::collections::HashMap<String,usize>,
-               batches:&mut Vec<(ModelRef,Vec<ModelInstance>)>)->usize {
-    *groups.entry(path).or_insert_with(||{
-        let index=batches.len();
-        batches.push((model,vec![]));
+fn detail_group(model:ModelRef,groups:&mut std::collections::HashMap<ModelRef,usize>,
+               models:&mut Vec<ModelRef>)->usize {
+    *groups.entry(model).or_insert_with(||{
+        let index=models.len();
+        models.push(model);
         index
     })
 }
@@ -444,8 +489,8 @@ fn hidden_by_neighbours(clip:&Blueprint,full:&[bool],at:Pos,glass:Option<usize>)
 pub fn prepare(host:&dyn mod_api::ClientHost,clip:&Blueprint,pose:crate::scene::Pose,
                pinned:bool,faces:bool,previous:Option<Prepared>)->Prepared {
     use mod_api::{HostBlockStates,Identifier};
-    let map=Mapping::new(pose,pinned);
-    let mut out=Prepared{pose,error:None,map,faces,shapes:vec![],styles:vec![],grid:None,slice:None,batches:vec![],actors:vec![]};
+    let mut out=Prepared::new(pose,pinned,faces);
+    let map=out.map;
     let oriented;
     let rotated=!pinned && (pose.turn!=0 || pose.mirrored);
     let palette=if rotated {
@@ -461,7 +506,15 @@ pub fn prepare(host:&dyn mod_api::ClientHost,clip:&Blueprint,pose:crate::scene::
     }else{&clip.palette};
     let facts=host.block_states();
     let assets=host.render_assets();
-    let lookup=|path:&str|Identifier::parse(path).map(|id|assets.model(&id).ok()).unwrap_or(None);
+    // A palette can contain hundreds of combinations of the same wall,
+    // pane or door parts. Resolve each path at most once per preparation.
+    let mut resolved=std::collections::HashMap::new();
+    let mut lookup=|path:&str|{
+        if let Some(&handle)=resolved.get(path){return handle;}
+        let handle=Identifier::parse(path).ok().and_then(|id|assets.model(&id).ok());
+        resolved.insert(path.to_owned(),handle);
+        handle
+    };
     let mut groups=std::collections::HashMap::new();
     for name in palette {
         let state=host.block_state_id(name);
@@ -469,11 +522,10 @@ pub fn prepare(host:&dyn mod_api::ClientHost,clip:&Blueprint,pose:crate::scene::
         // the original fallback and report an approximate representation.
         let requested=connected_models(name);
         let multipart=requested.as_ref().and_then(|parts|parts.iter().map(|(path,turn)|
-            Some((path.clone(),lookup(path)?,*turn))).collect::<Option<Vec<_>>>());
+            Some((lookup(path)?,*turn))).collect::<Option<Vec<_>>>());
         let primary=multipart.as_ref().and_then(|parts|parts.first());
-        let path=primary.map(|p|p.0.clone()).or_else(||model_name(name));
-        let model=primary.map(|p|p.1).or_else(||path.as_deref().and_then(lookup));
-        let primary_turn=primary.map_or(0,|p|p.2);
+        let model=primary.map(|p|p.0).or_else(||model_name(name).as_deref().and_then(&mut lookup));
+        let primary_turn=primary.map_or(0,|p|p.1);
         let proxy=model.is_none();
         let Some(handle)=model.or_else(||lookup("minecraft:block/white_concrete"))
             .or_else(||lookup(MODELS[0])) else {
@@ -488,19 +540,20 @@ pub fn prepare(host:&dyn mod_api::ClientHost,clip:&Blueprint,pose:crate::scene::
             || name.contains("shape=outer") || name.contains("_trapdoor[")
             || name.contains("waterlogged=true") || name.contains("snowy=true");
         // Multiple orientations of one material share a draw submission.
-        let group=detail_group(if proxy {String::new()}else{path.unwrap_or_default()},handle,&mut groups,&mut out.batches);
+        let group=detail_group(handle,&mut groups,&mut out.models);
         let mut copy=ModelInstance::at([0.;3],if proxy {0xffff_ffff}else{color})
             .with_color(if proxy {color}else{0xffff_ffff});
         if !proxy {orient_model(&mut copy,name);}
         let primary=Part::new(group,copy,primary_turn,map);
-        let details=multipart.as_ref().map(|parts|parts.iter().skip(1).map(|(id,model,turn)|
-            Part::new(detail_group(id.clone(),*model,&mut groups,&mut out.batches),copy,*turn,map)).collect())
+        let details=multipart.as_ref().map(|parts|parts.iter().skip(1).map(|(model,turn)|
+            Part::new(detail_group(*model,&mut groups,&mut out.models),copy,*turn,map)).collect())
             .unwrap_or_default();
         out.styles.push(Style{primary,details,approximate:approx});
         let glass=name=="minecraft:glass" || name=="minecraft:tinted_glass" || name.ends_with("_stained_glass");
         out.shapes.push(if proxy {Shape::Other}else if glass {Shape::Glass}
             else if state.and_then(|s|facts.is_solid_render(s))==Some(true) {Shape::Full}else{Shape::Other});
     }
+    out.frame.batches.resize_with(out.models.len(),Vec::new);
     if !pinned {
         use crate::blueprint::Decoration;
         for actor in clip.actors.iter().take(128) {
@@ -585,20 +638,38 @@ fn origin(pos:Pos,min:V,eye:V,mark:Option<Mark>,conflicts:Option<&mut Conflicts>
 pub struct Scratch {
     picks:Vec<(Pos,usize,u8)>,
     demo:Vec<ModelInstance>,
-    lines:Vec<WorldLine>, quads:Vec<WorldQuad>, conflicts:Conflicts,
+    lines:Vec<WorldLine>, quads:Vec<WorldQuad>,
 }
 
 fn blueprint(draw:&mut dyn WorldDrawContext,view:&mut Prepared,clip:&Blueprint,camera:Camera,r:&mut Report,
              scratch:&mut Scratch,guide:Option<&View>,opacity:Opacity) {
     if view.error.is_some(){r.incompatible=true;return;}
     let usage=draw.usage();
+    stage_frame(view,clip,camera,r,&mut scratch.picks,guide,opacity,usage);
+    view.frame.conflicts.draw(&mut scratch.lines);
+    // Even identical frames must be submitted again: Horizon owns the
+    // transient draw list and resets it for each view.
+    for &i in &view.frame.active {
+        let batch=&view.frame.batches[i];
+        if draw.draw_model_instances(view.models[i],batch).is_err(){r.incompatible=true;}
+        else {r.batches+=1;r.instances+=batch.len();}
+    }
+}
+
+fn stage_frame(view:&mut Prepared,clip:&Blueprint,camera:Camera,r:&mut Report,
+               picks:&mut Vec<(Pos,usize,u8)>,guide:Option<&View>,opacity:Opacity,usage:mod_api::WorldDrawUsage) {
     let remaining=usage.instances_capacity.saturating_sub(usage.instances_used) as usize;
     let layer=guide.and_then(|g|g.layer).filter(|_|clip.span[1]>1);
+    let lines=(usage.line_capacity.saturating_sub(usage.lines) as usize)
+        .saturating_sub(if guide.is_some(){12}else{0});
+    let key=FrameKey{camera,layer,remaining,lines,opacity};
+    let frame=&mut view.frame;
+    if let Some((old,report))=frame.last && old==key {*r=report;return;}
+    frame.reset();
     let slot=if layer.is_some(){&mut view.slice}else{&mut view.grid};
     if slot.as_ref().is_some_and(|grid|grid.layer()!=layer){*slot=None;}
     let grid=slot.get_or_insert_with(||Grid::new(clip.span,layer,SIDE));
     let geo=Geometry{clip,shapes:&view.shapes,guide,faces:view.faces};
-    let picks=&mut scratch.picks;
     picks.clear();
     let stats=grid.visit(&geo,view.map,camera,remaining,|p,i,mask|picks.push((p,i,mask)));
     r.pending=stats.pending;
@@ -608,46 +679,33 @@ fn blueprint(draw:&mut dyn WorldDrawContext,view:&mut Prepared,clip:&Blueprint,c
     r.copies=stats.interior;
     r.sampled=stats.sampled;
     if remaining==0 && stats.sampled>0 {r.incompatible=true;return;}
-    let conflicts=&mut scratch.conflicts;
-    conflicts.nearest.clear();
-    conflicts.hidden=0;
     let mut spare=remaining-picks.len();
-    for (_,batch) in &mut view.batches {batch.clear();}
     for &(pos,i,mask) in picks.iter(){
         let style=&view.styles[usize::from(clip.data[i])-1];
         let mark=guide.map(|g|g.marks[i]);
-        let at=origin(pos,camera.min,camera.eye,mark,Some(conflicts));
+        let at=origin(pos,camera.min,camera.eye,mark,Some(&mut frame.conflicts));
         let color=color_for(style.primary.model.color,camera.solid,mark,opacity);
-        let mut add=|part:&Part|{
-            let instance=part.instance(at,mask,color);
-            r.masked+=instance.hidden_faces.count_ones() as usize;
-            view.batches[part.group].1.push(instance);
-        };
-        add(&style.primary);
+        frame.push(&style.primary,at,mask,color,r);
         r.approximate+=usize::from(style.approximate || style.details.len()>spare);
         if style.details.len()<=spare {
             spare-=style.details.len();
-            for part in &style.details {add(part);}
+            for part in &style.details {frame.push(part,at,mask,color,r);}
         }
     }
-    conflicts.limit(usage.line_capacity.saturating_sub(usage.lines) as usize);
-    conflicts.draw(&mut scratch.lines);
-    r.conflicts_hidden=conflicts.hidden;
-    // Keep attached parts in the same model batches as primaries. The
-    // placement check counts cells exactly once, never attachment pieces.
-    let mut reserved=0;
-    for (handle,batch) in &mut view.batches {
-        reserved+=batch.capacity();
-        if !batch.is_empty() {
-            if draw.draw_model_instances(*handle,batch).is_err(){r.incompatible=true;}
-            else {r.batches+=1;r.instances+=batch.len();}
-        }
-    }
-    if !r.incompatible {r.copies+=picks.len();}
+    frame.conflicts.limit(lines);
+    r.conflicts_hidden=frame.conflicts.hidden;
+    r.copies+=picks.len();
     // Bound high-water storage after visiting many disjoint material sets.
-    if reserved>usage.instances_capacity as usize*3 {
-        for (_,batch) in &mut view.batches {batch.shrink_to_fit();}
+    if frame.reserved>usage.instances_capacity as usize*3 {
+        frame.reserved=0;
+        for batch in &mut frame.batches {
+            batch.shrink_to_fit();
+            frame.reserved+=batch.capacity();
+        }
     }
+    // A holographic guide also changes alpha on Unknown -> Missing, which
+    // intentionally does not trigger a geometry patch.
+    if stats.pending==0 && (camera.solid || guide.is_none()) {frame.last=Some((key,*r));}
 }
 
 fn borders(scene:&Scene, lines:&mut Vec<WorldLine>) {
@@ -871,6 +929,91 @@ mod tests {
     use crate::scene::Ray;
     fn fixture()->Scene {
         Scene::in_front(Ray::new([0.,65.,0.],[0.,0.,-1.]).unwrap())
+    }
+
+    // Run the production frame builder without forging SDK model handles.
+    fn staged_stone(clip:&Blueprint,pinned:bool)->Prepared {
+        let pose=crate::scene::Pose::new([0;3],0,false).unwrap().with_span(clip.span);
+        let mut view=Prepared::new(pose,pinned,true);
+        let primary=Part::new(0,ModelInstance::at([0.;3],u32::MAX),0,view.map);
+        view.styles.push(Style{primary,details:vec![],approximate:false});
+        view.shapes.push(Shape::Full);
+        view.frame.batches.push(vec![]);
+        view
+    }
+    fn frame(view:&mut Prepared,clip:&Blueprint,guide:Option<&View>,camera:Camera,available:u32)->Report {
+        let mut r=Report::default();
+        stage_frame(view,clip,camera,&mut r,&mut vec![],guide,Opacity::default(),
+            mod_api::WorldDrawUsage::new(0,4096,0,4096,16384-available,16384));
+        r
+    }
+
+    #[test]
+    fn stationary_batches_follow_capacity_camera_mode_and_face_toggles(){
+        let clip=Blueprint::new([24;3],vec!["minecraft:stone".into()],vec![1;24*24*24]).unwrap();
+        let mut view=staged_stone(&clip,false);
+        let mut camera=Camera{eye:[12.,12.,55.],min:[0.;3],solid:true,frustum:None};
+        let solid=frame(&mut view,&clip,None,camera,16384);
+        assert_eq!((solid.accounted(),solid.masked),(clip.count,5*576));
+        assert_eq!(view.frame.active,[0]);
+        assert_eq!(view.frame.batches[0].len(),576);
+        assert!(view.frame.batches[0].iter().all(|m|m.hidden_faces==55 && m.color==u32::MAX));
+        // An identical view does not even enumerate the cells again.
+        let mut r=Report::default();
+        let mut picks=vec![];
+        stage_frame(&mut view,&clip,camera,&mut r,&mut picks,None,Opacity::default(),
+            mod_api::WorldDrawUsage::new(0,4096,0,4096,0,16384));
+        assert!(picks.is_empty());
+        assert_eq!(r.masked,solid.masked);
+        camera.eye[2]=-30.;
+        let partial=frame(&mut view,&clip,None,camera,300);
+        assert_eq!(partial.accounted(),clip.count);
+        assert_eq!(view.frame.batches[0].len(),300);
+        assert!(view.frame.batches[0].iter().all(|m|m.hidden_faces==59));
+        assert!(frame(&mut view,&clip,None,camera,0).incompatible);
+        assert!(view.frame.active.is_empty());
+        camera.solid=false;
+        let ghost=frame(&mut view,&clip,None,camera,16384);
+        assert_eq!(ghost.interior,22*22*22);
+        assert_eq!(view.frame.batches[0].len(),3176);
+        assert!(view.frame.batches[0].iter().all(|m|m.color==GHOST));
+        view.set_faces(false);
+        assert_eq!(frame(&mut view,&clip,None,camera,16384).masked,0);
+        assert_eq!(view.frame.batches[0].len(),clip.count);
+    }
+
+    #[test]
+    fn guide_frame_tracks_changes_in_both_caches_and_non_geometric_alpha_updates(){
+        let clip=std::sync::Arc::new(Blueprint::new([3;3],vec!["minecraft:stone".into()],vec![1;27]).unwrap());
+        let mut guide=crate::survival::Guide::new(clip.clone(),[0;3],(0,256)).unwrap();
+        let mut view=staged_stone(&clip,true);
+        let mut cam=Camera{eye:[1.5,1.5,8.],min:[0.;3],solid:true,frustum:None};
+        for layer in [None,Some(1)] {
+            guide.restore_layer(layer);
+            frame(&mut view,&clip,Some(&guide.view),cam,16384);
+            let batch=&view.frame.batches[0];
+            assert_eq!(batch.len(),9);
+            // The eye straddles the slice: both caps must survive. The
+            // unsliced cube instead exposes just its nine front faces.
+            if layer.is_some(){assert!(batch.iter().all(|m|m.hidden_faces&3==0));}
+            else {assert!(batch.iter().all(|m|m.hidden_faces==55));}
+        }
+        guide.scan(|p,_|if p==[1,1,2]{Mark::Done}else{Mark::Missing});
+        view.patch(&guide.view,&guide.changed);
+        for layer in [Some(1),None] {
+            guide.restore_layer(layer);
+            frame(&mut view,&clip,Some(&guide.view),cam,16384);
+            let exposed=towards_camera([1.;3],cam.eye,GHOST_LAYER);
+            assert!(view.frame.batches[0].iter().any(|m|m.origin==exposed));
+        }
+        cam.solid=false;
+        for (mark,alpha) in [(Mark::Unknown,GUIDE_UNKNOWN_ALPHA),(Mark::Missing,GUIDE_MISSING_ALPHA)] {
+            guide.scan(|_,_|mark);
+            view.patch(&guide.view,&guide.changed);
+            frame(&mut view,&clip,Some(&guide.view),cam,16384);
+            assert_eq!(view.frame.batches[0].len(),26);
+            assert!(view.frame.batches[0].iter().all(|m|m.color>>24==alpha));
+        }
     }
 
     #[test]
