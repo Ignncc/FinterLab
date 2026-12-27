@@ -70,6 +70,17 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   `show_setting_when_choice` condiciona también la opacidad en Opciones → Mods.
 - **170 pruebas de biblioteca correctas en Codespaces** con el SDK fijado.
   El banco CPU terminó correctamente. `git diff --check` limpio.
+- Commit de la candidata: `e693552b97ba0b09ebc1c26be19ac40dd0b6293c`,
+  publicado en la rama. [Actions 52172320250](https://github.com/Ignncc/FinterLab/actions/runs/52172320250).
+- `docs/rendering.md` documenta decisiones, contrato del SDK y mediciones.
+  `docs/0.9.7-beta.1.md` reúne las notas y el cuestionario. Comparación en
+  Codespaces: el muestreo original de `0173ea9` produjo 3.176 copias y
+  3.456 caras de cubo en 24³. El sólido frontal dio 576 copias y 576 caras.
+  Son estimaciones de geometría previas al motor, sin prueba de FPS.
+- Los ejemplos de `dist/` (23, 13.824 y 300.000 bloques) pasaron el
+  verificador de planos con ocho poses, historial simulado, Survival y
+  reexportación Sponge sin cambios al descomprimir. Son archivos de datos
+  opcionales, ajenos a la compilación del mod.
 - Pendiente: comprobar los dos trabajos de Actions, auditar el artefacto
   descargado, guardar métricas y publicar únicamente como prerelease.
   No hay pruebas dentro del juego ni medidas de GPU/FPS en este entorno.
@@ -80,6 +91,7 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
 git status -sb
 git log -5 --oneline
 gh run list --branch beta/0.9.7-rendering --limit 3
+gh run view 52172320250
 gh release list --limit 3
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo test --locked --manifest-path finterlab/Cargo.toml --lib
