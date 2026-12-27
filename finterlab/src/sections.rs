@@ -83,19 +83,30 @@ pub struct Geometry<'a> {
     pub hidden:&'a [u64],
     pub faces:bool,
 }
+const PREVIEW:u8=0;
+const GUIDE:u8=1;
+const PLACEMENT:u8=2;
 impl Geometry<'_> {
     #[cfg(test)]
     pub fn test_mask(&self,p:Pos)->u8 {
-        match self.code(p,index(self.clip.span,p),false) {
+        match self.code::<PREVIEW>(p,index(self.clip.span,p),false) {
             INTERIOR=>63,SKIP=>0,code=>code&63,
         }
     }
-    fn present(&self,i:usize)->bool {
-        self.clip.data[i]!=0 && !self.hidden.get(i/64).is_some_and(|word|word&(1<<(i%64))!=0)
-            && !self.guide.is_some_and(|v|matches!(v.marks[i],Mark::Done|Mark::Outside))
+    // Choose once per section or batch, not seven times per cell. A pinned
+    // survival guide and a creative transaction are mutually exclusive.
+    fn present<const MODE:u8>(&self,i:usize)->bool {
+        self.clip.data[i]!=0 && match MODE {
+            PLACEMENT=>self.hidden[i/64]&(1<<(i%64))==0,
+            GUIDE=> !self.guide.is_some_and(|v|matches!(v.marks[i],Mark::Done|Mark::Outside)),
+            _=>true,
+        }
     }
-    fn code(&self,p:Pos,i:usize,layer:bool)->u8 {
-        if !self.present(i){return SKIP;}
+    // Keep the strides and palette references in the section build loop.
+    // The additional patch call site otherwise prevents loop hoisting.
+    #[inline(always)]
+    fn code<const MODE:u8>(&self,p:Pos,i:usize,layer:bool)->u8 {
+        if !self.present::<MODE>(i){return SKIP;}
         if !self.faces {return 0;}
         let id=self.clip.data[i];
         let kind=self.shapes[usize::from(id)-1];
@@ -110,14 +121,14 @@ impl Geometry<'_> {
                 if p[a]+1==self.clip.span[a] {continue;}
                 i+stride[a]
             };
-            if !self.present(j){continue;}
+            if !self.present::<MODE>(j){continue;}
             let neighbour=self.clip.data[j];
             if self.shapes[usize::from(neighbour)-1]==Shape::Full ||
                 (kind==Shape::Glass && neighbour==id) {mask|=1<<face;}
         }
         // Leave untagged quads of partial models and all guide conflicts
         // available. Never hide a surface against a finished/absent neighbour.
-        if kind==Shape::Other || self.guide.is_some_and(|v|v.marks[i].conflict()) {return mask;}
+        if kind==Shape::Other || (MODE==GUIDE && self.guide.is_some_and(|v|v.marks[i].conflict())) {return mask;}
         if mask==63 {return INTERIOR;}
         // A nonzero mask already uses Horizon's CPU path. Unmasked models
         // should remain eligible for the engine's fast GPU instance route.
@@ -151,14 +162,14 @@ impl Section {
         // This union may become conservative after an edit, never narrower.
         if code<INTERIOR {self.surfaces|=if code&OPAQUE==0 {0xff}else{!code&63};}
     }
-    fn build(&mut self,geo:&Geometry,layer:bool){
+    fn build<const MODE:u8>(&mut self,geo:&Geometry,layer:bool){
         let mut j=0;
         for y in self.low[1]..self.low[1]+self.span[1] {
             for z in self.low[2]..self.low[2]+self.span[2] {
                 let first=index(geo.clip.span,[self.low[0],y,z]);
                 for x in 0..self.span[0] {
                     let p=[self.low[0]+x,y,z];
-                    let code=geo.code(p,first+x as usize,layer);
+                    let code=geo.code::<MODE>(p,first+x as usize,layer);
                     // A uniform prefix needs no allocation. On the first
                     // exception, set() materializes the rest with that default.
                     if j==0 && code==INTERIOR {
@@ -223,6 +234,10 @@ impl Grid {
     }
     pub fn layer(&self)->Option<i32>{self.layer}
     pub fn patch(&mut self,geo:&Geometry,changed:&[Pos]){
+        if geo.hidden.is_empty(){self.patch_cells::<GUIDE>(geo,changed);}
+        else{self.patch_cells::<PLACEMENT>(geo,changed);}
+    }
+    fn patch_cells<const MODE:u8>(&mut self,geo:&Geometry,changed:&[Pos]){
         for &p in changed {
             if self.layer.is_some_and(|y|y!=p[1]) {continue;}
             for face in 0..=6 {
@@ -234,14 +249,14 @@ impl Grid {
                     if !(0..geo.clip.span[a]).contains(&q[a]){continue;}
                     // All retirements are applied before the patch. Interior
                     // neighbours in this batch clear themselves exactly once.
-                    if !geo.hidden.is_empty() && !geo.present(index(geo.clip.span,q)){continue;}
+                    if MODE==PLACEMENT && !geo.present::<PLACEMENT>(index(geo.clip.span,q)){continue;}
                 }
                 let mut tile=std::array::from_fn(|i|q[i]/self.step[i]);
                 if self.layer.is_some(){tile[1]=0;}
                 let s=&mut self.sections[index(self.dims,tile)];
                 if !s.ready {continue;}
                 let j=index(s.span,std::array::from_fn(|i|q[i]-s.low[i]));
-                s.set(j,geo.code(q,index(geo.clip.span,q),self.layer.is_some()));
+                s.set(j,geo.code::<MODE>(q,index(geo.clip.span,q),self.layer.is_some()));
             }
         }
     }
@@ -276,7 +291,9 @@ impl Grid {
             let s=&mut self.sections[j];
             if !s.ready {
                 if work>=BUILD_CELLS {stats.pending+=1;continue;}
-                s.build(geo,self.layer.is_some());
+                if immutable {s.build::<PREVIEW>(geo,false);}
+                else if geo.hidden.is_empty(){s.build::<GUIDE>(geo,self.layer.is_some());}
+                else{s.build::<PLACEMENT>(geo,false);}
                 if immutable {self.classified+=s.count+s.interior;}
                 work+=s.volume();
                 stats.built+=1;
@@ -422,6 +439,41 @@ mod tests {
             if mirrored || turn!=0 {assert_eq!(stats.built,0);}
         }}
     }
+    #[test]
+    fn retirements_affect_deferred_tiles_and_neighbours_across_compressed_interiors(){
+        let clip=stone([48;3]);
+        let mut grid=Grid::new(clip.span,None,SIDE);
+        let map=Mapping::new(pose(clip.span),false);
+        let mut cam=Camera{eye:[24.,24.,90.],solid:true,frustum:Some(project(180.,70.)),..camera()};
+        let mut hidden=vec![0u64;clip.data.len().div_ceil(64)];
+        let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,hidden:&hidden,faces:true};
+        let off=grid.visit(&geo,map,cam,16384,|_,_,_|panic!());
+        assert_eq!((off.built,off.culled),(0,27));
+        let first=[24,24,47];
+        let i=index(clip.span,first);
+        hidden[i/64]|=1<<(i%64);
+        let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,hidden:&hidden,faces:true};
+        grid.patch(&geo,&[first]);
+        cam.frustum=Some(project(0.,70.));
+        for _ in 0..2 {
+            grid.visit(&geo,map,cam,16384,|p,_,_|assert_ne!(p,first));
+        }
+        let changed:Vec<_>=(32..47).map(|z|[24,24,z]).collect();
+        for &p in &changed {
+            let i=index(clip.span,p);
+            hidden[i/64]|=1<<(i%64);
+        }
+        let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,hidden:&hidden,faces:true};
+        grid.patch(&geo,&changed);
+        let mut seen=false;
+        let stats=grid.visit(&geo,map,cam,16384,|p,_,mask|{
+            if p[0]==24 && p[1]==24 {assert_eq!((p[2],mask),(31,55));seen=true;}
+        });
+        assert!(seen);
+        assert_eq!((stats.built,stats.pending,stats.sampled),(0,0,0));
+        assert_eq!(stats.submitted+stats.interior+stats.back+stats.outside,clip.count-16);
+    }
+
     #[test]
     fn guide_changes_patch_both_sides_of_boundary_and_layer_restores_caps(){
         let clip=Arc::new(stone([32,3,3]));

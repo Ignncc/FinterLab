@@ -97,6 +97,7 @@ impl State {
     }
     fn stop_build(&mut self){
         if self.build.take().is_some(){
+            self.serial=self.serial.wrapping_add(1);
             if let Some(view)=&mut self.preview {view.restore_preview();}
             self.report=Report::default();
         }
@@ -456,7 +457,7 @@ impl Hooks for FinterLab {
         }
         if let Some((status,busy))=active && event.command.split_whitespace().next()==Some("flab") {
             let msg=match event.command.trim(){
-                "flab status"=>format!("{status} · /flab cancel"),
+                "flab status"=>format!("{status} · {} · /flab cancel",self.state().report.metrics(lang)),
                 "flab help"=>help(lang),
                 _=>busy.into(),
             };
@@ -651,7 +652,11 @@ impl Hooks for FinterLab {
             }
             if !playing {state.keys.suspend();}
             state.keys.armed=playing;
-            if state.build.is_some(){Some(Mode::Ghost)}else{state.mode}
+            match &state.build {
+                Some(b) if matches!(b.counts.stage,progress::Stage::Reverting|progress::Stage::Cancelling)=>None,
+                Some(_)=>Some(Mode::Ghost),
+                None=>state.mode,
+            }
         };
         let Some(mode)=mode else {return};
         let camera=host.camera();
@@ -684,7 +689,13 @@ impl Hooks for FinterLab {
             let guide=state.guide.as_ref().map(|g|g.render_view(state.rendering.solid));
             let hidden=state.build.as_ref().map(|b|b.hidden.clone());
             let mut settings=state.rendering;
-            if hidden.is_some(){settings.opacity=render::Opacity::default();}
+            // Always use the optimized visibility path during placement, even
+            // when the player disabled a culling option for inspection.
+            if hidden.is_some(){
+                settings.opacity=render::Opacity::default();
+                settings.faces=true;
+                settings.frustum=true;
+            }
             (snapshot,state.palette,state.report.frames,state.blocked,clip,state.preview.take(),state.serial,std::mem::take(&mut state.scratch),guide,settings,hidden)
         };
         let source=guide.as_ref().map(|g|g.clip.as_ref()).or(clip.as_deref());
@@ -723,11 +734,13 @@ impl Hooks for FinterLab {
         let [width,_]=draw.size();
         if let Some((label,counts))=progress {
             let color=if matches!(counts.stage,progress::Stage::Reverting|progress::Stage::Paused){0xffff9975}else{0xffbeadff};
-            let w=(draw.text_width(&label)+14.).min(width);
+            let mut text=label.as_ref();
+            if draw.text_width(text)+14.>width && let Some((short,_))=text.rsplit_once(' '){text=short;}
+            let w=(draw.text_width(text)+14.).min(width);
             let x=((width-w)*0.5).floor();
             draw.fill([x,6.,w,18.],0xde171526);
-            draw.text(&label,[x+7.,10.],color,true);
-            draw.fill([x,22.,w*counts.done as f32/counts.total.max(1) as f32,2.],color);
+            draw.text(text,[x+7.,10.],color,true);
+            if counts.done>0 {draw.fill([x,22.,w*counts.done as f32/counts.total.max(1) as f32,2.],color);}
             return;
         }
         if let Some(hud)=hud {hud.draw(draw,width);return;}

@@ -67,6 +67,38 @@ fn measure(span:Pos,side:i32,solid:bool,eye:[f64;3],sparse:bool) {
         assert_eq!((stats.submitted,faces),if solid {(576,576)}else{(3176,3456)});
     }
 }
+// Warm the normal preview once. Apply the server's maximum batch of simple
+// writes (4096 work units / 4) and render with the placement visibility path.
+fn measure_placement(){
+    let span=[100,30,100];
+    let clip=Blueprint::new(span,vec!["minecraft:stone".into()],vec![1;300_000]).unwrap();
+    let map=Mapping::new(Pose::new([0;3],0,false).unwrap().with_span(span),false);
+    let cam=camera([50.,15.,185.],true);
+    let mut grid=Grid::new(span,None,sections::SIDE);
+    let geo=Geometry{clip:&clip,shapes:&[Shape::Full],guide:None,hidden:&[],faces:true};
+    while grid.visit(&geo,map,cam,16384,|_,_,_|{}).pending>0 {}
+    let mut bits=vec![0u64;clip.data.len().div_ceil(64)];
+    let mut changed=Vec::with_capacity(1024);
+    let mut timings=vec![];
+    for start in (0..clip.count).step_by(1024) {
+        let end=(start+1024).min(clip.count);
+        let t=Instant::now();
+        changed.clear();
+        for i in start..end {
+            bits[i/64]|=1<<(i%64);
+            changed.push(blueprint::local(span,i));
+        }
+        let geo=Geometry{hidden:&bits,..geo};
+        grid.patch(&geo,&changed);
+        let stats=grid.visit(&geo,map,cam,16384,|p,i,m|{black_box((p,i,m));});
+        timings.push(t.elapsed().as_nanos());
+        assert_eq!((stats.built,stats.pending,stats.sampled),(0,0,0));
+        assert_eq!(stats.interior+stats.outside+stats.submitted+stats.back,clip.count-end);
+    }
+    timings.sort_unstable();
+    println!("placement blocks={} batches={} patch_visit_ns={} p95_ns={} hidden_B={} rebuilt=0",
+        clip.count,timings.len(),timings[timings.len()/2],timings[timings.len()*95/100],bits.capacity()*8);
+}
 fn main(){
     for side in [8,16,32] {
         measure([24;3],side,true,[12.,12.,55.],false);
@@ -76,4 +108,5 @@ fn main(){
         measure([1024,64,1],side,true,[512.,32.,24.],false);
         measure([128;3],side,true,[64.,64.,240.],false);
     }
+    measure_placement();
 }

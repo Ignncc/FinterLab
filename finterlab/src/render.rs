@@ -1050,6 +1050,43 @@ mod tests {
     }
 
     #[test]
+    fn pending_hologram_reuses_sections_exposes_new_faces_and_restores_the_preview(){
+        use crate::{lang::Language,progress::{Build,Counts,Stage}};
+        let clip=Blueprint::new([24;3],vec!["minecraft:stone".into()],vec![1;24*24*24]).unwrap();
+        let mut view=staged_stone(&clip,false);
+        let cam=Camera{eye:[12.,-40.,12.],min:[0.;3],solid:true,frustum:None};
+        let before=frame(&mut view,&clip,None,cam,16384);
+        assert_eq!(before.accounted(),clip.count);
+        let mut build=Build::new(clip.data.len(),clip.count,Language::Spanish).unwrap();
+        let mut picks=vec![];
+        let mut done=0;
+        for layer in 0..=24 {
+            if layer>0 {
+                let end=layer*576;
+                let counts=Counts{stage:Stage::Write,done:end,total:clip.count};
+                let indices=(done as u32..end as u32).collect::<Vec<_>>();
+                assert!(build.receive(&counts.encode(layer as u32,&indices),&clip,Language::Spanish));
+                view.retire(&clip,&build.hidden,&build.changed);
+                done=end;
+            }
+            let mut r=Report::default();
+            stage_frame(&mut view,&clip,cam,&mut r,&mut picks,None,Opacity::default(),
+                mod_api::WorldDrawUsage::new(0,4096,0,4096,0,16384),&build.hidden);
+            assert_eq!(r.pending,0);
+            assert_eq!(r.accounted(),clip.count-done);
+            assert_eq!(picks.len(),if layer==24 {0}else{576});
+            assert!(picks.iter().all(|(p,i,mask)|p[1]==layer as i32 && *i>=done && *mask==62));
+            assert!(view.frame.batches[0].iter().all(|m|m.color==GHOST && m.hidden_faces==62));
+        }
+        assert!(view.frame.active.is_empty());
+        view.restore_preview();
+        let restored=frame(&mut view,&clip,None,cam,16384);
+        assert_eq!(restored.accounted(),clip.count);
+        assert_eq!(restored.masked,before.masked);
+        assert!(view.frame.batches[0].iter().all(|m|m.color==u32::MAX));
+    }
+
+    #[test]
     fn stationary_batches_follow_capacity_camera_mode_and_face_toggles(){
         let clip=Blueprint::new([24;3],vec!["minecraft:stone".into()],vec![1;24*24*24]).unwrap();
         let mut view=staged_stone(&clip,false);

@@ -61,8 +61,14 @@ struct Job {
     retired:Vec<u32>,
     sequence:u32,
     cancelling:bool,
+    progress_failed:bool,
 }
-struct Session {owner:u128,history:Journal,job:Option<Job>,partial:Option<(Packet,usize)>}
+struct Session {
+    owner:u128,history:Journal,job:Option<Job>,partial:Option<(Packet,usize)>,
+    // The SDK may explicitly refuse a send when the connection queue is full.
+    // Keep at most one batch and retry on a later tick, never spin or drop it.
+    retry:Option<(PlayerRef,Packet)>,
+}
 static SESSION:Mutex<Option<Session>>=Mutex::new(None);
 static UPLOAD:Mutex<Option<(Packet,usize)>>=Mutex::new(None);
 static UP:Mutex<Option<ToServer<Packet>>>=Mutex::new(None);
@@ -79,32 +85,34 @@ pub fn register(r:&mut dyn Registrar, state:Arc<Mutex<State>>) {
                 if let Some(job)=&mut view.capture {job.receive(packet.serial,&packet.data);}
                 return Ok(());
             }
-            let Some(base)=packet.pose() else {return Ok(());};
             let mut view=state.lock().unwrap_or_else(|e|e.into_inner());
-            let pose=view.active().map_or(base,|c|base.with_span(c.span));
-            if packet.serial!=view.serial || view.scene.and_then(|s|s.pose())!=Some(pose) {
-                return Ok(());
-            }
-            match packet.code {
-                PROGRESS=>view.progress(&packet.data),
-                CANCEL_DENIED=>{
-                    if let Some(build)=&mut view.build {build.cancel_sent=false;}
-                }
-                PLACED=>view.clear(),
-                READY=>view.blocked=None,
-                OBSTACLE=>{
-                    view.stop_build();
-                    stop_upload(packet.serial);
-                    view.blocked=(packet.data.len()==12).then(||std::array::from_fn(|i|i32::from_le_bytes(
-                        packet.data[i*4..i*4+4].try_into().unwrap())));
-                }
-                _=>{},
-            }
+            apply_reply(&mut view,&packet);
             Ok(())
         }
     );
     *UP.lock().unwrap_or_else(|p|p.into_inner())=Some(up);
     *DOWN.lock().unwrap_or_else(|p|p.into_inner())=Some(down);
+}
+
+fn apply_reply(view:&mut State,packet:&Packet) {
+    let Some(base)=packet.pose() else {return;};
+    let pose=view.active().map_or(base,|c|base.with_span(c.span));
+    if packet.serial!=view.serial || view.scene.and_then(|s|s.pose())!=Some(pose) {return;}
+    match packet.code {
+        PROGRESS=>view.progress(&packet.data),
+        CANCEL_DENIED=>{
+            if let Some(build)=&mut view.build {build.cancel_sent=false;}
+        }
+        PLACED=>view.clear(),
+        READY=>view.blocked=None,
+        OBSTACLE=>{
+            view.stop_build();
+            stop_upload(packet.serial);
+            view.blocked=(packet.data.len()==12).then(||std::array::from_fn(|i|i32::from_le_bytes(
+                packet.data[i*4..i*4+4].try_into().unwrap())));
+        }
+        _=>{},
+    }
 }
 
 fn dimension(host:&dyn ClientHost)->Option<String> {
@@ -576,7 +584,7 @@ fn problem(err:Failure)->&'static str {
 }
 fn start(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:Packet)->Result<(),String> {
     let level=validate(host,p,&packet.dimension)?;
-    if s.job.is_some(){return Err("Hay una edición en curso. Espera a que termine.".into());}
+    if s.job.is_some() || s.retry.is_some(){return Err("Hay una edición en curso. Espera a que termine.".into());}
     let Some(mut packet)=assemble(&mut s.partial,packet)? else{return Ok(())};
     let op=packet.op().ok_or("Acción desconocida.")?;
     let mut pose=packet.pose().ok_or("Posición o giro no válido.")?;
@@ -601,7 +609,7 @@ fn start(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:Packet)->Res
     let mut task=Task::new(&s.history,op,level,blocks,actors).map_err(problem)?;
     task.cargo=cargo;
     task.overlay=packet.overlay && matches!(op,Operation::Place|Operation::Check);
-    s.job=Some(Job{player:p,task,packet,paused:false,pose,retired:vec![],sequence:0,cancelling:false});
+    s.job=Some(Job{player:p,task,packet,paused:false,pose,retired:vec![],sequence:0,cancelling:false,progress_failed:false});
     advance(s,host);
     if s.job.is_some(){
         let lang=server_language(host);
@@ -610,56 +618,84 @@ fn start(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:Packet)->Res
     }
     Ok(())
 }
-fn notify(host:&mut dyn ServerHost,p:PlayerRef,packet:&Packet) {
+fn notify(host:&mut dyn ServerHost,p:PlayerRef,packet:&Packet)->Result<(),mod_api::PayloadSendError> {
     let down=DOWN.lock().unwrap_or_else(|e|e.into_inner()).clone();
-    if let Some(token)=down {let _=token.send(host,p,packet);}
+    down.ok_or_else(||mod_api::PayloadSendError::StaleToken(PayloadId("finterlab:arch".into())))?
+        .send(host,p,packet).map(drop)
 }
-fn send_progress(job:&mut Job,host:&mut dyn ServerHost){
-    if job.task.op!=Operation::Place{return;}
+fn flush(s:&mut Session,host:&mut dyn ServerHost)->bool {
+    let Some((p,packet))=s.retry.take() else{return true;};
+    match notify(host,p,&packet) {
+        Ok(())=>true,
+        Err(mod_api::PayloadSendError::Backpressure)=>{
+            s.retry=Some((p,packet));
+            false
+        }
+        Err(_)=>{
+            // Do not keep writing blind or indefinitely retry a stale token.
+            // Restore confirmed blocks using the normal bounded transaction.
+            if packet.code==PROGRESS && let Some(job)=s.job.as_mut(){
+                job.progress_failed=true;
+                job.cancelling=job.task.cancel() || job.cancelling;
+            }
+            let lang=server_language(host);
+            let _=p.tell(host,crate::line(lang.text("Canal de edición interrumpido. Espera el resultado en el chat.",
+                "Edit channel interrupted. Wait for the result in chat.").into()));
+            true
+        }
+    }
+}
+fn send_progress(s:&mut Session,host:&mut dyn ServerHost){
+    let Some(job)=&mut s.job else{return;};
+    if job.task.op!=Operation::Place || job.progress_failed{return;}
     let counts=crate::progress::Counts::server(job.task.progress(),job.paused,job.cancelling);
     let mut response=job.packet.reply(PROGRESS);
-    const PER_MESSAGE:usize=(CHUNK-13)/4;
-    let mut at=0;
-    loop {
-        let end=(at+PER_MESSAGE).min(job.retired.len());
-        job.sequence+=1;
-        response.data=counts.encode(job.sequence,&job.retired[at..end]);
-        notify(host,job.player,&response);
-        if end==job.retired.len(){break;}
-        at=end;
-    }
+    // Clientbound limit is 1 MiB, much larger than 4096 source indices.
+    job.sequence+=1;
+    response.data=counts.encode(job.sequence,&job.retired);
     job.retired.clear();
+    s.retry=Some((job.player,response));
+    flush(s,host);
 }
 
 fn cancel_job(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:&Packet){
     let lang=server_language(host);
     if s.partial.as_ref().is_some_and(|(part,_)|part.code==PLACE && part.matches(packet)){
         s.partial=None;
-        notify(host,p,&packet.reply(OBSTACLE));
+        s.retry=Some((p,packet.reply(OBSTACLE)));
+        flush(s,host);
         let _=p.tell(host,crate::line(lang.text("Transferencia cancelada.","Transfer cancelled.").into()));
         return;
     }
     if let Some(job)=s.job.as_mut().filter(|j|j.packet.matches(packet)) {
         if job.task.cancel(){
             job.cancelling=true;
+            if s.retry.as_ref().is_some_and(|(_,packet)|packet.code==PROGRESS) {
+                // The rejected batch never reached the wire. Its sequence can
+                // be reused to announce rollback instead of delaying cancel.
+                s.retry=None;
+                job.sequence-=1;
+            }
             advance(s,host);
             return;
         }
         let _=p.tell(host,crate::line(lang.text("La edición está finalizando. Espera el resultado y usa Ctrl+Z si se completa.",
             "The edit is finishing. Wait for the result and use Ctrl+Z if it succeeds.").into()));
-        notify(host,p,&packet.reply(CANCEL_DENIED));
+        let _=notify(host,p,&packet.reply(CANCEL_DENIED));
     } else {
-        notify(host,p,&packet.reply(OBSTACLE));
+        if s.retry.is_some(){flush(s,host);}
+        else {let _=notify(host,p,&packet.reply(OBSTACLE));}
     }
 }
 fn advance(s:&mut Session,host:&mut dyn ServerHost) {
+    if !flush(s,host){return;}
     let Some(job)=s.job.as_mut() else{return};
     let p=job.player;
     let level=job.task.level;
     if validate(host,p,&job.packet.dimension)!=Ok(level) {
         if !job.paused {
             job.paused=true;
-            send_progress(job,host);
+            send_progress(s,host);
             let lang=server_language(host);
             let _=p.tell(host,crate::line(lang.text("Edición en pausa. Regresa al mundo en creativo sin otros jugadores.",
                 "Edit paused. Return to the world alone in creative.").into()));
@@ -675,12 +711,12 @@ fn advance(s:&mut Session,host:&mut dyn ServerHost) {
     let mut w=Level{host,level,dimension:&job.packet.dimension,air,has_data:Default::default(),loaded:Default::default()};
     let pose=job.pose;
     let result=job.task.step_reporting(&mut s.history,&mut w,Bounds{player,border,height:[min_y,max_y]},BUDGET,|pos|{
-        if let Some(local)=pose.source_cell(pos){
+        if !job.progress_failed && let Some(local)=pose.source_cell(pos){
             job.retired.push(crate::blueprint::index(pose.span,local) as u32);
         }
     });
     if matches!(result,Ok(None)){
-        send_progress(job,host);
+        send_progress(s,host);
         return;
     }
     let Job{task,mut packet,..}=s.job.take().unwrap();
@@ -723,12 +759,15 @@ fn advance(s:&mut Session,host:&mut dyn ServerHost) {
         Ok(None)=>return,
     };
     let _=p.tell(host,crate::line(message));
-    if show {notify(host,p,&packet);}
+    if show {
+        s.retry=Some((p,packet));
+        flush(s,host);
+    }
 }
 pub fn tick(host:&mut dyn ServerHost){
     let mut s={
         let mut slot=SESSION.lock().unwrap_or_else(|e|e.into_inner());
-        if !slot.as_ref().is_some_and(|s|s.job.is_some()){return;}
+        if !slot.as_ref().is_some_and(|s|s.job.is_some() || s.retry.is_some()){return;}
         slot.take().unwrap()
     };
     advance(&mut s,host);
@@ -739,8 +778,18 @@ fn receive(packet:Packet,cx:&mut dyn IPayloadContext)->Result<(),String>{
     let Ok(host)=cx.server_host() else{return Ok(())};
     let level=match validate(host,p,&packet.dimension){
         Ok(level)=>level,Err(e)=>{
-            if packet.code==CANCEL {notify(host,p,&packet.reply(CANCEL_DENIED));}
-            else if matches!(packet.code,PLACE|FRAGMENT) {notify(host,p,&packet.reply(OBSTACLE));}
+            // Losing creative privileges during a fragmented transfer must
+            // release this player's buffered prefix without enabling edits.
+            let aborted=if matches!(packet.code,FRAGMENT|CANCEL) {
+                let mut storage=SESSION.lock().unwrap_or_else(|e|e.into_inner());
+                if let Some(s)=storage.as_mut().filter(|s|s.owner==p.uuid())
+                    && s.partial.as_ref().is_some_and(|(part,_)|part.matches(&packet)){
+                    s.partial=None;
+                    true
+                }else{false}
+            }else{false};
+            if aborted || matches!(packet.code,PLACE|FRAGMENT) {let _=notify(host,p,&packet.reply(OBSTACLE));}
+            else if packet.code==CANCEL {let _=notify(host,p,&packet.reply(CANCEL_DENIED));}
             let msg=server_language(host).diagnostic(e.into());
             let _=p.tell(host,crate::line(msg));return Ok(());
         }
@@ -748,12 +797,17 @@ fn receive(packet:Packet,cx:&mut dyn IPayloadContext)->Result<(),String>{
     if packet.code==HANGING {capture_hanging(host,level,p,packet);return Ok(());}
     let owner=p.uuid();
     let mut s=SESSION.lock().unwrap_or_else(|e|e.into_inner()).take()
-        .filter(|s|s.owner==owner).unwrap_or_else(||Session{owner,history:Journal::default(),job:None,partial:None});
+        .filter(|s|s.owner==owner).unwrap_or_else(||Session{owner,history:Journal::default(),job:None,partial:None,retry:None});
     let failure=matches!(packet.code,PLACE|FRAGMENT).then(||packet.reply(OBSTACLE));
     if packet.code==CANCEL {
         cancel_job(&mut s,host,p,&packet);
     } else if let Err(e)=start(&mut s,host,p,packet){
-        if let Some(reply)=failure {notify(host,p,&reply);}
+        if let Some(reply)=failure {
+            if s.retry.is_none() {
+                s.retry=Some((p,reply));
+                flush(&mut s,host);
+            }else{let _=notify(host,p,&reply);}
+        }
         let msg=server_language(host).diagnostic(e);
         let _=p.tell(host,crate::line(msg));
     }
@@ -763,11 +817,162 @@ fn receive(packet:Packet,cx:&mut dyn IPayloadContext)->Result<(),String>{
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{progress::{Build,Counts,Stage},scene::{Mode,Scene}};
+
+    struct Blocks {span:Pos,cells:Vec<u8>}
+    impl World<u8> for Blocks {
+        fn read(&self,p:Pos)->Option<u8>{self.cells.get(crate::blueprint::index(self.span,p)).copied()}
+        fn air(&self,id:u8)->bool{id==0}
+        fn set(&mut self,p:Pos,id:u8)->bool {
+            self.cells[crate::blueprint::index(self.span,p)]=id;
+            true
+        }
+    }
+    fn placing(span:Pos)->(State,Packet){
+        let n=crate::blueprint::volume(span).unwrap();
+        let clip=Arc::new(Blueprint::new(span,vec!["minecraft:stone".into()],vec![1;n]).unwrap());
+        let pose=Pose::new([0;3],0,false).unwrap().with_span(span);
+        let state=State{clip:Some(clip),scene:Some(Scene::from_pose(pose)),mode:Some(Mode::All),
+            build:Some(Build::new(n,n,Language::Spanish).unwrap()),serial:10,..Default::default()};
+        (state,Packet{code:PLACE,serial:10,dimension:"minecraft:overworld".into(),
+            x:0,y:0,z:0,turn:0,mirrored:false,overlay:false,data:vec![]})
+    }
+    fn deliver(state:&mut State,packet:&Packet){
+        let wire=mod_api::encode_payload(packet,1024*1024).unwrap();
+        apply_reply(state,&mod_api::decode_payload::<Packet>(&wire).unwrap());
+    }
+    #[test]
+    fn creative_steps_through_typed_progress_to_completion_or_cancellation(){
+        const BOUNDS:Bounds=Bounds{player:[[-2.;3],[-1.;3]],border:[-64.,-64.,200.,200.],height:[0,300]};
+        for (span,cancel) in [([23,1,1],false),([24;3],false),([100,30,100],false),([24;3],true)]{
+            let (mut state,request)=placing(span);
+            let pose=state.scene.unwrap().pose().unwrap();
+            let weak=Arc::downgrade(&state.build.as_ref().unwrap().hidden);
+            let clip=state.active().unwrap().clone();
+            let n=clip.count;
+            let mut world=Blocks{span,cells:vec![0;n]};
+            let mut history=History::<u8,u8>::default();
+            let blocks=clip.cells(pose).map(|(p,_)|(p,1)).collect();
+            let mut task=Task::new(&history,Operation::Place,0,blocks,vec![]).unwrap();
+            let mut confirmed=0;
+            let mut cancelling=false;
+            let mut sequence=0;
+            let mut indices=vec![];
+            let mut saw_rollback=false;
+            loop {
+                indices.clear();
+                let result=task.step_reporting(&mut history,&mut world,BOUNDS,BUDGET,|p|{
+                    indices.push(crate::blueprint::index(span,pose.source_cell(p).unwrap()) as u32);
+                });
+                for &i in &indices {
+                    assert_eq!(i as usize,confirmed);
+                    assert_eq!(world.cells[confirmed],1);
+                    confirmed+=1;
+                }
+                if result!=Ok(None) {
+                    if cancel {
+                        assert!(saw_rollback);
+                        assert_eq!(result,Err(Failure::Cancelled));
+                        assert!(world.cells.iter().all(|&v|v==0));
+                        deliver(&mut state,&request.reply(OBSTACLE));
+                        assert_eq!(state.scene.unwrap().pose(),Some(pose));
+                    }else{
+                        assert_eq!(result,Ok(Some(Outcome{count:n,skipped:0})));
+                        assert_eq!(confirmed,n);
+                        assert!(world.cells.iter().all(|&v|v==1));
+                        deliver(&mut state,&request.reply(PLACED));
+                        assert!(state.mode.is_none() && state.scene.is_none());
+                    }
+                    assert!(state.build.is_none() && weak.upgrade().is_none());
+                    break;
+                }
+                sequence+=1;
+                let mut update=request.reply(PROGRESS);
+                let counts=Counts::server(task.progress(),false,cancelling);
+                update.data=counts.encode(sequence,&indices);
+                deliver(&mut state,&update);
+                let build=state.build.as_ref().unwrap();
+                assert_eq!(build.counts,counts);
+                assert_eq!(build.changed.len(),indices.len());
+                assert_eq!(build.hidden.iter().map(|w|w.count_ones() as usize).sum::<usize>(),confirmed);
+                match counts.stage {
+                    Stage::Scan=>assert!(confirmed==0 && build.label.contains("revisados")),
+                    Stage::Write=>{
+                        assert_eq!(counts.done,confirmed);
+                        assert_eq!(counts.total,n);
+                        assert!(build.label.contains(&format!("{}% · {confirmed}/{n}",confirmed*100/n)));
+                        if cancel && confirmed>2048 {assert!(task.cancel());cancelling=true;}
+                    }
+                    Stage::Cancelling=>{
+                        saw_rollback=true;
+                        assert_eq!(counts.done,world.cells.iter().filter(|&&v|v==1).count());
+                    }
+                    _=>panic!("unexpected phase: {counts:?}"),
+                }
+            }
+        }
+    }
+    #[test]
+    fn pause_and_rollback_keep_hud_counts_separate_and_release_on_unload(){
+        use crate::placement::Phase;
+        let (mut state,req)=placing([24;3]);
+        let size=Arc::downgrade(&state.build.as_ref().unwrap().hidden);
+        let clip=Arc::downgrade(state.clip.as_ref().unwrap());
+        let previous=state.rendering;
+        let mut update=req.reply(PROGRESS);
+        for (step,(phase,paused,word)) in [
+            (Phase::Scan,true,"En pausa"),
+            (Phase::Write,false,"Colocando"),
+            (Phase::Rollback,false,"Error"),
+        ].into_iter().enumerate(){
+            update.data=Counts::server((phase,12,13824),paused,false).encode(step as u32+1,&[]);
+            deliver(&mut state,&update);
+            let build=state.build.as_ref().unwrap();
+            assert!(build.label.contains(word));
+            assert_eq!(build.counts.done,if paused {0}else{12});
+            assert_eq!(state.rendering,previous);
+        }
+        state.leave_world();
+        assert!(state.build.is_none() && size.upgrade().is_none() && clip.upgrade().is_none());
+    }
+
+    #[test]
+    fn stale_and_malformed_updates_do_not_hide_cells_or_clear_a_new_preview(){
+        let (mut state,req)=placing([16;3]);
+        let mut p=req.reply(PROGRESS);
+        let counts=Counts{stage:Stage::Scan,done:4096,total:4096};
+        p.data=counts.encode(1,&[0,4096]);
+        deliver(&mut state,&p);
+        p.data=counts.encode(2,&[0]);
+        deliver(&mut state,&p);
+        p.data=counts.encode(1,&[0,1]);
+        p.serial-=1;
+        deliver(&mut state,&p);
+        p.serial+=1;
+        p.x+=1;
+        deliver(&mut state,&p);
+        assert!(state.build.as_ref().unwrap().hidden.iter().all(|&w|w==0));
+        p.x=0;
+        p.data=counts.encode(1,&(0..4096).collect::<Vec<_>>());
+        deliver(&mut state,&p);
+        assert!(state.build.as_ref().unwrap().hidden.iter().all(|&w|w==u64::MAX));
+        state.set_survival(true);
+        assert!(state.prepare(Operation::Place).is_err());
+        assert!(!state.mouse(crate::MIDDLE,true,true));
+        state.set_survival(false);
+        let mut error=req.reply(OBSTACLE);
+        error.data=[4i32,10,12].into_iter().flat_map(i32::to_le_bytes).collect();
+        deliver(&mut state,&error);
+        deliver(&mut state,&req.reply(PLACED));
+        assert_eq!(state.blocked,Some([4,10,12]));
+        assert!(state.build.is_none() && state.scene.is_some());
+    }
+
     #[test]
     fn creative_errors_have_english_feedback(){
         for failure in [Failure::Unavailable([0;3]),Failure::Contents([0;3]),Failure::Obstacle([0;3]),
             Failure::Overlap([0;3]),Failure::Distance([0;3]),Failure::Reverted([0;3]),Failure::Incomplete([0;3]),
-            Failure::NoHistory,Failure::WrongLevel,Failure::Memory] {
+            Failure::NoHistory,Failure::WrongLevel,Failure::Memory,Failure::Cancelled] {
             let message=problem(failure);
             assert_ne!(Language::English.diagnostic(message.into()),message);
         }
@@ -807,7 +1012,7 @@ mod tests {
     fn response_codes_and_invalid_pose_are_not_world_requests() {
         let mut p=Packet{code:PLACED,serial:5,dimension:"minecraft:overworld".into(),
                          x:-2,y:-60,z:7,turn:3,mirrored:true,overlay:false,data:vec![]};
-        for code in [-1,0,PLACED,READY,OBSTACLE,OBSTACLE+14,i32::MAX] {p.code=code;assert_eq!(p.op(),None);}
+        for code in [-1,0,PLACED,READY,PROGRESS,CANCEL,CANCEL_DENIED,OBSTACLE,OBSTACLE+14,i32::MAX] {p.code=code;assert_eq!(p.op(),None);}
         p.code=PLACE;
         assert_eq!(p.op(),Some(Operation::Place));
         assert_eq!(p.pose().unwrap().min,[-2,-60,7]);
@@ -828,6 +1033,12 @@ mod tests {
             assert_eq!(result.dimension,p.dimension);
             assert_eq!(result.pose().unwrap().cells(),p.pose().unwrap().cells());
             assert_eq!(result.pose().unwrap().names(),p.pose().unwrap().names());
+            let pose=result.pose().unwrap().with_span([4,3,9]);
+            for i in 0..108 {
+                let cell=crate::blueprint::local(pose.span,i);
+                assert_eq!(pose.source_cell(pose.remap(cell)),Some(cell));
+            }
+            assert_eq!(pose.source_cell([i32::MIN,0,0]),None);
         }}
     }
 

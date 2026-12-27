@@ -33,10 +33,20 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   el tamaño de los controles entre 60 y 140 % en ambos modos. Pasan 45
   pruebas de panel, render y atajos, incluida la puntería descentrada con
   tres posiciones de cámara simuladas. Falta la comprobación de F5 real.
-- En curso: pruebas integradas de confirmaciones, rotación, caras expuestas,
-  liberación y cancelación; comparación del banco de CPU de beta.1.
-- Pendiente: pruebas automatizadas, validación de paquete con Actions, publicar
-  solo prerelease, y pruebas de beta.2 dentro del juego.
+- `eb9f29a` guarda el ajuste. En Codespaces pasan **179 pruebas de biblioteca**
+  y **89 del verificador** (hay solapamiento). Mundo simulado y mensajes
+  tipados de Horizon para 23, 13.824 y 300.000 bloques. Comprobados errores,
+  pausas, cancelación y liberación, caras recién expuestas y 48 orientaciones.
+  Se reintenta un único mensaje cuando Horizon indica cola llena.
+- El primer banco reveló trabajo extra durante la preparación. Se separó la
+  clasificación de vista libre, guía y colocación al entrar en cada sección.
+  Cinco ejecuciones por versión en Codespaces, 300.000 bloques sólidos:
+  mediana de visita con cámara móvil 106,82 → 105,35 µs; preparación
+  completa 6,603 → 6,801 ms. Misma geometría. En 293 tandas de 1.024 o
+  menos, 0,195 ms de mediana por parche y visita, cero secciones rehechas
+  tras calentar la caché. CPU nativa sintética, sin medición en Minecraft.
+- Pendiente: validación de paquete con Actions, publicar solo prerelease
+  y comprobar beta.2 dentro del juego.
 
 ## 0.9.7-beta.1 · beta publicada y probada
 

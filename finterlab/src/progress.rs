@@ -23,7 +23,7 @@ impl Counts {
         }};
         Self{stage,done:if paused && phase==Phase::Scan {0}else{done},total}
     }
-    // One ordered message per step (two for a full batch of exclusions).
+    // One ordered message per step. Even an all-skipped scan is only 16 KiB.
     // Never forward state values, world coordinates, or block entity data.
     pub fn encode(self,sequence:u32,indices:&[u32])->Vec<u8>{
         let mut data=Vec::with_capacity(13+4*indices.len());
@@ -44,12 +44,12 @@ impl Counts {
             Stage::Spawn=>lang.text("Entidades","Entities"),
             Stage::Reverting=>lang.text("Error · restaurando","Error · rolling back"),
             Stage::Cancelling=>lang.text("Cancelando","Cancelling"),
-            Stage::Paused=>lang.text("Pausa · vuelve a creativo","Paused · return to creative"),
+            Stage::Paused=>lang.text("En pausa","Paused"),
         };
         let percent=(self.done as u64*100/self.total.max(1) as u64).min(100);
         let unit=match self.stage {
             Stage::Scan=>lang.text("revisados","checked"),
-            Stage::Reverting|Stage::Cancelling=>lang.text("por restaurar","to restore"),
+            Stage::Reverting|Stage::Cancelling=>lang.text("restantes","left"),
             _=>lang.text("bloques","blocks"),
         };
         format!("{action} · {percent}% · {}/{} {unit}",self.done,self.total)
@@ -81,12 +81,13 @@ impl Build {
         let seq=u32::from_le_bytes(*seq);
         let done=u32::from_le_bytes(*done) as usize;
         let total=u32::from_le_bytes(*total) as usize;
-        if !tail.is_empty() || seq<=self.sequence || done>total || total>clip.count {return false;}
+        if !tail.is_empty() || self.sequence.checked_add(1)!=Some(seq) || done>total || total>clip.count {return false;}
         let stage=match code {
             1=>Stage::Scan,2=>Stage::Write,3=>Stage::Spawn,4=>Stage::Reverting,
             5=>Stage::Cancelling,6=>Stage::Paused,_=>return false,
         };
-        if indices.iter().any(|b|clip.data.get(u32::from_le_bytes(*b) as usize).is_none_or(|&v|v==0)){return false;}
+        if self.hidden.len()!=clip.data.len().div_ceil(64) ||
+            indices.iter().any(|b|clip.data.get(u32::from_le_bytes(*b) as usize).is_none_or(|&v|v==0)){return false;}
         self.sequence=seq;
         self.changed.clear();
         let hidden=Arc::make_mut(&mut self.hidden);
