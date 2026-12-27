@@ -53,6 +53,12 @@ jobs:
           rustc --test --edition=2024 finterlab/src/verify.rs -o "$RUNNER_TEMP/test_scene"
           "$RUNNER_TEMP/test_scene"
           rm finterlab/src/verify.rs
+      - name: Include regional Spanish translations in the package
+        working-directory: finterlab/assets/finterlab/lang
+        run: |
+          for locale in es_ar es_cl es_ec es_mx es_uy es_ve; do
+            cp -n es_es.json "$locale.json"
+          done
       - name: Build the WASM mod for Horizon
         working-directory: finterlab
         run: cargo horizon-mod build --wasm

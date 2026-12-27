@@ -1,0 +1,10 @@
+{
+  "finterlab.language": "en",
+  "key.finterlab.rings": "Rotation rings",
+  "key.finterlab.move": "Movement arrows",
+  "key.finterlab.place": "Pin guide / place in creative",
+  "key.finterlab.undo": "Undo",
+  "key.finterlab.redo": "Redo",
+  "key.finterlab.all_layers": "All layers",
+  "setting.finterlab.ghost_strength": "Hologram intensity (%)"
+}

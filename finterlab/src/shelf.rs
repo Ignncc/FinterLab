@@ -156,6 +156,7 @@ pub struct Panel {
     pub angle:i32,
     pub notice:Option<(String,bool)>,
     pub key_warning:Option<Arc<str>>,
+    pub all_layers_key:Option<Arc<str>>,
     pub targets:Vec<(Rect,Click)>,
     pub pending:Option<Click>,
 }
@@ -335,7 +336,9 @@ impl Panel {
 impl FinterLab {
     fn snapshot(&self,host:&dyn ClientHost,ui:&mut Panel)->Result<(),String> {
         ui.lang=crate::language(host);
-        ui.key_warning=crate::shortcuts::Bindings::read(host).warning(ui.lang).map(Arc::from);
+        let bindings=crate::shortcuts::Bindings::read(host);
+        ui.key_warning=bindings.warning(ui.lang).map(Arc::from);
+        ui.all_layers_key=bindings.all_layers_label(ui.lang).map(Arc::from);
         let in_survival=crate::guide::mode(host)==Some(mod_api::GameMode::Survival);
         let inventory=if in_survival {crate::guide::inventory(host)}else{None};
         let (copy,name,p,serial,oriented)={

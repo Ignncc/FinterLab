@@ -4,30 +4,46 @@ use mod_api::{ClientHost,KeyAction,KeyRegistration,KeyConflictContext,Registrar}
 use crate::{State,scene::Mode,lang::Language,shelf::ID};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Shortcut { Rings, Move, Place, Undo, Redo }
-const KEYS:[(Shortcut,&str,&str,&str);5]=[
-    (Shortcut::Rings,"rings","key.keyboard.r","Anillos de rotación"),
-    (Shortcut::Move,"move","key.keyboard.v","Flechas de movimiento"),
-    (Shortcut::Place,"place","key.keyboard.enter","Fijar guía / colocar en creativo"),
-    (Shortcut::Undo,"undo","key.keyboard.z","Deshacer"),
-    (Shortcut::Redo,"redo","key.keyboard.y","Rehacer"),
+pub enum Shortcut { Rings, Move, Place, Undo, Redo, AllLayers }
+const KEYS:[(Shortcut,&str,&str);6]=[
+    (Shortcut::Rings,"rings","key.keyboard.r"),
+    (Shortcut::Move,"move","key.keyboard.v"),
+    (Shortcut::Place,"place","key.keyboard.enter"),
+    (Shortcut::Undo,"undo","key.keyboard.z"),
+    (Shortcut::Redo,"redo","key.keyboard.y"),
+    (Shortcut::AllLayers,"all_layers","key.keyboard.home"),
 ];
+const ALL:usize=5;
 fn default_mods(action:Shortcut)->u32 {
     if matches!(action,Shortcut::Undo|Shortcut::Redo){2}else{0}
 }
 
 pub fn register(r:&mut dyn Registrar) {
-    for (action,id,key,label) in KEYS {
-        r.register_key_mapping(KeyRegistration::new(id,key).label(label).modifiers(mod_api::ClientModifiers::new(default_mods(action))).context(KeyConflictContext::InGame));
+    for (action,id,key) in KEYS {
+        r.register_key_mapping(KeyRegistration::new(id,key).label(&format!("key.finterlab.{id}"))
+            .modifiers(mod_api::ClientModifiers::new(default_mods(action))).context(KeyConflictContext::InGame));
     }
 }
 
 #[derive(Clone,Debug)]
-pub struct Bindings([(String,u32);5]);
+pub struct Bindings([(String,u32);KEYS.len()],bool);
 impl Bindings {
     pub fn read(host:&dyn ClientHost)->Self {
-        Self(KEYS.map(|(action,id,default,_)|host.mod_key(ID,id)
-            .map(|(key,mods)|(key,mods.bits)).unwrap_or_else(||(default.into(),default_mods(action)))))
+        let mut bindings=Self(KEYS.map(|(action,id,default)|host.mod_key(ID,id)
+            .map(|(key,mods)|(key,mods.bits)).unwrap_or_else(||(default.into(),default_mods(action)))),false);
+        // Only refresh on control reactivation or when opening F8, never per tick.
+        if bindings.0[ALL].0!="key.keyboard.unknown" {
+            bindings.check_external(&host.all_keybinds());
+        }
+        bindings
+    }
+    fn check_external(&mut self,registered:&[mod_api::RegisteredKeyBind]){
+        let (key,bits)=&self.0[ALL];
+        self.1=registered.iter().any(|b|b.owner!=ID && b.key==*key && b.modifiers==*bits &&
+            b.context.conflicts(KeyConflictContext::InGame));
+    }
+    fn reserved(key:&str,bits:u32)->bool {
+        bits==0 && matches!(key,"key.keyboard.f8"|"key.keyboard.page.up"|"key.keyboard.page.down")
     }
 
     fn resolve(&self,key:&str,bits:u32)->Option<Shortcut> {
@@ -40,14 +56,15 @@ impl Bindings {
                 found=Some(KEYS[i].0);
             }
         }
-        found
+        found.filter(|&action|action!=Shortcut::AllLayers || !(self.1 || Self::reserved(key,bits)))
     }
 
-    fn label(&self,i:usize)->String {
+    fn label(&self,i:usize,lang:Language)->String {
         let (key,bits)=&self.0[i];
         let key=match key.as_str() {
             "key.keyboard.enter"=>"Enter".to_string(),
             "key.keyboard.keypad.enter"=>"Num Enter".into(),
+            "key.keyboard.home"=>lang.text("Inicio","Home").into(),
             "key.keyboard.unknown"=>"–".into(),
             _=>key.strip_prefix("key.keyboard.").unwrap_or(key).to_uppercase(),
         };
@@ -56,30 +73,43 @@ impl Bindings {
     }
     pub fn warning(&self,lang:Language)->Option<String>{
         for (i,(key,bits)) in self.0.iter().enumerate(){
+            if i==ALL && key.starts_with("key.mouse.") {
+                return Some(lang.text("Todas las capas requiere una tecla del teclado.",
+                    "All layers requires a keyboard key.").into());
+            }
             if key=="key.keyboard.f8" && *bits==0 {
                 return Some(lang.text("F8 abre la biblioteca · Cambia el atajo en Controles",
                     "F8 opens the library · Change the key in Controls").into());
             }
             if key.starts_with("key.keyboard.") && key!="key.keyboard.unknown" &&
                 self.resolve(key,*bits).is_none() {
-                return Some(format!("{} {}",self.label(i),lang.text("repetido · Revisa Controles → FinterLab",
+                return Some(format!("{} {}",self.label(i,lang),lang.text("repetido · Revisa Controles → FinterLab",
                     "conflict · Check Controls → FinterLab")));
             }
         }
         None
     }
+    pub fn all_layers_label(&self,lang:Language)->Option<String>{
+        let (key,bits)=&self.0[ALL];
+        if self.resolve(key,*bits)!=Some(Shortcut::AllLayers){return None;}
+        Some(self.label(ALL,lang))
+    }
     fn hints(&self,lang:Language,survival:bool)->String {
         self.warning(lang).unwrap_or_else(||{
             let action=if survival {lang.text("Fijar guía","Pin guide")}else{lang.text("Colocar","Place")};
-            format!("{} {}   ·   {} {}   ·   {} {action}",self.label(0),lang.text("Anillos","Rings"),
-                self.label(1),lang.text("Mover","Move"),self.label(2))
+            format!("{} {}   ·   {} {}   ·   {} {action}",self.label(0,lang),lang.text("Anillos","Rings"),
+                self.label(1,lang),lang.text("Mover","Move"),self.label(2,lang))
         })
     }
     fn guide_hints(&self,lang:Language)->String {
         self.warning(lang).unwrap_or_else(||{
-            let mut text=lang.text("Re / Av Pág · Capas    F8 · Materiales","PgUp / PgDn · Layers    F8 · Materials").to_owned();
+            let mut text=String::new();
+            if let Some(key)=self.all_layers_label(lang){
+                text.push_str(&format!("{key} · {}    ",lang.text("Todas","All layers")));
+            }
+            text.push_str(lang.text("Re/Av Pág · Capas    F8 · Materiales","PgUp/PgDn · Layers    F8 · Materials"));
             if self.0[1].0!="key.keyboard.unknown" {
-                text.push_str(&format!("    {} · {}",self.label(1),lang.text("Mover","Move")));
+                text.push_str(&format!("    {} · {}",self.label(1,lang),lang.text("Mover","Move")));
             }
             text
         })
@@ -115,6 +145,10 @@ impl State {
         let Some(scene)=self.scene.as_mut() else {return false;};
         if scene.dragging(){return false;}
         let target=match shortcut {
+            Shortcut::AllLayers=>{
+                if self.survival && self.guide.is_some(){let _=self.layer(0);}
+                return false;
+            }
             Shortcut::Rings=>Mode::Rings(None),
             Shortcut::Move=>Mode::All,
             Shortcut::Place=>return mode.models(),
@@ -136,7 +170,7 @@ mod tests {
     use crate::scene::{Action,Operation,Ray,Scene};
     fn keys()->Keyboard {
         let mut k=Keyboard::default();
-        k.configure(Bindings(KEYS.map(|(op,_,key,_)|(key.to_string(),default_mods(op)))),Language::Spanish,false);
+        k.configure(Bindings(KEYS.map(|(op,_,key)|(key.to_string(),default_mods(op))),false),Language::Spanish,false);
         k.armed=true;
         k
     }
@@ -151,7 +185,7 @@ mod tests {
     #[test]
     fn default_shortcuts_only_fire_on_fresh_unmodified_gameplay_presses() {
         let k=keys();
-        for (op,_,key,_) in KEYS[..3].iter().copied() {
+        for (op,_,key) in KEYS.iter().copied().filter(|(op,_,_)|default_mods(*op)==0) {
             assert_eq!(k.press(key,KeyAction::Press,0,true),Some(op));
             for a in [KeyAction::Release,KeyAction::Repeat] {
                 assert_eq!(k.press(key,a,0,true),None);
@@ -161,6 +195,75 @@ mod tests {
         }
         assert_eq!(k.press("key.keyboard.keypad.enter",KeyAction::Press,0,true),Some(Shortcut::Place));
         assert_eq!(k.press("key.keyboard.t",KeyAction::Press,0,true),None);
+    }
+
+    #[test]
+    fn native_controls_have_labels_in_both_languages(){
+        for data in [include_str!("../assets/finterlab/lang/en_us.json"),include_str!("../assets/finterlab/lang/es_es.json")] {
+            let labels:std::collections::BTreeMap<String,String>=serde_json::from_str(data).unwrap();
+            for (_,id,_) in KEYS {
+                assert!(!labels[&format!("key.finterlab.{id}")].is_empty());
+            }
+            assert!(!labels["setting.finterlab.ghost_strength"].is_empty());
+        }
+    }
+
+    #[test]
+    fn reset_respects_conflicts_context_modifiers_and_rebinding(){
+        let mut k=keys().bindings.unwrap();
+        assert!(k.guide_hints(Language::Spanish).contains("Inicio · Todas"));
+        assert!(k.guide_hints(Language::English).contains("Home · All layers"));
+        let mut other=mod_api::RegisteredKeyBind::default();
+        other.key="key.keyboard.home".into();
+        other.context=KeyConflictContext::Gui;
+        k.check_external(std::slice::from_ref(&other));
+        assert_eq!(k.resolve(&other.key,0),Some(Shortcut::AllLayers));
+        other.context=KeyConflictContext::InGame;
+        k.check_external(std::slice::from_ref(&other));
+        assert!(k.resolve(&other.key,0).is_none());
+        assert!(k.warning(Language::English).unwrap().contains("conflict"));
+        other.owner=ID.into();
+        k.check_external(&[other]);
+        assert_eq!(k.resolve("key.keyboard.home",0),Some(Shortcut::AllLayers));
+        for key in ["f8","page.up","page.down","v","enter","keypad.enter"] {
+            let key=format!("key.keyboard.{key}");
+            k.0[ALL]=(key.clone(),0);
+            assert!(k.resolve(&key,0).is_none());
+            assert!(k.warning(Language::Spanish).is_some());
+            assert!(k.all_layers_label(Language::English).is_none());
+        }
+        k.0[ALL]=("key.keyboard.l".into(),2);
+        assert_eq!(k.resolve("key.keyboard.home",0),None);
+        assert_eq!(k.resolve("key.keyboard.l",2),Some(Shortcut::AllLayers));
+        assert_eq!(k.resolve("key.keyboard.l",0),None);
+        assert_eq!(k.all_layers_label(Language::English).as_deref(),Some("Ctrl+L"));
+        k.0[ALL]=("key.keyboard.unknown".into(),0);
+        assert_eq!(k.all_layers_label(Language::English),None);
+    }
+
+    #[test]
+    fn home_shows_every_layer_without_losing_observations_or_materials(){
+        use crate::{blueprint::Blueprint,survival::{Guide,Mark}};
+        let mut s=ready();
+        let serial=s.serial;
+        assert!(!s.shortcut(Shortcut::AllLayers));
+        assert_eq!(s.serial,serial);
+        s.set_survival(true);
+        s.keys=keys();
+        let clip=Blueprint::new([2,2,1],vec!["minecraft:stone".into()],vec![1;4]).unwrap();
+        let mut g=Guide::new(std::sync::Arc::new(clip),[0,64,0],(-64,384)).unwrap();
+        g.scan(|p,_|match p { [0,64,0]=>Mark::Done,[1,64,0]=>Mark::Wrong,_=>Mark::Missing });
+        let before=(g.total,g.materials(None),g.view.marks.clone());
+        s.guide=Some(g);
+        s.layer(1).unwrap();
+        s.navigate(1).unwrap();
+        let action=s.keys.press("key.keyboard.home",KeyAction::Press,0,true).unwrap();
+        assert!(!s.shortcut(action));
+        let g=s.guide.as_ref().unwrap();
+        assert!(g.view.layer.is_none() && g.view.selected.is_none());
+        assert_eq!((g.current(),g.materials(None),g.view.marks.clone()),before);
+        assert!(s.navigate(1).is_ok());
+        assert!(s.prepare(Operation::Place).is_err());
     }
 
     #[test]
@@ -257,7 +360,7 @@ mod tests {
     fn enter_requires_visible_complete_preview_and_released_handle() {
         let mut s=ready();
         s.mode=Some(Mode::Selection);
-        for (key,_,_,_) in KEYS {assert!(!s.shortcut(key));}
+        for (key,_,_) in KEYS {assert!(!s.shortcut(key));}
         assert_eq!(s.mode,Some(Mode::Selection));
         s.mode=Some(Mode::Gizmo);
         assert!(!s.shortcut(Shortcut::Place));

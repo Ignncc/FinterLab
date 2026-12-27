@@ -34,6 +34,13 @@ with zipfile.ZipFile(package) as archive:
     for path in root.glob("src/*.rs"):
         assert archive.read("src/"+path.name) == path.read_bytes()
     assert archive.read("README.md") == (root / "README.md").read_bytes()
+    lang = Path("assets/finterlab/lang")
+    english = json.loads((root / lang / "en_us.json").read_bytes())
+    spanish = json.loads((root / lang / "es_es.json").read_bytes())
+    assert english.keys() == spanish.keys()
+    for locale in ("en_us", "es_es", "es_ar", "es_cl", "es_ec", "es_mx", "es_uy", "es_ve"):
+        actual = json.loads(archive.read((lang / f"{locale}.json").as_posix()))
+        assert actual == (english if locale == "en_us" else spanish), locale
     print("WASM", len(wasm), "bytes")
     print("Horizon calls", sorted(e for e in entries if e.startswith(("handle:", "hook:", "host:", "draw:"))))
 digest = hashlib.sha256(package.read_bytes()).hexdigest()

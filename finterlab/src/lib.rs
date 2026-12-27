@@ -299,7 +299,7 @@ impl FinterLab {
 impl Hooks for FinterLab {
     fn register(&self,r:&mut dyn Registrar,_:&RegistrationContext) {
         shortcuts::register(r);
-        let _=r.register_setting(mod_api::SettingSpec::range("ghost_strength","Intensidad del holograma (%)",25.,150.,5.,100.));
+        let _=r.register_setting(mod_api::SettingSpec::range("ghost_strength","setting.finterlab.ghost_strength",25.,150.,5.,100.));
         bridge::register(r,self.inner.clone());
     }
 

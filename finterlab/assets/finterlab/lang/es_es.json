@@ -1,0 +1,10 @@
+{
+  "finterlab.language": "es",
+  "key.finterlab.rings": "Anillos de rotación",
+  "key.finterlab.move": "Flechas de movimiento",
+  "key.finterlab.place": "Fijar guía / colocar en creativo",
+  "key.finterlab.undo": "Deshacer",
+  "key.finterlab.redo": "Rehacer",
+  "key.finterlab.all_layers": "Todas las capas",
+  "setting.finterlab.ghost_strength": "Intensidad del holograma (%)"
+}

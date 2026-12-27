@@ -336,7 +336,11 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
                 if p.progress.is_some() {
                     u.button([rx,top+2.*step,bw,bh],tr("Bajar","Down"),Layer(-1),TILE);
                     u.button([rx+bw+4.,top+2.*step,bw,bh],tr("Subir","Up"),Layer(1),TILE);
-                    u.button([rx,top+3.*step,rw,bh],tr("Todas las capas","All layers"),Layer(0),ACTIVE);
+                    let all=tr("Todas las capas","All layers");
+                    let caption=p.all_layers_key.as_deref().map(|key|format!("{all} · {key}"))
+                        .filter(|label|u.d.text_width(label)<=rw-4.);
+                    u.button([rx,top+3.*step,rw,bh],caption.as_deref().unwrap_or(all),Layer(0),
+                        if p.layer_supplies.is_some(){PURPLE}else{ACTIVE});
                     u.button([rx,top+4.*step,bw,bh],"< Error",Navigate(-1),TILE);
                     u.button([rx+bw+4.,top+4.*step,bw,bh],"Error >",Navigate(1),TILE);
                 } else {
@@ -356,7 +360,12 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
             u.button([rx,top,rw,21.],tr("Buscar un plano","Find a plan"),Files,PURPLE);
         }
         hint=if p.focus==Some(Name) {format!("{} {ROOT}{}",tr("Guardar en","Save to"),p.folder)}
-             else if p.survival && p.progress.is_some() {tr("Error en dorado · /flab error auto vuelve al más cercano.","Gold outline · /flab error auto selects the nearest error.").into()}
+             else if p.survival && p.progress.is_some() {
+                 let auto=tr("Error en dorado · /flab error auto vuelve al más cercano.","Gold outline · /flab error auto selects the nearest error.");
+                 if let Some(key)=&p.all_layers_key {
+                     format!("{key} · {}    {auto}",tr("Todas las capas","All layers"))
+                 }else{auto.into()}
+             }
              else if p.survival {tr("Fija la guía para consultar materiales y progreso.","Pin the guide for materials and progress.").into()}
              else if p.overlay {tr("Se reemplazan bloques. El aire deja el mundo intacto.","Blocks are replaced. Air leaves the world intact.").into()}
              else {tr("< y > giran la miniatura. Girar 90° cambia el plano.","< and > rotate the preview. Turn 90° changes the plan.").into()};
@@ -495,13 +504,21 @@ mod tests {
             for (active,confirm,expected) in [(false,false,Show),(true,false,Place),(true,true,Confirm),(true,false,Navigate(1))] {
                 p.active=active;p.confirm=confirm;
                 p.survival=expected==Navigate(1);
+                p.all_layers_key=Some("Ctrl+Home".into());
                 p.progress=p.survival.then(||"Todas · 0/2".into());
                 let (targets,_,_)=paint(&mut d,[0.;2],&p,|_,_,_,_|false);
                 assert!(targets.iter().any(|(_,click)|*click==expected));
                 if !active {assert!(targets.iter().any(|(_,click)|*click==Sort));}
                 if p.survival {
                     assert!(targets.iter().any(|(_,c)|*c==Navigate(-1)));
+                    let &([x,y,w,h],_)=targets.iter().find(|(_,c)|*c==Layer(0)).unwrap();
+                    let mut clicked=p.clone();
+                    clicked.targets=targets.clone();
+                    clicked.click([x+w/2.,y+h/2.]);
+                    assert_eq!(clicked.pending,Some(Layer(0)));
                     assert!(!targets.iter().any(|(_,c)|matches!(c,Place|Confirm|Undo|Redo)));
+                }else{
+                    assert!(!targets.iter().any(|(_,c)|*c==Layer(0)));
                 }
                 if confirm {assert!(targets.iter().all(|(_,c)|matches!(c,Confirm|Cancel|Close)));}
                 for (i,&([x,y,w,h],c)) in targets.iter().enumerate() {
