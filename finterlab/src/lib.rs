@@ -27,7 +27,7 @@ use mod_api::{
 use scene::{Tool, Action, Mode, Ray, Scene, AXES, MODES, CONTROLS, Operation, Pos};
 use render::{MODELS, Palette, Report};
 
-const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\nR · Anillos   V · Mover   Enter · Fijar guía o colocar en creativo\nSupervivencia · /flab guide · /flab layer up|down|all · /flab resume · F8 Materiales\nCreativo · Ctrl+Z · Deshacer   Ctrl+Y · Rehacer\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab overlay on|off · Superponer bloques (activo al abrir un plano)\n/flab check · place (coloca en creativo) · undo · redo";
+const HELP:&str = "F8 o /flab · Biblioteca de planos y controles\nR · Anillos   V · Mover   Enter · Fijar guía o colocar en creativo\nSupervivencia · /flab guide · /flab layer up|down|all · /flab resume · F8 Materiales\nErrores · /flab error next|prev|auto\nCreativo · Ctrl+Z · Deshacer   Ctrl+Y · Rehacer\n/flab pos1 · pos2 · copy · paste · demo\n/flab save 1 · load 1 · slots · overwrite 1 (1-9)\n/flab import schem 1 · import litematic 1\n/flab all · ghost · solid · box · faces · gizmo · here · status · clear\n/flab rings [x|y|z|off] · rotate [x|y|z] 90|180|270 · flip x|z\n/flab move up|down|east|west|north|south\n/flab overlay on|off · Superponer bloques (activo al abrir un plano)\n/flab check · place (coloca en creativo) · undo · redo";
 
 fn line(message:String)->Text {
     let mut text=Text::literal(format!("FinterLab · {message}"));
@@ -315,7 +315,10 @@ impl Hooks for FinterLab {
     }
 
     fn register_client_commands(&self,_:&mut dyn ClientHost,event:&mut RegisterClientCommandsEvent<'_>) {
-        for word in ["flab","flab gui","flab library","flab menu","flab guide","flab resume","flab layer up","flab layer down","flab layer all"] {event.commands.push(Command::new(word));}
+        for word in ["flab","flab gui","flab library","flab menu","flab guide","flab resume",
+            "flab error next","flab error prev","flab error auto","flab layer up","flab layer down","flab layer all"] {
+            event.commands.push(Command::new(word));
+        }
         for name in scene::FILE_COMMANDS {for n in 1..=9 {
             event.commands.push(Command::new(&format!("flab {name} {n}")));
         }}
@@ -339,6 +342,9 @@ impl Hooks for FinterLab {
             "flab layer up"=>Some(self.state().layer(1)),
             "flab layer down"=>Some(self.state().layer(-1)),
             "flab layer all"=>Some(self.state().layer(0)),
+            "flab error next"=>Some(self.state().navigate(1)),
+            "flab error prev"=>Some(self.state().navigate(-1)),
+            "flab error auto"=>Some(self.state().navigate(0)),
             _=>None,
         };
         if let Some(message)=guide_action {

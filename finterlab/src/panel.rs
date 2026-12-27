@@ -315,7 +315,8 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         }
         if p.live.is_some() {
             let bw=((rw-4.)/2.).floor();
-            let bh=((body-17.)/5.).floor().min(29.);
+            let bh=if p.survival && p.progress.is_some() {((body-21.)/6.).floor().min(29.)}
+                else {((body-17.)/5.).floor().min(29.)};
             let step=bh+4.;
             for (i,(name,action)) in [("Mover",Move),("Anillos",Rings),("Girar 90°",Rotate),("Espejo X",Flip)].into_iter().enumerate() {
                 u.button([rx+(i%2) as f32*(bw+4.),top+(i/2) as f32*step,bw,bh],name,action,TILE);
@@ -325,6 +326,8 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
                     u.button([rx,top+2.*step,bw,bh],"Bajar",Layer(-1),TILE);
                     u.button([rx+bw+4.,top+2.*step,bw,bh],"Subir",Layer(1),TILE);
                     u.button([rx,top+3.*step,rw,bh],"Todas las capas",Layer(0),ACTIVE);
+                    u.button([rx,top+4.*step,bw,bh],"< Error",Navigate(-1),TILE);
+                    u.button([rx+bw+4.,top+4.*step,bw,bh],"Error >",Navigate(1),TILE);
                 } else {
                     u.label("Construye a mano",[rx,top+2.*step,rw,bh],GREEN,true);
                     u.button([rx,top+3.*step,rw,bh],"Fijar guía",Guide,PURPLE);
@@ -342,7 +345,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
             u.button([rx,top,rw,21.],"Buscar un plano",Files,PURPLE);
         }
         hint=if p.focus==Some(Name) {format!("Guardar en {ROOT}{}",p.folder)}
-             else if p.survival && p.progress.is_some() {"Rojo indica un error. V permite volver a mover el plano.".into()}
+             else if p.survival && p.progress.is_some() {"Error en dorado · /flab error auto vuelve al más cercano.".into()}
              else if p.survival {"Fija la guía para consultar materiales y progreso.".into()}
              else if p.overlay {"Se reemplazan bloques. El aire deja el mundo intacto.".into()}
              else {"< y > giran la miniatura. Girar 90° cambia el plano.".into()};
@@ -473,10 +476,16 @@ mod tests {
         p.entries=Arc::new((0..90).map(|_|Entry{name:name.clone(),kind:Kind::Lite,bytes:135}).collect());
         for size in [[292.,204.],[320.,240.],[427.,240.],[480.,270.],[640.,360.],[960.,540.]] {
             let mut d=TestDraw(size,0);
-            for (active,confirm,expected) in [(false,false,Show),(true,false,Place),(true,true,Confirm)] {
+            for (active,confirm,expected) in [(false,false,Show),(true,false,Place),(true,true,Confirm),(true,false,Navigate(1))] {
                 p.active=active;p.confirm=confirm;
+                p.survival=expected==Navigate(1);
+                p.progress=p.survival.then(||"Todas · 0/2".into());
                 let (targets,_,_)=paint(&mut d,[0.;2],&p,|_,_,_,_|false);
                 assert!(targets.iter().any(|(_,click)|*click==expected));
+                if p.survival {
+                    assert!(targets.iter().any(|(_,c)|*c==Navigate(-1)));
+                    assert!(!targets.iter().any(|(_,c)|matches!(c,Place|Confirm|Undo|Redo)));
+                }
                 if confirm {assert!(targets.iter().all(|(_,c)|matches!(c,Confirm|Cancel|Close)));}
                 for (i,&([x,y,w,h],c)) in targets.iter().enumerate() {
                     assert!(x>=0. && y>=0. && x+w<=size[0] && y+h<=size[1]);
@@ -485,7 +494,7 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(d.1,2);
+            assert_eq!(d.1,3);
         }
     }
 

@@ -138,6 +138,7 @@ pub struct View {
     pub clip:Arc<Blueprint>,
     pub layer:Option<i32>,
     pub marks:Arc<Vec<Mark>>,
+    pub selected:Option<usize>,
 }
 impl View {
     pub fn mark(&self,pos:Pos)->Mark {self.marks[blueprint::index(self.clip.span,pos)]}
@@ -161,6 +162,7 @@ pub struct Guide {
     focus:usize,
     hint:Option<usize>,
     found:Option<(usize,String)>,
+    errors:Vec<u64>,
     pub eye:Option<crate::scene::V>,
 }
 
@@ -194,8 +196,12 @@ impl Guide {
         }
         total.unknown=total.total;
         layers.keys().next().ok_or("Sin bloques dentro de la altura del mundo. Mueve el plano.")?;
-        let view=View{clip,layer:None,marks:Arc::new(marks)};
-        Ok(Self{view,min,total,layers,pending,global:0,focus:0,hint:None,found:None,eye:None})
+        let mut errors=Vec::new();
+        let words=marks.len().div_ceil(64);
+        errors.try_reserve_exact(words).map_err(|_|blueprint::LIMIT)?;
+        errors.resize(words,0);
+        let view=View{clip,layer:None,marks:Arc::new(marks),selected:None};
+        Ok(Self{view,min,total,layers,pending,global:0,focus:0,hint:None,found:None,errors,eye:None})
     }
 
     pub fn current(&self)->Progress {
@@ -214,13 +220,54 @@ impl Guide {
         };
         self.focus=0;
         self.hint=None;
+        self.view.selected=None;
+        self.found=None;
     }
 
     pub fn restore_layer(&mut self,layer:Option<i32>){
         // Changing build height between versions can clip a saved layer.
         // Choose all layers if it is no longer present.
         self.view.layer=layer.filter(|y|self.layers.contains_key(y));
-        self.focus=0; self.hint=None;
+        self.focus=0; self.hint=None; self.view.selected=None; self.found=None;
+    }
+
+    // One bit per cell. A user action skips 64 clear cells at a time without
+    // rereading chunks. Mask both ends: layers need not be word aligned.
+    fn find_error(&self,range:std::ops::Range<usize>,back:bool)->Option<usize> {
+        if range.is_empty(){return None;}
+        let mut words=range.start/64..range.end.div_ceil(64);
+        let find=|word:usize| {
+            let base=word*64;
+            let left=range.start.saturating_sub(base);
+            let right=(base+64).saturating_sub(range.end);
+            let bits=self.errors[word] & (u64::MAX<<left) & (u64::MAX>>right);
+            if bits==0 {return None;}
+            let offset=if back {63-bits.leading_zeros()}else{bits.trailing_zeros()};
+            Some(base+offset as usize)
+        };
+        if back {words.rev().find_map(find)}else{words.find_map(find)}
+    }
+    pub fn navigate(&mut self,dir:i32)->Result<String,String>{
+        if dir==0 {
+            self.view.selected=None;
+            self.hint=None;
+            self.found=None;
+            return Ok("Guía · Prioridad por cercanía.".into());
+        }
+        let range=self.view.range();
+        if self.current().wrong==0 {return Err("Sin errores detectados en la vista actual.".into());}
+        let at=self.hint.filter(|&i|range.contains(&i) && self.view.marks[i].conflict());
+        let next=if dir>0 {
+            let split=at.map_or(range.start,|i|i+1);
+            self.find_error(split..range.end,false).or_else(||self.find_error(range.start..split,false))
+        }else{
+            let split=at.unwrap_or(range.end);
+            self.find_error(range.start..split,true).or_else(||self.find_error(split..range.end,true))
+        }.ok_or("Sin errores detectados en la vista actual.")?;
+        self.view.selected=Some(next);
+        self.hint=Some(next);
+        self.found=None;
+        Ok(self.hint())
     }
 
     // Bound both reads and empty-cell traversal. Prioritize the visible layer
@@ -228,17 +275,21 @@ impl Guide {
     pub fn scan(&mut self,mut read:impl FnMut(Pos,&str)->Mark) {
         let range=self.view.range();
         let mut budget=192;
+        if let Some(i)=self.view.selected {
+            self.walk(i..i+1,true,0,1,&mut read);
+            budget-=1;
+        }
         if self.view.layer.is_some() && range.len()!=self.view.clip.data.len() {
-            let used=self.walk(range,true,96,&mut read);
+            let (used,next)=self.walk(range,true,self.focus,96,&mut read);
+            self.focus=next;
             budget-=used;
         }
-        self.walk(0..self.view.clip.data.len(),false,budget,&mut read);
+        self.global=self.walk(0..self.view.clip.data.len(),false,self.global,budget,&mut read).1;
     }
 
-    fn walk(&mut self,range:std::ops::Range<usize>,focus:bool,budget:usize,
-            read:&mut impl FnMut(Pos,&str)->Mark)->usize {
+    fn walk(&mut self,range:std::ops::Range<usize>,focus:bool,mut cursor:usize,budget:usize,
+            read:&mut impl FnMut(Pos,&str)->Mark)->(usize,usize) {
         let clip=&self.view.clip;
-        let cursor=if focus {&mut self.focus}else{&mut self.global};
         let mut reads=0;
         let marks=Arc::make_mut(&mut self.view.marks);
         // Rank only observations we were going to read anyway. Keep the previous
@@ -255,8 +306,8 @@ impl Guide {
         };
         let mut best=None;
         for _ in 0..range.len().min(8192) {
-            let i=range.start+*cursor;
-            *cursor=(*cursor+1)%range.len();
+            let i=range.start+cursor;
+            cursor=(cursor+1)%range.len();
             let prev=marks[i];
             if prev==Mark::Outside {continue;}
             let rel=blueprint::local(clip.span,i);
@@ -269,6 +320,14 @@ impl Guide {
                 self.layers.get_mut(&rel[1]).unwrap().update(prev,new);
                 self.pending[index].update(prev,new);
                 marks[i]=new;
+                if new.conflict()!=prev.conflict() {
+                    self.errors[i/64]^=1u64<<(i%64);
+                }
+            }
+            if self.view.selected==Some(i) && !new.conflict() {
+                self.view.selected=None;
+                self.hint=None;
+                self.found=None;
             }
             if self.hint==Some(i) && !new.actionable(){self.hint=None;}
             if self.view.layer.is_none_or(|y|y==rel[1]) && new.actionable()
@@ -277,9 +336,9 @@ impl Guide {
             if reads==budget {break;}
         }
         if let Some(i)=best {
-            if self.hint.is_none_or(|n|prefer(i,n,marks)){self.hint=Some(i);}
+            if self.view.selected.is_none() && self.hint.is_none_or(|n|prefer(i,n,marks)){self.hint=Some(i);}
         }
-        reads
+        (reads,cursor)
     }
 
     pub fn materials(&self,inventory:Option<&Inventory>)->Vec<Material>{
@@ -385,6 +444,36 @@ mod tests {
         Guide::new(Arc::new(bp),[-5,-60,33],(-64,384)).unwrap()
     }
 
+    #[test]
+    fn error_navigation_wraps_in_layer_and_releases_on_correction_or_unload(){
+        let clip=Blueprint::new([67,3,1],vec!["minecraft:stone".into()],vec![1;201]).unwrap();
+        let mut g=Guide::new(Arc::new(clip),[0;3],(0,3)).unwrap();
+        let wrong=|[x,y,_]:Pos,_:&str|if x==0 || x==66 || y==1 && x==61 {Mark::Wrong}else{Mark::Missing};
+        g.scan(wrong);g.scan(wrong);
+        g.change(1);g.change(1);
+        for (dir,x) in [(-1,66),(1,0),(1,61),(1,66),(-1,61)] {
+            g.navigate(dir).unwrap();
+            let mut reads=0;
+            g.scan(|p,s|{reads+=1;wrong(p,s)});
+            assert!(reads<=192);
+            assert_eq!(g.hint_position(),Some([x,1,0]));
+        }
+        g.scan(|p,s|if p==[61,1,0] {Mark::Done}else{wrong(p,s)});
+        assert_eq!(g.view.selected,None);
+        assert_eq!(g.current().wrong,2);
+        g.navigate(1).unwrap();
+        g.scan(|_,_|Mark::Unknown);
+        assert!(g.navigate(-1).is_err());
+        assert_eq!(g.view.selected,None);
+        g.change(0);
+        g.scan(wrong);
+        g.navigate(1).unwrap();
+        g.navigate(0).unwrap();
+        assert_eq!(g.view.selected,None);
+        g.navigate(-1).unwrap();
+        g.change(1);
+        assert_eq!(g.view.selected,None);
+    }
     #[test]
     fn partial_stacks_and_actual_orientation_do_not_inflate_requirements(){
         assert_eq!(size_of::<Mark>(),1);

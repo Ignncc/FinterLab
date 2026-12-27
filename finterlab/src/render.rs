@@ -698,13 +698,16 @@ fn rings(scene:&Scene,only:Option<usize>,lines:&mut Vec<WorldLine>) {
 }
 
 fn obstruction(pos:Pos, lines:&mut Vec<WorldLine>) {
+    outline(pos,0xffff4958,lines);
+}
+fn outline(pos:Pos,color:u32,lines:&mut Vec<WorldLine>) {
     let p=pos.map(|n|f64::from(n)-0.007);
     let corner=|mask:usize| std::array::from_fn(|i|
         if mask&(1<<i)==0 {p[i]} else {p[i]+1.014});
     for m in 0..8 {
         for a in 0..3 {
             if m&(1<<a)==0 {
-                lines.push(WorldLine::new(corner(m),corner(m|(1<<a)),0xffff4958,4.2,DEPTH));
+                lines.push(WorldLine::new(corner(m),corner(m|(1<<a)),color,4.2,DEPTH));
             }
         }
     }
@@ -757,6 +760,12 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
     if mode.edges() { borders(scene,&mut lines); }
     offset_selection(&mut lines,&mut quads,eye);
     if let Some(pos)=blocked {obstruction(pos,&mut lines);}
+    if let Some(g)=guide {
+        if let Some(i)=g.selected {
+            let local=crate::blueprint::local(g.clip.span,i);
+            outline(std::array::from_fn(|a|scene.min[a] as i32+local[a]),0xffffcd68,&mut lines);
+        }
+    }
     if let Mode::Rings(only)=mode {rings(scene,only,&mut lines);}
     else if mode.axes() {arrows(scene,&mut lines,&mut quads);}
     if !quads.is_empty() {
@@ -1052,7 +1061,7 @@ mod tests {
         let mut marks=vec![Mark::Done;130];
         for i in 0..10 {marks[i]=Mark::Wrong;}
         for i in 20..130 {marks[i]=Mark::Wrong;}
-        let view=View{clip:std::sync::Arc::new(clip),layer:Some(0),marks:std::sync::Arc::new(marks)};
+        let view=View{clip:std::sync::Arc::new(clip),layer:Some(0),selected:None,marks:std::sync::Arc::new(marks)};
         let near=(0..10).map(|x|ModelInstance::at([x as f64,0.,0.],0xffffffff)).collect::<Vec<_>>();
         let far=(20..130).map(|x|ModelInstance::at([x as f64,0.,0.],0xffffffff)).collect::<Vec<_>>();
         let mut lines=vec![];
@@ -1075,7 +1084,7 @@ mod tests {
     #[test]
     fn guide_hides_correct_blocks_and_marks_wrong_positions() {
         let clip=crate::blueprint::Blueprint::new([3,1,1],vec!["minecraft:stone".into()],vec![1;3]).unwrap();
-        let view=View{clip:std::sync::Arc::new(clip),layer:Some(0),
+        let view=View{clip:std::sync::Arc::new(clip),layer:Some(0),selected:None,
             marks:std::sync::Arc::new(vec![Mark::Done,Mark::Missing,Mark::Wrong])};
         let local=[0.,1.,2.].map(|x|ModelInstance::at([x,0.,0.],0xffffffff));
         let (mut batch,mut lines)=(vec![],vec![]);
@@ -1137,7 +1146,7 @@ mod tests {
     #[test]
     fn sides_follow_their_parent_without_extra_warnings() {
         let clip=crate::blueprint::Blueprint::new([4,1,1],vec!["minecraft:glass_pane".into()],vec![1;4]).unwrap();
-        let view=View{clip:std::sync::Arc::new(clip),layer:None,
+        let view=View{clip:std::sync::Arc::new(clip),layer:None,selected:None,
             marks:std::sync::Arc::new(vec![Mark::Done,Mark::Reorient,Mark::HalfSlab,Mark::PotOnly])};
         let posts=[0.,1.,2.,3.].map(|x|ModelInstance::at([x,0.,0.],0xffffffff));
         let sides=posts.map(|p|pane_parts(p,[0;4])[1].1);

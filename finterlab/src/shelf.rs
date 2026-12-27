@@ -93,7 +93,7 @@ impl Sample {
 
 #[derive(Debug,Copy,Clone,PartialEq,Eq)]
 pub enum Click {
-    Guide, Layer(i32), Materials, MatScope(bool), MatPrev, MatNext, MatSearch, MatMissing,
+    Guide, Layer(i32), Navigate(i32), Materials, MatScope(bool), MatPrev, MatNext, MatSearch, MatMissing,
     Close, Files, Active, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
     Filter(Option<Kind>), Prev, Next, View(i32), Model, Show, Save,
     Move, Rings, Rotate, Flip, Overlay, Check, Place, Cancel, Confirm, Hide, Paste, Undo, Redo,
@@ -386,11 +386,12 @@ impl FinterLab {
                 return Ok(true);
             }
             Paste=>{self.library(host,Tool::Paste)?;return Ok(true);}
-            Guide|Layer(_)=>{
+            Guide|Layer(_)|Navigate(_)=>{
                 if !ui.survival || ui.live.is_none() || self.state().serial!=ui.serial {
                     return Err("Revisa de nuevo el plano en supervivencia.".into());
                 }
                 if let Layer(dir)=button {self.state().layer(dir)?;}
+                else if let Navigate(dir)=button {self.state().navigate(dir)?;}
                 else {self.start_guide(host,Operation::Check)?;}
                 return Ok(true);
             }

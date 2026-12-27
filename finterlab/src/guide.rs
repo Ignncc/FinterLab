@@ -28,6 +28,9 @@ impl State {
         if self.guide.is_some() {self.clear();}else{self.invalidate();}
     }
 
+    pub fn navigate(&mut self,dir:i32)->Result<String,String>{
+        self.guide.as_mut().ok_or("Fija primero la guía con Enter en supervivencia.")?.navigate(dir)
+    }
     pub fn layer(&mut self,dir:i32)->Result<String,String> {
         let guide=self.guide.as_mut().ok_or("Fija primero la guía con Enter en supervivencia.")?;
         guide.change(dir);
