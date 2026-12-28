@@ -4,6 +4,31 @@ Repositorio `Ignncc/FinterLab`, rama `beta/0.9.7-rendering`. Base de beta.2:
 `e693552` (0.9.7-beta.1, Actions 52172320250, correcta). SDK fijado:
 Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
 
+## Punto de partida · 28 de diciembre de 2026
+
+- [Instrucciones y mapa de módulos](AGENTS.md) · [Preparar el entorno y verificar](#reanudar)
+  · [Compilar y publicar](#publicar-una-beta) · [Trabajo futuro](ROADMAP.md).
+- `main` sigue en 0.9.2 y contiene una indicación para encontrar esta rama.
+  `v0.9.7-beta.2` identifica el paquete distribuido; `781d157` registró
+  su verificación. Los cambios de continuidad posteriores son documentales.
+  La etiqueta y la publicación se conservan. No hay una versión estable autorizada.
+- **Siguiente tarea:** registrar respuestas al [cuestionario de beta.2](docs/0.9.7-beta.2.md).
+  Por incidencia anotar punto, archivo, fase, posición, perspectiva, FOV, ajustes,
+  resultado esperado, resultado real y `/flab status`. Para rendimiento comparar
+  ambas betas en el mismo equipo, mundo y configuración. Si hay un fallo, reproducirlo
+  y añadir una prueba de regresión antes de cambiar el subsistema afectado.
+- **Riesgos conocidos:** las instancias compartidas pueden reducir la vista y
+  la confirmación visual puede retrasarse respecto al servidor. La restauración
+  protege cambios ajenos y puede quedar incompleta. Esperar al mensaje final
+  antes de cerrar el mundo. Probar en una copia y respaldar `resume/`.
+  La guía guardada no contiene el historial de creativo.
+- **Validación de continuidad en Codespaces:** se probó la recuperación del
+  SDK con un enlace roto y la protección de un SDK existente. Volvieron a
+  pasar las 179 pruebas de biblioteca, las 89 del verificador y
+  `tools/verify_plans.py` (incluido el rechazo de cuatro entradas dañadas).
+  El banco reprodujo las 293 tandas sin reconstrucciones. Se cotejaron
+  las notas y los cuatro adjuntos de Releases. No se generó otro `.hmod`.
+
 ## 0.9.7-beta.2 · Gizmo & Placement Update
 
 - **[Prerelease pública verificada](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.7-beta.2)**.
@@ -16,8 +41,8 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   la selección con F5, profundidad y parpadeo durante la sincronización,
   cancelación en un mundo de prueba, FPS y RAM/VRAM con 300.000 bloques.
   Mantener el mundo abierto hasta recibir el resultado de cada operación.
-- Rama recuperada limpia `beta/0.9.7-rendering`, sincronizada en `eca0b09`.
-  Se conserva el renderer de `e693552`, la Nightly y la API indicadas arriba.
+- La implementación partió de `eca0b09`, con el renderizado de `e693552`,
+  la Nightly y la API indicadas arriba.
 - **Resultado comunicado por el usuario para beta.1:** 15 pruebas manuales
   superadas sin fallos detectados en Minecraft. Plano de 300.000 bloques:
   antes 9–12 FPS, con beta.1 55–60 FPS. Es una medición del usuario en su
@@ -66,7 +91,7 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   SHA-256 del `.hmod`: `5e69fa994c043cd36d5e41c13addc91f428f77bdf63bd3e0bc2ed5d2e32ea295`.
   En Actions, 293 tandas de geometría de colocación: 127,66 µs de mediana,
   143,94 µs p95, 37.504 bytes de máscara y cero secciones reconstruidas.
-  El verificador de la candidata recorrió los tres `.schem` de prueba en
+  El verificador de beta.2 recorrió los tres `.schem` de prueba en
   ocho poses, incluido historial y Survival, y conservó el contenido Sponge
   descomprimido al reexportar. [Método y mediciones](docs/rendering.md).
   [Notas y 15 comprobaciones manuales](docs/0.9.7-beta.2.md).
@@ -74,8 +99,7 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
 ## 0.9.7-beta.1 · beta publicada y probada
 
 - [Prerelease `v0.9.7-beta.1`](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.7-beta.1)
-  sobre **`e693552`**, último cambio del mod. Los commits posteriores son
-  documentación. [Descarga directa](https://github.com/Ignncc/FinterLab/releases/download/v0.9.7-beta.1/finterlab-0.9.7-beta.1.hmod)
+  sobre **`e693552`**. [Descarga directa](https://github.com/Ignncc/FinterLab/releases/download/v0.9.7-beta.1/finterlab-0.9.7-beta.1.hmod)
   verificada sin autenticación, idéntica byte a byte al archivo de Actions.
   GitHub confirma `isPrerelease=true`, `isDraft=false`, los cuatro adjuntos
   y la etiqueta en el commit compilado. No hay entrega estable autorizada.
@@ -87,7 +111,10 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   caras con UV incompatibles y la oclusión por software sin una fuente
   fiable de visibilidad. Ver [arquitectura y mediciones](docs/rendering.md).
 
-## Recuperación · 27 de diciembre de 2026
+<details>
+<summary>Historial técnico de beta.1 · 27 de diciembre de 2026</summary>
+
+### Recuperación
 
 - Último commit recuperado `1e51e13`: `lib.rs`, `panel.rs`, `shelf.rs`,
   traducciones y ajustes persistentes de sólido/holograma, caras, cámara e intensidad.
@@ -103,10 +130,10 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   verificables para esta rama. El enlace ignorado del SDK apuntaba a un
   directorio temporal ausente al recuperar el entorno.
 
-## Revisión técnica y primera validación
+### Revisión técnica y primera validación
 
 - Restaurado el SDK en Codespaces desde `codeload.github.com/horizon-rust/horizon/tar.gz/c666da0ce8ba97d5542e9d321d40f9df10455e29`
-  (extraer en `/tmp/opencode/horizon/` para el enlace existente). Rust 1.101.0:
+  (se usó una ruta temporal en aquella sesión). Rust 1.101.0:
   164 pruebas recuperadas correctas. El banco original pasó y se amplió con planos
   dispersos, un cubo mayor y prueba de edición sobre interior comprimido.
 - `camera_read.rs` usa matrices por columnas, proyección Z invertida y efectos de cámara.
@@ -118,7 +145,7 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
 - `Mark::Excess` cubre cantidades sobrantes. Conservar la exclusión de celdas cero:
   aire, saltos y huecos entre regiones comparten representación.
 
-## Caché y lotes
+### Caché y lotes
 
 - `8bbd394`: banco en Actions, seis pruebas de secciones correctas en Codespaces.
   Se mantiene 16³ como compromiso: en 100×30×100 macizo el lado 8 fue
@@ -133,7 +160,7 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   del test con la cámara dentro de una capa (se conservan ambas tapas).
   167 casos pasaron en la primera ejecución y el restante pasó tras el ajuste.
 
-## Recorte antes de construir
+### Recorte antes de construir
 
 - `a987c97` guarda los lotes y el indicador de error. Se añadieron construcción
   diferida y prioridad por cercanía en `sections.rs`. Los bloques sin clasificar
@@ -144,7 +171,7 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   movimiento. Se añadieron ocho ciclos de importación, caché, borrado
   y liberación del estado al descargar el mundo.
 
-## Compilación y verificación de la beta
+### Compilación y verificación de beta.1
 
 - `07a02b2`: cacheado diferido y prueba de ocho ciclos correcta. Actualizados
   ambos README, CHANGELOG, `Cargo.toml`, `Cargo.lock` y `horizon-mod.toml`.
@@ -170,21 +197,155 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   con el commit compilado. 4.313.747 bytes, SHA-256
   `008f2a826e10faa7e2c528eb6d3ff72c9547ab5fe57a7e504e51ad29bcc448a1`.
 
+</details>
+
 ## Reanudar
+
+Desde la raíz del repositorio en Codespaces, con Git, GitHub CLI autenticada,
+Rust con edición 2024 y Python 3.12 o posterior. Comprobar la rama antes
+de continuar. Si hay cambios locales o divergencias, revisarlos antes de
+actualizar. Evitar `reset --hard`, sobrescribir datos o forzar el push.
 
 ```sh
 git status -sb
-git log -5 --oneline
-gh run list --branch beta/0.9.7-rendering --limit 3
+git fetch origin --tags
+git branch -vv
+git log -5 --oneline --decorate
+git rev-list --left-right --count HEAD...origin/beta/0.9.7-rendering
+git diff --stat v0.9.7-beta.2..HEAD
 gh run view 52180341524
 gh release view v0.9.7-beta.2
-git diff v0.9.7-beta.2..HEAD -- finterlab/ ci/ .github/ tools/
-export PATH="$HOME/.cargo/bin:$PATH"
-cargo test --locked --manifest-path finterlab/Cargo.toml --lib
-rustc --edition=2024 --cfg test -O tools/render_bench.rs -o /tmp/opencode/render_bench
-/tmp/opencode/render_bench
 ```
 
-Si falta `.horizon/sdk/api`, usar el SDK fijado en `finterlab/Cargo.toml`.
-El flujo `.github/workflows/wasm.yml` construye el WASM, valida el paquete
-con el SDK y `ci/check.py` y ejecuta el verificador independiente de planos.
+En la rama activa, `0 0` indica que ambos extremos coinciden. Para recuperar
+el mod y los tres `.schem` de prueba en un directorio nuevo:
+
+```sh
+dest=$(mktemp -d)
+gh release download v0.9.7-beta.2 --repo Ignncc/FinterLab --dir "$dest"
+sha256sum "$dest"/*
+```
+
+### Restaurar el SDK de pruebas
+
+Git ignora `finterlab/.horizon/`. El 28 de diciembre se encontró un enlace
+`sdk/api` roto al desaparecer el directorio temporal de una sesión anterior.
+Para las pruebas nativas basta el árbol de fuentes oficial en la revisión
+de `finterlab/Cargo.toml`. Si `api/crates/horizon-mod-api/Cargo.toml` existe,
+comprobar primero su revisión y reutilizarlo si corresponde. **Solo si falta**,
+usar este bloque en Bash. Conserva el árbol dentro del Codespace, respalda
+un enlace roto y se detiene si hay otro SDK o una extracción anterior.
+
+```bash
+(
+  set -euo pipefail
+  sdk=finterlab/.horizon/sdk
+  rev=$(python3 -c 'import tomllib; print(tomllib.load(open("finterlab/Cargo.toml","rb"))["package"]["metadata"]["horizon"]["sdk"])')
+  mkdir -p "$sdk"
+  test ! -e "$sdk/api"
+  test ! -e "$sdk/horizon-$rev"
+  archive=$(mktemp)
+  trap 'rm -f "$archive"' EXIT
+  curl --retry 3 --max-time 180 -fsSL \
+    "https://codeload.github.com/horizon-rust/horizon/tar.gz/$rev" -o "$archive"
+  python3 - "$archive" "$rev" "$sdk" <<'PY'
+import sys, tarfile
+archive, rev, sdk = sys.argv[1:]
+with tarfile.open(archive) as src:
+    if src.next().name != "horizon-" + rev or src.pax_headers.get("comment", rev) != rev:
+        raise SystemExit("Revisión inesperada del SDK")
+    src.extractall(sdk, filter="data")
+PY
+  test -f "$sdk/horizon-$rev/crates/horizon-mod-api/Cargo.toml"
+  if test -L "$sdk/api"; then
+    mv -T "$sdk/api" "$sdk/api.old-link-$(date +%s)"
+  fi
+  ln -sT "horizon-$rev" "$sdk/api"
+)
+```
+
+### Validación en Codespaces
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo check --locked --manifest-path finterlab/Cargo.toml
+cargo test --locked --manifest-path finterlab/Cargo.toml --lib
+cargo test --locked --manifest-path ci/plan/Cargo.toml
+cargo build --locked --release --manifest-path ci/plan/Cargo.toml
+python3 tools/verify_plans.py
+bench=$(mktemp -d)
+rustc --edition=2024 --cfg test -O tools/render_bench.rs -o "$bench/render_bench"
+"$bench/render_bench"
+git diff --check
+git diff --cached --check
+```
+
+El verificador `ci/plan` y el banco funcionan sin SDK. El primero importa,
+simula cambios y reexporta. El segundo mide la CPU de la rejilla; comparar
+en el mismo entorno y con los [mismos escenarios](docs/rendering.md).
+Las pruebas en Minecraft requieren el `.hmod` oficial.
+
+## Publicar una beta
+
+1. Solo para una entrega nueva, seguir [AGENTS.md](AGENTS.md). Versionar
+   manifiestos, lockfile y documentación. Comprobar las diferencias y subir
+   la candidata a la rama de desarrollo. Guardar el SHA completo de ese commit.
+2. [wasm.yml](.github/workflows/wasm.yml) se ejecuta en `main` y `beta/**`
+   por cambios en `finterlab/**`, `ci/**`, el propio workflow,
+   `tools/verify_plans.py` o `tools/render_bench.rs`. Cambiar solo documentos
+   de la raíz o `docs/` no genera un paquete. Si hace falta una compilación
+   manual, usar `gh workflow run wasm.yml --ref "$rama"` y comprobar el SHA.
+3. `build` instala la herramienta fijada, prueba la escena, incluye idiomas,
+   ejecuta `cargo horizon-mod build --wasm`, pruebas de biblioteca,
+   `cargo horizon-mod check` y [ci/check.py](ci/check.py). `plan-checker`
+   comprueba importación, rendimiento y entradas dañadas; su `.wasm` es
+   independiente. **Detener la publicación si falla cualquiera de los dos.**
+
+Tras el push, desde el commit candidato y antes de añadir otros commits,
+ejecutar los siguientes bloques en la misma sesión de Bash para conservar
+las variables. Si cambia la sesión, recuperar los valores de la candidata
+verificada en Actions antes de continuar.
+
+```sh
+rama=$(git branch --show-current)
+sha=$(git rev-parse HEAD)
+version=$(python3 -c 'import tomllib; print(tomllib.load(open("finterlab/Cargo.toml","rb"))["package"]["version"])')
+gh run list --workflow wasm.yml --branch "$rama" --commit "$sha"
+```
+
+Asignar a `run` el ID observado. Verificar `headSha`, las dos conclusiones
+`success` y el SHA-256 de la línea `SHA256 … finterlab-<versión>.hmod`
+del registro. El ZIP exterior de Actions tiene otro hash.
+
+```sh
+gh run watch "$run" --exit-status
+gh run view "$run" --json headSha,conclusion,jobs,url
+gh run view "$run" --log | grep 'SHA256 '
+out=$(mktemp -d)
+gh run download "$run" --name "finterlab-$version-hmod" --dir "$out"
+mod="finterlab-$version.hmod"
+sha256sum "$out/$mod"
+git ls-remote origin "refs/tags/v$version"
+gh release list --limit 10
+```
+
+Continuar solo si el hash coincide, la versión es una beta nueva y no existe
+la etiqueta ni la publicación. Preparar `docs/<versión>.md` siguiendo el
+[ejemplo de beta.2](docs/0.9.7-beta.2.md). Añadir como argumentos los planos
+públicos de prueba ya verificados si las notas los enlazan. Nunca adjuntar
+archivos privados. Publicar el `.hmod` intacto, sin recompilarlo.
+
+```sh
+gh release create "v$version" "$out/$mod" --target "$sha" --prerelease \
+  --latest=false --title "FinterLab $version" --notes-file "docs/$version.md"
+gh release view "v$version" --json isDraft,isPrerelease,assets,url,targetCommitish
+git ls-remote origin "refs/tags/v$version"
+curl -fsSL "https://github.com/Ignncc/FinterLab/releases/download/v$version/$mod" -o "$out/public.hmod"
+cmp "$out/$mod" "$out/public.hmod"
+```
+
+Verificar `isDraft=false`, `isPrerelease=true`, la etiqueta en `$sha` y
+cada adjunto por descarga pública. Registrar aquí URL, ejecución, commit,
+hash, pruebas, limitaciones y pendientes. Subir los cambios de documentación,
+comprobar `git status -sb` y comparar el SHA remoto con `HEAD`. Conservar
+las notas de versiones publicadas como registro de lo que se distribuyó.

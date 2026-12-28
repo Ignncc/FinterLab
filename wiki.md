@@ -1,12 +1,19 @@
-# FinterLab · Guía de desarrollo para survival
+# FinterLab · Guía de desarrollo de supervivencia e importación
 
-**27 de diciembre de 2026** · FinterLab · Horizon `c666da0` · Rust → WASM → `.hmod` · [Estado de las betas](ROADMAP.md)
+**28 de diciembre de 2026** · 0.9.7-beta.2 · Horizon `c666da0` · Rust → WASM → `.hmod` · [Estado de las betas](ROADMAP.md)
 
 En un mundo local de supervivencia, el jugador construye a mano. Abre la biblioteca con **F8** y elige **Ver en mundo**. Usa **V** para mover el plano, **R** para girarlo y **Enter** para fijar la guía. Después, usa **Enter** o **Re Pág** para subir una capa y **Av Pág** para bajar. **F8 → Plano actual → Materiales** compara el trabajo pendiente con el inventario al abrir el menú.
 
 En creativo, **Enter coloca bloques reales**. El servidor solo permite editar al dueño si está solo y en creativo. FinterEdit es otro proyecto.
 
-Para retomar una tarea, lee hasta la tabla y abre los archivos de la fila correspondiente. Si el código cambió, revisa el historial de esos archivos desde `39ea077`. El [README](README.md) cubre instalación y uso.
+Para retomar una tarea, consulta [AGENTS.md](AGENTS.md) y [el estado y las pruebas](DEVELOPMENT_STATUS.md). En `beta/0.9.7-rendering`, `git diff v0.9.7-beta.2..HEAD -- finterlab/src/` muestra los cambios de código desde el paquete publicado. El [README](README.md) cubre instalación y uso.
+
+## Dos formas de mostrar el progreso
+
+- **Guía de supervivencia:** `Guide::scan` lee el mundo por tandas. Un bloque completado vuelve a aparecer si se rompe. Las marcas se recalculan al recuperar la guía. La navegación y los materiales dependen de estas observaciones.
+- **Colocación en creativo:** el servidor excluye destinos durante la comprobación y confirma escrituras mediante relectura. `progress.rs` retira del holograma los índices de origen recibidos. Una celda excluida no incrementa el recuento de colocadas. La máscara se descarta al terminar. No guardarla en `resume/` ni usarla para calcular materiales.
+
+Ambos flujos actualizan las superficies vecinas. Ver [reglas de invalidación, cámara y límites](docs/rendering.md) y [cuestionario de beta.2](docs/0.9.7-beta.2.md).
 
 ## Regresión de importación en la nube
 
@@ -21,7 +28,10 @@ Con el mismo comprobador, `python3 tools/guide_sample.py > FinterLab-prueba-23.s
 | Progreso y errores | [survival.rs](finterlab/src/survival.rs) · `compare`, `Guide::scan`, `hint` | Solo se cuentan bloques del plano dentro de altura. Una zona sin cargar queda por verificar. |
 | Mundo e inventario | [guide.rs](finterlab/src/guide.rs) · `start_guide`, `tick_guide`, `inventory` | Todas las capas al fijar la guía. Si se elige una capa, esa capa tiene prioridad. El límite es de 192 lecturas por ciclo, hasta 96 en la primera pasada de la capa. |
 | Materiales y menú | [survival.rs](finterlab/src/survival.rs) · `requirement`, `materials` → [shelf.rs](finterlab/src/shelf.rs) · `snapshot` → [panel.rs](finterlab/src/panel.rs) | La vista Y filtra la capa elegida y Plano suma todas. Ambas incluyen las posiciones sin verificar. Un inventario desconocido se muestra con un guion. |
-| Holograma y giro | [scene.rs](finterlab/src/scene.rs) · `Pose`, [clipboard.rs](finterlab/src/clipboard.rs) · `oriented`, [render.rs](finterlab/src/render.rs) · `prepare`, `stage` | Dibujar y comparar la misma orientación. Los aciertos desaparecen y los errores aparecen en rojo. |
+| Holograma y giro | [scene.rs](finterlab/src/scene.rs) · `Pose`, [clipboard.rs](finterlab/src/clipboard.rs) · `oriented`, [render.rs](finterlab/src/render.rs) · `prepare`, `stage_frame` | Dibujar y comparar la misma orientación. Los aciertos desaparecen y los errores aparecen en rojo. |
+| Superficies y capas | [sections.rs](finterlab/src/sections.rs) · `Grid`, [guide.rs](finterlab/src/guide.rs) · `layer` | Al completar o retirar un bloque, comprobar la cara del vecino en el límite entre secciones. Inicio vuelve a todas las capas sin borrar el progreso. |
+| Recuperación | [resume.rs](finterlab/src/resume.rs), [resume_data.rs](finterlab/src/resume_data.rs) · `WorldKey`, `Snapshot` | Comprobar la carpeta y dimensión, el giro, los avisos y la lectura de guías antiguas. |
+| Edición en creativo | [placement.rs](finterlab/src/placement.rs) · `Task::step_reporting`, [bridge.rs](finterlab/src/bridge.rs) · `apply_reply`, [progress.rs](finterlab/src/progress.rs) · `receive` | Separar exclusiones y escrituras confirmadas. Probar la cancelación durante comprobación y escritura, y el retorno a la vista editable. |
 | Importación | [format.rs](finterlab/src/format.rs) · `decode_with`, `lite_region`, `lite_resolved`, `check_tiles` → [blueprint.rs](finterlab/src/blueprint.rs) | `clipboard::read_plan` resuelve cada región antes de mezclarla. `clipboard::resolve` sigue validando la colocación en el servidor. |
 | Teclas y permisos | [shortcuts.rs](finterlab/src/shortcuts.rs), [lib.rs](finterlab/src/lib.rs) · `request`, [bridge.rs](finterlab/src/bridge.rs) · `validate` | Cerrar el chat con Enter debe dejar el mundo intacto. Colocación, deshacer y rehacer quedan en creativo. |
 
@@ -29,7 +39,7 @@ Con el mismo comprobador, `python3 tools/guide_sample.py > FinterLab-prueba-23.s
 
 [maruohon/litematica](https://github.com/maruohon/litematica) tiene varias ramas. La referencia de arquitectura es `ornithe/1.12.2` en `27efd02`, cuyo [lector declara v4][v4]. La referencia del árbol es `pre-rewrite/fabric/1.21.1-masa` en `dc426db`, que [declara v7 y subversión 1][v7]. Estas versiones corresponden al formato del plano. `MinecraftDataVersion` identifica los datos del juego.
 
-Las siguientes mejoras son propuestas para Horizon. Las referencias Java sirven para consultar el comportamiento.
+Las referencias Java sirven para consultar el comportamiento. Los apartados siguientes distinguen funciones ya implementadas de propuestas como el aviso por terreno sobrante.
 
 ### 1. Retomar la construcción al volver al mundo
 
@@ -51,7 +61,7 @@ La prueba `air_skipped_cells_and_uncovered_gaps_never_request_world_edits` combi
 
 Para una futura opción de detección de sobrantes, habría que guardar la procedencia **antes** de sustituir las entradas. Un bit por celda (4 MiB para 33.554.432 celdas) podría indicar si se leyó aire explícito. En un solapamiento, un bloque válido debe prevalecer; una entrada omitida o una cobertura dudosa debe impedir marcar un sobrante. Un índice de aire explícito por sí solo no prueba que el autor quisiera excavar. La detección debería ser opcional, visual y compartir las 192 lecturas por ciclo. No debe cambiar materiales ni eliminar terreno.
 
-La máscara tendría que girar y reflejarse junto al plano y guardarse con una nueva versión de la guía. En guías antiguas, zonas sin cobertura conocida y copias exportadas con pérdidas se debe asumir procedencia desconocida. Antes de activarla hacen falta pruebas de regiones solapadas y negativas, recarga, aire de cueva y límites de memoria. La beta.4 mantiene el tratamiento anterior de todos los ceros.
+La máscara tendría que girar y reflejarse junto al plano y guardarse con una nueva versión de la guía. En guías antiguas, zonas sin cobertura conocida y copias exportadas con pérdidas se debe asumir procedencia desconocida. Antes de activarla hacen falta pruebas de regiones solapadas y negativas, recarga, aire de cueva y límites de memoria. En 0.9.7-beta.2 se siguen omitiendo los ceros. `Mark::Excess` ya indica cantidades excesivas en posiciones del plano, por ejemplo más velas de las previstas.
 
 ### 3. Afinar la lista de materiales
 
@@ -81,6 +91,8 @@ Desde la raíz, con Rust disponible, el [comprobador](ci/plan/main.rs) permite r
 cargo test --manifest-path ci/plan/Cargo.toml
 cargo run --quiet --manifest-path ci/plan/Cargo.toml -- litematic 5023 < arbol.litematic > prueba.schem
 ```
+
+## Historial de pruebas y decisiones anteriores a 0.9.7
 
 En 0.8.2 el render empezó a combinar el poste y cuatro piezas laterales según las propiedades del estado orientado. En 0.9.0, render::connected_models generaliza la misma técnica a vallas y muros, incluyendo lados altos y bajos, y conserva un modelo primario por posición. Los detalles solo ocupan el presupuesto sobrante de la vista. La validación de creativo sigue contando una posición por panel. Dentro del juego, probar una L de vidrio normal y teñido, giro en Y, reflejo en X, un bloque equivocado y la desaparición al completar la ventana.
 

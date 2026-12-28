@@ -2,24 +2,32 @@
 
 Objetivo: construcción manual asistida en supervivencia. El servidor integrado conserva las operaciones de creativo y su historial. SDK de Horizon fijado en `c666da0`. Una prueba automatizada no valida la escena, la interacción ni la persistencia real del mundo.
 
+**Prioridad actual:** validar [0.9.7-beta.2](docs/0.9.7-beta.2.md) en Minecraft y registrar los resultados en [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md). Para reanudar el desarrollo en `beta/0.9.7-rendering`, consultar [AGENTS.md](AGENTS.md). Los pendientes de la tabla son áreas de trabajo; no implican una nueva entrega aprobada.
+
 | Etapa | Implementado | Pendiente para cerrar la etapa |
 | --- | --- | --- |
 | 0.9.3 · Compatibilidad | Importación parcial y avisos, Sponge v1–3, subconjunto Alpha, versiones por región, cofres con nombre, inventarios simples de vagonetas y captura de cuadros y marcos en creativo local. Desde 0.9.6-beta.3 se comprueban las tablas de bloques de Litematica antes de calcular el volumen conjunto. | Probar archivos reales del usuario, captura, colocación y cambios de inventario en Horizon. Ampliar traducción de identificadores antiguos. |
 | 0.9.4 · Renderizado | Máscaras locales, conexiones existentes de vallas, muros y paneles, puertas, vidrio, indicadores de orientación, control de líneas y reutilización sin giro. | Validar recursos de puertas, escaleras, trampillas, transparencia, profundidad y anillos. Medir FPS, CPU, GPU y memoria con planos grandes. Los indicadores no reproducen las entidades completas. |
-| 0.9.5 · Supervivencia | Comparación incremental, material y orientación encontrados, progreso por capa, inventario, cantidades parciales, búsqueda y filtro de faltantes. Navegación manual entre errores y avisos persistentes. | Detección de sobrantes con cobertura explícita: distinguir aire intencional, elementos omitidos y huecos entre regiones antes de marcar terreno. Verificar recuperación tras cierres. |
+| 0.9.5 · Supervivencia | Comparación incremental, material y orientación encontrados, progreso por capa, inventario, cantidades parciales y excesivas, búsqueda y filtro de faltantes. Navegación manual entre errores y avisos persistentes. | Antes de proponer avisos de terreno sobrante en huecos, distinguir aire explícito, omisiones y espacios entre regiones. Verificar recuperación tras cierres. |
 | 0.9.6 · Interfaz | Miniatura 3D, orden, búsqueda, avisos de atajos, controles F8, HUD y guía bilingüe. Beta.4 añade Inicio configurable, ayuda, avisos de creativo y diagnósticos en inglés. | Comprobar teclas y recursos de idioma con Horizon, accesibilidad y texto truncado con fuentes reales a escala pequeña. |
+| 0.9.7-beta.1 · Renderizado | Secciones de 16³, recorte de caras y cámara, caché, lotes por modelo y ajustes visuales persistentes. 15 pruebas manuales superadas por el usuario. | Mantener como referencia de rendimiento y comportamiento. Faltan mediciones comparables de RAM y VRAM. |
+| 0.9.7-beta.2 · Gizmo y colocación | Tamaño proyectado y selección proporcional, holograma progresivo, progreso del servidor y cancelación con restauración. Publicada y verificada en Actions. | Probar en Minecraft las tres cámaras, FOV, sincronización, cancelación, historial y rendimiento con 300.000 bloques. Comprobar que la guía y los ajustes se conservan. |
 | 1.0.0 · Estable | Comprobación de paquete y suites de regresión en CI. | Auditoría de código, dependencias, historial, estabilidad, recuperación y rendimiento. Documentación definitiva y autorización expresa antes de publicar. |
 
 ## Decisiones y límites
 
-- Se adelantaron cambios de renderizado y materiales que ya estaban iniciados en el Codespace. Se agruparon las mejoras de guía verificables sin el juego con la segunda beta.
+- [Renderizado](docs/rendering.md): comparar el coste de preparación y el de mover la cámara por separado. La máscara temporal de colocación se aplica por tanda y se actualizan los vecinos. Antes de cambiar el tamaño de sección o los recortes, medir también planos dispersos y capas.
 - El importador conserva estados y datos tipados. No reenvía NBT opaco, eventos, enlaces del mundo, pasajeros ni componentes ejecutables. La lectura deja intacto el archivo de entrada. La exportación es parcial si hubo avisos.
 - La representación densa todavía necesita memoria proporcional al volumen envolvente. Los presupuestos de NBT, celdas, transferencia y dibujo están documentados en el [README](README.md). Queda evaluar almacenamiento por secciones para planos muy dispersos y reducir el trabajo síncrono de lectura.
 - Las guías previas siguen siendo legibles. El progreso se vuelve a calcular con los bloques cargados. La copia desde el mundo excluye bloques contenedores y vagonetas con inventario.
 
 ## Comprobaciones en Horizon
 
-El usuario completó las diez pruebas de 0.9.6-beta.3 sin errores. En beta.4 queda comprobar el cambio de capa con Inicio, el botón y el comando, la reasignación y los conflictos, la reanudación en vista completa y los textos en ambos idiomas.
+Usar primero las [15 comprobaciones de beta.2](docs/0.9.7-beta.2.md). Los 55–60 FPS con 300.000 bloques son la referencia de beta.1 comunicada por el usuario. Para comparar, repetir con la misma cámara, equipo, mundo y ajustes. El [banco de CPU](docs/rendering.md) excluye el dibujo dentro del juego.
+
+### Regresiones adicionales de versiones anteriores
+
+El usuario completó las diez pruebas de 0.9.6-beta.3 sin errores. Al tocar controles o recuperación, comprobar también Inicio, el botón Todas las capas y el comando, la reasignación y los conflictos, la reanudación en vista completa y los textos en ambos idiomas.
 
 1. Abrir una copia de un mundo local. Comparar un `.litematic` de varias regiones, un `.schem` y un `.schematic` Alpha con los originales. Revisar avisos, medidas y orientación en F8 y `/flab status`.
 2. En creativo, copiar una pared con cuadros y marcos. Girar, reflejar, colocar, deshacer y rehacer. Comprobar que los originales siguen intactos.
