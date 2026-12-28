@@ -19,6 +19,12 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 
 ### Smart Building · 28 de diciembre de 2026
 
+- [0.9.8-beta.2 · Block Orientation Update](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.2)
+  publicada como prerelease en `d8a33cd`. [Actions 52349595231](https://github.com/Ignncc/FinterLab/actions/runs/52349595231)
+  correcta (205 biblioteca, 58 escena, 89 verificador; hay casos compartidos).
+  Paquete y cuatro planos verificados por descarga pública. **Esperar los
+  [16 apartados manuales](docs/0.9.8-beta.2.md) antes de iniciar beta.3**.
+  Los puntos 12–15 retoman las cuatro pruebas sin realizar de beta.1.1.
 - [0.9.8-beta.1.1 · Smart Placement Fix & Inventory Update](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.1.1)
   publicada como prerelease en `0a9b93f`. [Actions 52216559434](https://github.com/Ignncc/FinterLab/actions/runs/52216559434)
   correcta (193 biblioteca, 58 escena, 89 verificador; hay casos compartidos).
@@ -70,6 +76,7 @@ Rust 2024, mod WASM con cliente y servidor integrado. Archivos en `finterlab/src
 | Vista y controles | `scene.rs` transforma posiciones, giros y reflejos con `Pose`. `gizmo.rs` y `render.rs` comparten la geometría de dibujo y selección. V mueve, R gira. `sections.rs` calcula superficies; `render.rs` agrupa los modelos y los entrega por vista. |
 | Supervivencia | `guide.rs` lee terreno e inventario. `survival.rs` calcula progreso, capas, conflictos, navegación y materiales. `resume.rs` y `resume_data.rs` guardan la guía comprimida por carpeta del mundo y dimensión. Al reanudar se vuelve a observar el mundo. |
 | Colocación asistida | `smart.rs` vincula la mira del juego con la celda adyacente, elige la ranura e intenta un solo uso voluntario. `Guide::scan_priority` relee hasta ocho destinos distintos. J reasignable, `smart_placement` apagada inicialmente. |
+| Orientación | `orientation.rs` usa la paleta ya girada, la cara real y `local_rotation`. `smart_orientation` y `smart_visual` activadas inicialmente bajo Smart. El envío oficial usa cursor central. No cambiar la cámara, fingir otro punto ni forzar estados. [Compatibilidad](docs/0.9.8-beta.2.md#compatibilidad-de-orientación). |
 | Reposición | `inventory.rs` compara ambas ranuras y el cursor en el servidor integrado mediante `finterlab:inventory` v1. `smart_slot`: 1–9, inicialmente 9; 0 desactiva el intercambio. Las lecturas del menú se realizan al final del ciclo de servidor. |
 | Creativo | `bridge.rs` valida y transporta solicitudes por `finterlab:arch` v9. `placement.rs` gestiona comprobación, escritura, entidades, restauración e historial. `progress.rs` valida las tandas y mantiene los contadores y la máscara temporal del cliente. |
 
@@ -86,6 +93,9 @@ Rust 2024, mod WASM con cliente y servidor integrado. Archivos en `finterlab/src
   autorizada es un `swap_inventory_slots` oficial con una ranura de mochila
   y otra de barra. Un intercambio a la vez, comprobaciones antes y después,
   proteger herramientas y componentes y cancelar el uso ante cualquier duda.
+  Revalidar orientación y apoyo durante la reposición. En modo automático
+  bloquear orientaciones incompatibles antes del intercambio. Dejar que
+  Minecraft actualice las conexiones de vecinos.
   No usar cadenas de clics, mover el cursor ni revertir a ciegas.
   Enter fija la guía o cambia de capa en supervivencia y coloca en
   creativo. Conservar Inicio, las reasignaciones y el ratón fuera del gizmo.

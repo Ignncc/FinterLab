@@ -1,4 +1,38 @@
-# FinterLab · continuidad de 0.9.8-beta.1.1
+# FinterLab · continuidad de 0.9.8-beta.2
+
+## Block Orientation Update · 28 de diciembre de 2026
+
+- Rama `beta/0.9.8-smart-building`. Base `97125d1`, resultados de beta.1.1
+  en `9653e36`, integración `fc998cd`, [prerelease pública](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.2)
+  y etiqueta `v0.9.8-beta.2` en `d8a33cd3016c21fe68595a643cbf29d0190fda3a`.
+  [Descarga directa](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.2/finterlab-0.9.8-beta.2.hmod).
+  Se conserva `v0.9.8-beta.1.1` en `0a9b93f`.
+- [Actions 52349595231](https://github.com/Ignncc/FinterLab/actions/runs/52349595231):
+  `build`, `plan-checker`, SDK y `ci/check.py` correctos. 205 pruebas de
+  biblioteca, 58 de escena y 89 del verificador sin fallos (hay casos
+  compartidos). WASM de 17.862.488 bytes. Paquete de 4.380.659 bytes,
+  SHA-256 `26420fb8167f6cbdcd0d05675c422fc6b370df301e91b05c1626622c6afc8d84`.
+  Comprobados 22 archivos Rust, README, permisos, API y hash del módulo.
+  Las notas coinciden con el cuestionario y las cinco descargas públicas
+  coinciden byte a byte con el artefacto de Actions y los cuatro planos.
+- Codespaces: `cargo check --locked`, 205 pruebas de biblioteca con los
+  planos reales y [45 pruebas específicas](wiki.md#reposición-y-verificación-de-beta11).
+  Simulación de 23, 13.824 y 300.000 bloques: 24, 191 y 191 lecturas de guía
+  más una reservada por pulsación. El nuevo ejercicio `FinterLab-orientacion.schem`
+  pasó ocho poses y reimportación (16 bloques, 13 × 2 × 7). Banco de CPU
+  nativa de Actions en creativo: 300.000 bloques, 293 tandas, mediana
+  108,822 µs, p95 118,677 µs y cero reconstrucciones con caché preparada.
+  Falta medir FPS, RAM y VRAM dentro del juego.
+- [Contratos y límites de orientación](wiki.md#orientación-de-beta2):
+  `orientation.rs` evalúa la cara alcanzada, el centro que envía Horizon
+  y la dirección local. Se cancela el uso si la orientación deja de ser
+  compatible durante una reposición. No se puede garantizar que el servidor
+  vea la misma mirada. El progreso depende de la relectura. Atajos, protocolo
+  de inventario, motor de renderizado, gizmo y anillos sin cambios.
+- **Detener aquí.** Esperar los [16 apartados de beta.2](docs/0.9.8-beta.2.md)
+  antes de empezar beta.3. Las pruebas de faltantes, consumo exacto, rechazos
+  y reconexión siguen pendientes en Minecraft (puntos 12 a 15).
+  [Reanudar](#reanudar) · [Publicar](#publicar-una-beta) · [Roadmap](ROADMAP.md).
 
 ## Smart Placement Fix & Inventory · 28 de diciembre de 2026
 
@@ -301,17 +335,17 @@ git fetch origin --tags
 git branch -vv
 git log -5 --oneline --decorate
 git rev-list --left-right --count HEAD...origin/beta/0.9.8-smart-building
-git diff --stat v0.9.8-beta.1.1..HEAD
-gh run view 52216559434
-gh release view v0.9.8-beta.1.1
+git diff --stat v0.9.8-beta.2..HEAD
+gh run view 52349595231
+gh release view v0.9.8-beta.2
 ```
 
 En la rama activa, `0 0` indica que ambos extremos coinciden. Para recuperar
-el mod y los tres `.schem` de prueba en un directorio nuevo:
+el mod y los cuatro `.schem` de prueba en un directorio nuevo:
 
 ```sh
 dest=$(mktemp -d)
-gh release download v0.9.8-beta.1.1 --repo Ignncc/FinterLab --dir "$dest"
+gh release download v0.9.8-beta.2 --repo Ignncc/FinterLab --dir "$dest"
 sha256sum "$dest"/*
 ```
 
