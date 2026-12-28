@@ -19,14 +19,23 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 
 ### Smart Building · 28 de diciembre de 2026
 
+- [0.9.8-beta.1.1 · Smart Placement Fix & Inventory Update](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.1.1)
+  publicada como prerelease en `0a9b93f`. [Actions 52216559434](https://github.com/Ignncc/FinterLab/actions/runs/52216559434)
+  correcta (193 biblioteca, 58 escena, 89 verificador; hay casos compartidos).
+  `.hmod` y tres planos verificados por descarga pública. **Esperar los
+  [14 resultados manuales](docs/0.9.8-beta.1.1.md) antes de iniciar beta.2**.
+  J sustituye a K por conflicto con shaders. Conservar reasignaciones y F8
+  independiente. Validar consumo, cursor, rechazos y salida del mundo.
+- El usuario comunicó para beta.1: 10 correctas, 1 fallo de activación,
+  7 sin realizar y 2 omitidas. En capturas de 3.537 bloques se observaron
+  48–67 FPS. Smart Placement sigue pendiente de validación completa.
 - [0.9.8-beta.1 · Smart Placement](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.1)
   publicada como prerelease en `2bcf018`. [Actions 52210988143](https://github.com/Ignncc/FinterLab/actions/runs/52210988143)
   correcta: 185 pruebas de biblioteca, 58 de escena y 89 del verificador
   (con solapamiento). Descargas públicas del `.hmod` y tres planos verificadas.
   Base `ccd9868` de `beta/0.9.7-rendering`;
   0.9.7 sigue en beta.2 sin estable. Se preservan la rama y sus etiquetas.
-- **Detenerse tras beta.1.** Esperar los [12 resultados del usuario](docs/0.9.8-beta.1.md)
-  antes de iniciar orientación (beta.2). Ver [contratos del SDK](wiki.md#colocación-asistida),
+- Ver [contratos del SDK](wiki.md#colocación-asistida),
   [orden de las betas](ROADMAP.md) y [registro](DEVELOPMENT_STATUS.md).
   Cada beta requiere pruebas, prerelease con `.hmod`, cuestionario en Markdown
   y resultados antes de seguir. Ninguna estable está autorizada.
@@ -59,7 +68,8 @@ Rust 2024, mod WASM con cliente y servidor integrado. Archivos en `finterlab/src
 | Planos | `format.rs` lee NBT acotado: Litematica multirregión, Sponge v1–3 y Alpha parcial; exporta Sponge v3. `clipboard.rs` captura selecciones y resuelve estados. `blueprint.rs` conserva paleta portátil, celdas en orden X, Z, Y, avisos, entidades y datos admitidos. |
 | Vista y controles | `scene.rs` transforma posiciones, giros y reflejos con `Pose`. `gizmo.rs` y `render.rs` comparten la geometría de dibujo y selección. V mueve, R gira. `sections.rs` calcula superficies; `render.rs` agrupa los modelos y los entrega por vista. |
 | Supervivencia | `guide.rs` lee terreno e inventario. `survival.rs` calcula progreso, capas, conflictos, navegación y materiales. `resume.rs` y `resume_data.rs` guardan la guía comprimida por carpeta del mundo y dimensión. Al reanudar se vuelve a observar el mundo. |
-| Colocación asistida | `smart.rs` vincula la mira del juego con la celda adyacente, elige la ranura e intenta un solo uso voluntario. `Guide::scan_priority` relee el destino. K reasignable, preferencia `smart_placement` apagada inicialmente. |
+| Colocación asistida | `smart.rs` vincula la mira del juego con la celda adyacente, elige la ranura e intenta un solo uso voluntario. `Guide::scan_priority` relee hasta ocho destinos distintos. J reasignable, `smart_placement` apagada inicialmente. |
+| Reposición | `inventory.rs` compara ambas ranuras y el cursor en el servidor integrado mediante `finterlab:inventory` v1. `smart_slot`: 1–9, inicialmente 9; 0 desactiva el intercambio. Las lecturas del menú se realizan al final del ciclo de servidor. |
 | Creativo | `bridge.rs` valida y transporta solicitudes por `finterlab:arch` v9. `placement.rs` gestiona comprobación, escritura, entidades, restauración e historial. `progress.rs` valida las tandas y mantiene los contadores y la máscara temporal del cliente. |
 
 ## Sistemas que deben preservarse
@@ -71,7 +81,11 @@ Rust 2024, mod WASM con cliente y servidor integrado. Archivos en `finterlab/src
   bloques por ciclo contando la comprobación al pulsar). La asistencia opcional
   solo usa la interacción oficial en guía local fijada. Conservar alcance,
   cara real, reglas del servidor y una pulsación por intento. Nunca contar como
-  éxito un envío encolado, reintentar automáticamente ni intercambiar pilas.
+  éxito un envío encolado ni reintentar automáticamente. La única reposición
+  autorizada es un `swap_inventory_slots` oficial con una ranura de mochila
+  y otra de barra. Un intercambio a la vez, comprobaciones antes y después,
+  proteger herramientas y componentes y cancelar el uso ante cualquier duda.
+  No usar cadenas de clics, mover el cursor ni revertir a ciegas.
   Enter fija la guía o cambia de capa en supervivencia y coloca en
   creativo. Conservar Inicio, las reasignaciones y el ratón fuera del gizmo.
 - **Compatibilidad:** una celda cero puede ser aire, una omisión o un hueco
@@ -106,7 +120,7 @@ Rust 2024, mod WASM con cliente y servidor integrado. Archivos en `finterlab/src
   única capacidad `registries`. Contrastar `finterlab/Cargo.toml`,
   `finterlab/horizon-mod.toml`, `HORIZON` del workflow y `ci/check.py`.
   No introducir código nativo, llamadas internas, ejecución de comandos del
-  juego, escritura de inventario ni control forzado de cámara o ratón.
+  juego, escritura directa de inventario ni control forzado de cámara o ratón.
 - Hay **16.384 instancias compartidas por vista**. Al agotarlas puede faltar
   geometría; conservar el plano completo para colocar y exportar. Una máscara
   no nula afecta a la ruta de instanciación; el motor ordena transparencias.

@@ -1,6 +1,41 @@
-# FinterLab · continuidad de 0.9.8-beta.1
+# FinterLab · continuidad de 0.9.8-beta.1.1
 
-## Smart Placement · 28 de diciembre de 2026
+## Smart Placement Fix & Inventory · 28 de diciembre de 2026
+
+- Rama `beta/0.9.8-smart-building`. Base `5286793`, integración `4566120`,
+  [prerelease pública](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.1.1)
+  en `0a9b93f985b91cf8b24b774aa1118428fe7f7755`. [Descarga directa](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.1.1/finterlab-0.9.8-beta.1.1.hmod).
+  Se conserva `v0.9.8-beta.1` en `2bcf018`.
+- [Actions 52216559434](https://github.com/Ignncc/FinterLab/actions/runs/52216559434):
+  `build` y `plan-checker` correctos, SDK y `ci/check.py` aprobados. Pasaron
+  193 pruebas de biblioteca, 58 de escena y 89 del verificador (con casos
+  compartidos). WASM 17.845.518 bytes, `.hmod` 4.365.320 bytes. SHA-256
+  `6a8152d4de714a6009eddfb561fd9fdb5b9362a4ac8543014b506a936086610b`.
+  Verificados los 21 fuentes Rust, llamadas de intercambio y lecturas del
+  menú, README, permisos y notas. Los cuatro adjuntos descargados sin
+  autenticación coinciden byte a byte con Actions y los planos probados.
+- Codespaces: `cargo check --locked` y 45 pruebas específicas correctas
+  ([comando y fuentes del SDK](wiki.md#colocación-asistida)). Simulación
+  con los `.schem` de 23, 13.824 y 300.000 bloques: 24, 191 y 191 lecturas
+  más una reservada. Ocho destinos simultáneos en volumen sintético de
+  300.000 sin superar 192 consultas. Banco CPU de creativo de Actions:
+  293 tandas, mediana 108,423 µs, p95 121,854 µs y cero reconstrucciones
+  con caché preparada. No se midieron FPS ni memoria del juego.
+- J evita la asignación predeterminada K de los shaders de Horizon Extras.
+  Las preferencias guardadas se respetan. El botón directo en F8 y el de
+  Ajustes Smart comparten estado con el atajo. Se simuló la activación con
+  conflicto; no se ha reproducido el caso en un cliente real.
+- La reposición se limita a un clic SWAP entre mochila y barra. Ranura
+  inicial 9; 0 conserva el modo manual. Servidor de solo lectura para esta
+  función, con dos verificaciones por intercambio. Si el resultado queda
+  incierto, se bloquea la asistencia hasta volver al mundo. El intercambio
+  puede haberse aplicado aunque se cancele la colocación.
+- **Detener aquí.** Esperar los [14 resultados de beta.1.1](docs/0.9.8-beta.1.1.md).
+  Validar en Minecraft la interacción, la conservación de pilas y cursor, la
+  confirmación real, las desconexiones y el rendimiento. No iniciar beta.2.
+  [Reanudar](#reanudar) · [Publicar](#publicar-una-beta) · [Roadmap](ROADMAP.md).
+
+## Smart Placement · 0.9.8-beta.1 · 28 de diciembre de 2026
 
 - **[Prerelease pública](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.1)**
   · [Descarga directa](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.1/finterlab-0.9.8-beta.1.hmod).
@@ -34,9 +69,14 @@
   una reservada para la pulsación, una sola celda cambiada. Sin ejecución
   del cliente de Minecraft. No se modificaron el renderer, el gizmo ni el
   canal de edición en creativo.
-- **Siguiente paso:** esperar las [12 respuestas manuales de 0.9.8-beta.1](docs/0.9.8-beta.1.md).
-  Priorizar sincronización de ranura y consumo, pulsación mantenida, rechazos,
-  estado al cambiar de capa y rendimiento. No iniciar beta.2 sin resultados.
+- **Informe manual recibido para beta.1:** 10 correctas, 1 fallo (activación
+  por K y F8), 7 sin realizar y 2 omitidas. Se conserva el recuento comunicado
+  sin asignarlo a los 12 puntos del cuestionario publicado. Se comprobaron
+  orientación incorrecta, progreso, capas, movimiento, rotación, persistencia,
+  importación, gizmo y anillos. Según el usuario, la grabación mostró un
+  conflicto con K, activación posterior, mensajes de espera y verificación,
+  avisos frecuentes de traslado a la barra y 48–67 FPS en capturas de un
+  plano de 3.537 bloques. Validación parcial de Smart Placement.
   [Roadmap](ROADMAP.md) · [Preparación](#reanudar) · [Publicación](#publicar-una-beta).
 
 ## Base anterior · 0.9.7-beta.2
@@ -253,9 +293,9 @@ git fetch origin --tags
 git branch -vv
 git log -5 --oneline --decorate
 git rev-list --left-right --count HEAD...origin/beta/0.9.8-smart-building
-git diff --stat v0.9.8-beta.1..HEAD
-gh run view 52210988143
-gh release view v0.9.8-beta.1
+git diff --stat v0.9.8-beta.1.1..HEAD
+gh run view 52216559434
+gh release view v0.9.8-beta.1.1
 ```
 
 En la rama activa, `0 0` indica que ambos extremos coinciden. Para recuperar
@@ -263,7 +303,7 @@ el mod y los tres `.schem` de prueba en un directorio nuevo:
 
 ```sh
 dest=$(mktemp -d)
-gh release download v0.9.8-beta.1 --repo Ignncc/FinterLab --dir "$dest"
+gh release download v0.9.8-beta.1.1 --repo Ignncc/FinterLab --dir "$dest"
 sha256sum "$dest"/*
 ```
 
