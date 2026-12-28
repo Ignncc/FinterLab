@@ -2,9 +2,12 @@
 use crate::{FinterLab, Language, blueprint, guide, inventory::Pair, scene::Pos, survival::{Guide, Mark, prop}};
 use mod_api::{ClientHost, CrosshairTarget, GameMode, HostBlockStates, InteractionAttempt};
 use std::sync::Arc;
+use crate::orientation::{Look,Rule};
 
 pub const KEY:&str="smart_placement";
 pub const SLOT:&str="smart_slot";
+pub const AUTO:&str="smart_orientation";
+pub const VISUAL:&str="smart_visual";
 const WAIT:u8=40;
 const LIMIT:usize=8;
 
@@ -13,6 +16,8 @@ struct Hit { support:Pos, face:u8, at:Pos }
 
 struct Exchange {
     pair:Pair, hit:Hit, index:usize, selected:u8, ticket:i64,
+    rule:Rule,
+    slab_support:Option<mod_api::BlockKey>,
     after:bool, answer:Option<bool>, left:u8, cancelled:bool,
 }
 
@@ -20,6 +25,9 @@ struct Exchange {
 enum Step { Wait, Swap, Use, VerifyOnly, Stop }
 
 impl Exchange {
+    fn aligned(&self,current:Option<Hit>,previous:Look,now:Look)->bool{
+        current==Some(self.hit) && self.rule.allows(self.hit.face,previous,now)
+    }
     fn receive(&mut self,ticket:i64,after:bool,ok:bool){
         if self.ticket==ticket && self.after==after && self.answer.is_none(){self.answer=Some(ok);}
     }
@@ -45,6 +53,10 @@ impl Exchange {
 #[derive(Default)]
 pub struct Assist {
     pub enabled:bool,
+    pub auto:bool,
+    pub visual:bool,
+    look:Look,
+    cue:Option<Cue>,
     pub slot:u8,
     pub spent:u8,
     claimed:bool,
@@ -53,6 +65,10 @@ pub struct Assist {
     exchange:Option<Exchange>,
     ticket:i64,
     uncertain:bool,
+}
+
+struct Cue {
+    index:usize, face:u8, ready:bool, lang:Language, text:Arc<str>,
 }
 
 impl Assist {
@@ -67,6 +83,8 @@ impl Assist {
     pub fn reset(&mut self) {
         self.pending.clear();
         self.message=None;
+        self.cue=None;
+        self.look=Look::default();
         self.claimed=false;
         if let Some(op)=self.exchange.take(){self.uncertain|=op.after;}
     }
@@ -77,6 +95,7 @@ impl Assist {
     }
     pub fn changed_layer(&mut self){
         self.message=None;
+        self.cue=None;
         if let Some(op)=&mut self.exchange{op.cancelled=true;}
     }
     pub fn answer(&mut self,ticket:i64,after:bool,ok:bool){
@@ -89,13 +108,16 @@ impl Assist {
         self.exchange.is_some() || self.pending.len()>=LIMIT || self.spent>=LIMIT as u8 ||
             self.pending.iter().any(|p|p.0==i)
     }
-    pub fn notice(&self)->Option<Arc<str>>{self.message.as_ref().map(|v|v.0.clone())}
+    pub fn notice(&self)->Option<Arc<str>>{
+        self.message.as_ref().map(|v|v.0.clone()).or_else(||self.cue.as_ref().map(|c|c.text.clone()))
+    }
     fn show(&mut self,[x,y,z]:Pos,text:&str) {
         self.message=Some((format!("{text} · {x} {y} {z}").into(),24,[x,y,z]));
     }
     fn queued(&mut self,index:usize) {
         self.pending.push((index,WAIT));
         self.message=None;
+        self.cue=None;
     }
     // send_use_item_on does not predict a placement. Only the ordinary guide
     // scan of the synchronized level can update counts or retire geometry.
@@ -150,7 +172,7 @@ fn locate(selected:u8,mut matches:impl FnMut(usize)->bool)->Material {
     }
 }
 
-fn aim(host:&dyn ClientHost)->Option<Hit>{
+fn aim(host:&dyn ClientHost)->Option<(Hit,mod_api::BlockKey)>{
     if !host.playing() || !host.window_focused() || !host.mouse_grabbed() || host.mod_screen().is_some()
         || guide::mode(host)!=Some(GameMode::Survival)
         || !host.client_session().client_server()?.integrated_local {return None;}
@@ -158,7 +180,7 @@ fn aim(host:&dyn ClientHost)->Option<Hit>{
     let support=[pos.x,pos.y,pos.z];
     let (at,face)=adjacent(support,hit)?;
     if host.block_states().replaceable(state)? || host.block_states().has_block_entity(state)? {return None;}
-    Some(Hit{support,face,at})
+    Some((Hit{support,face,at},state.block()))
 }
 
 fn empty(host:&dyn ClientHost,at:Pos)->bool{
@@ -166,10 +188,19 @@ fn empty(host:&dyn ClientHost,at:Pos)->bool{
         .and_then(|l|l.block_state(host,at)).and_then(|s|host.block_states().is_air(s))==Some(true)
 }
 
-fn prepare(host:&dyn ClientHost,expected:&str,refill:u8,lang:Language)->Result<(u8,u8,Option<Pair>),String> {
+fn missing(lang:Language,item:impl std::fmt::Display)->String {
+    format!("{} · {item}",lang.text("Falta","Missing"))
+}
+
+fn prepare(host:&dyn ClientHost,expected:&str,rule:Rule,support:mod_api::BlockKey,refill:u8,lang:Language)
+    ->Result<(u8,u8,Option<Pair>),String> {
     let manual=lang.text("Usa colocación manual para este bloque","Place this block manually");
     if prop(expected,"half")==Some("upper") || prop(expected,"part")==Some("head") {return Err(manual.into());}
     let block=host.block_state_id(expected).ok_or(manual)?.block();
+    // A matching slab can merge into the support, leaving the target empty.
+    if matches!(rule,Rule::Slab(_)) && block==support {
+        return Err(lang.text("Usa otro apoyo","Use another support").into());
+    }
     let item=host.block_item(block).ok_or(manual)?;
     // Exclude ambiguous mappings (wall variants), fluids and non-block items.
     if host.item_block(item)!=Some(block) {return Err(manual.into());}
@@ -177,6 +208,8 @@ fn prepare(host:&dyn ClientHost,expected:&str,refill:u8,lang:Language)->Result<(
     let selected=host.local_selected_slot().filter(|s|*s<9).ok_or(unavailable)?;
     let slots=host.local_inventory().filter(|v|v.len()==36).ok_or(unavailable)?;
     match locate(selected,|i|slots[i].as_ref().is_some_and(|s|s.count()>0 && s.item()==item)) {
+        Material::Bar(slot) if rule!=Rule::Plain && slots[slot as usize].as_ref().is_some_and(|s|s.components().is_some())=>
+            Err(manual.into()),
         Material::Bar(slot)=>Ok((selected,slot,None)),
         Material::Pack(pack) if refill>0=>{
             let pair=Pair::plan(host,&slots,pack,refill-1).ok_or_else(||format!("{} {refill} · {}",
@@ -184,7 +217,7 @@ fn prepare(host:&dyn ClientHost,expected:&str,refill:u8,lang:Language)->Result<(
             Ok((selected,refill-1,Some(pair)))
         }
         Material::Pack(_)=>Err(format!("{} · {}",lang.text("Pasa a la barra","Move to hotbar"),item.id(host))),
-        Material::Missing=>Err(format!("{} · {}",lang.text("Falta","Missing"),item.id(host))),
+        Material::Missing=>Err(missing(lang,item.id(host))),
     }
 }
 
@@ -203,14 +236,56 @@ fn use_once(host:&mut dyn ClientHost,hit:Hit,selected:u8,slot:u8,lang:Language)-
 impl FinterLab {
     pub fn read_smart(&self,host:&dyn ClientHost)->bool {
         let enabled=host.setting_bool(KEY).unwrap_or(false);
+        let auto=host.setting_bool(AUTO).unwrap_or(true);
+        let visual=host.setting_bool(VISUAL).unwrap_or(true);
         let slot=host.setting_f64(SLOT).filter(|v|v.is_finite() && (0.0..=9.0).contains(v))
             .map_or(0,|v|v.round() as u8);
         let mut st=self.state();
-        if st.smart.slot!=slot {st.smart.changed_layer();}
+        if st.smart.slot!=slot || st.smart.auto!=auto {st.smart.changed_layer();}
+        st.smart.auto=auto;
+        st.smart.visual=visual;
+        if !visual {st.smart.cue=None;}
         st.smart.slot=slot;
         st.smart.enabled=enabled;
         if !enabled {st.smart.reset();}
         enabled
+    }
+
+    // Sample the player, never the F5 camera. Keep the previous completed
+    // tick for the direction guard. No block reads or palette-wide searches.
+    pub fn tick_orientation(&self,host:&dyn ClientHost) {
+        let visual={
+            let mut st=self.state();
+            if !st.smart.enabled || !st.survival || st.guide.is_none() || !st.keys.armed {
+                st.smart.cue=None;
+                st.smart.look=Look::default();
+                return;
+            }
+            st.smart.visual
+        };
+        let now=Look::read(host.local_rotation());
+        let target=if visual {aim(host)}else{None};
+        let mut st=self.state();
+        let previous=std::mem::replace(&mut st.smart.look,now);
+        let lang=st.lang;
+        let Some((hit,(index,name)))=target.and_then(|(h,_)|Some((h,cell(st.guide.as_ref()?,h.at)?))) else {
+            st.smart.cue=None;
+            return;
+        };
+        let rule=Rule::read(name);
+        if rule==Rule::Plain || st.smart.pending.iter().any(|p|p.0==index) {
+            st.smart.cue=None;
+            return;
+        }
+        let face=hit.face;
+        let ready=st.smart.auto && rule.allows(face,previous,now);
+        if st.smart.cue.as_ref().is_some_and(|c|(c.index,c.face,c.ready,c.lang)==(index,face,ready,lang)){return;}
+        let prefix=if !st.smart.auto {lang.text("A mano · ","Manual · ")}
+            else if ready {lang.text("Orientación OK · ","Orientation OK · ")}else{""};
+        let hint=if st.smart.auto {rule.hint(name,face,lang)}else{crate::survival::orientation(name,lang)};
+        let [x,y,z]=hit.at;
+        let text=format!("{prefix}{hint} · {x} {y} {z}").into();
+        st.smart.cue=Some(Cue{index,face,ready,lang,text});
     }
     pub fn toggle_smart(&self,host:&mut dyn ClientHost)->Result<bool,String>{
         let enable=!self.state().smart.enabled;
@@ -230,12 +305,12 @@ impl FinterLab {
             let armed=st.keys.armed;
             if let Some(cancel)=st.smart.intercept(attempt,armed){return cancel;}
         }
-        let Some(hit)=aim(host) else{
+        let Some((hit,support))=aim(host) else{
             if let Some(op)=&mut self.state().smart.exchange {op.cancelled=true;}
             return false;
         };
         let at=hit.at;
-        let (index,expected,serial,lang,refill)={
+        let (index,expected,serial,lang,refill,rule,previous)={
             let mut st=self.state();
             if let Some(op)=&mut st.smart.exchange && op.hit!=hit {
                 // No click has been sent during preflight, so a newer aim can
@@ -255,13 +330,24 @@ impl FinterLab {
                 st.smart.show(at,lang.text("Confirmación pendiente","Confirmation pending"));
                 return true;
             }
+            let rule=Rule::read(name);
+            // With auto off, leave directional blocks to the player's
+            // original click and hand. Plain blocks retain Smart Inventory.
+            if rule!=Rule::Plain && !st.smart.auto {return false;}
             let name=name.to_owned();
             st.smart.spent+=1;
             st.smart.claimed=true;
-            (i,name,st.serial,st.lang,st.smart.slot)
+            (i,name,st.serial,st.lang,st.smart.slot,rule,st.smart.look)
         };
+        if rule!=Rule::Plain && !rule.allows(hit.face,previous,Look::read(host.local_rotation())) {
+            let mut st=self.state();
+            if !st.smart.visual {
+                st.smart.show(at,lang.text("Orientación incompatible","Incompatible orientation"));
+            }
+            return true;
+        }
         if !empty(host,at) {return true;}
-        let result=match prepare(host,&expected,refill,lang) {
+        let result=match prepare(host,&expected,rule,support,refill,lang) {
             Err(reason)=>Err(reason),
             Ok((selected,slot,None))=>use_once(host,hit,selected,slot,lang),
             Ok((selected,_,Some(pair)))=>{
@@ -273,7 +359,8 @@ impl FinterLab {
                 if pair.ask(host,ticket,false){
                     let mut st=self.state();
                     if st.serial==serial && st.smart.enabled {
-                        st.smart.exchange=Some(Exchange{pair,hit,index,selected,ticket,after:false,
+                        let slab_support=matches!(rule,Rule::Slab(_)).then_some(support);
+                        st.smart.exchange=Some(Exchange{pair,hit,index,selected,ticket,rule,slab_support,after:false,
                             answer:None,left:WAIT,cancelled:false});
                         st.smart.show(at,lang.text("Comprobando inventario","Checking inventory"));
                     }
@@ -301,15 +388,21 @@ impl FinterLab {
         let current=if armed {aim(host)}else{None};
         let Some(mut op)=operation else {
             let mut st=self.state();
-            if st.smart.message.as_ref().is_some_and(|m|Some(m.2)!=current.map(|h|h.at) ||
+            if st.smart.message.as_ref().is_some_and(|m|Some(m.2)!=current.map(|(h,_)|h.at) ||
                 st.guide.as_ref().and_then(|g|cell(g,m.2)).is_none()){
                 st.smart.message=None;
             }
             return;
         };
         let at=op.hit.at;
-        let aimed=current==Some(op.hit) && host.local_selected_slot()==Some(op.selected)
-            && self.state().guide.as_ref().and_then(|g|cell(g,at)).is_some_and(|(i,_)|i==op.index);
+        let now=Look::read(host.local_rotation());
+        let same={
+            let st=self.state();
+            let target=st.guide.as_ref().and_then(|g|cell(g,at));
+            target.is_some_and(|(i,_)|i==op.index) && op.aligned(current.map(|c|c.0),st.smart.look,now)
+        };
+        let aimed=same && current.is_some_and(|(_,block)|op.slab_support.is_none_or(|b|b==block))
+            && host.local_selected_slot()==Some(op.selected);
         if !aimed {self.state().smart.message=None;}
         let step=op.step(aimed);
         if step==Step::Wait {self.state().smart.exchange=Some(op);return;}
@@ -362,7 +455,7 @@ mod tests {
 
     fn exchange()->Exchange{
         Exchange{pair:Pair::example(),hit:Hit{at:[0,1,0],support:[0;3],face:1},
-            index:0,selected:1,ticket:7,after:false,answer:None,left:WAIT,cancelled:false}
+            index:0,selected:1,ticket:7,rule:Rule::Plain,slab_support:None,after:false,answer:None,left:WAIT,cancelled:false}
     }
 
     #[derive(Default)]
@@ -408,6 +501,95 @@ mod tests {
         host.blocked=true;
         assert!(use_once(&mut host,op.hit,8,8,lang).is_err());
         assert_eq!(host.slots,[0,63]);
+    }
+
+    #[test]
+    fn redirected_or_cancelled_refills_never_spend_a_block_or_replay_on_reconnect(){
+        let mut host=SimulatedClient{slots:[64,0],..Default::default()};
+        let south=Look::read(Some([0.,15.]));
+        let west=Look::read(Some([90.,15.]));
+        let mut op=exchange();
+        op.rule=Rule::read("minecraft:oak_stairs[half=bottom,facing=south]");
+        assert!(!op.aligned(None,south,south));
+        assert!(!op.aligned(Some(Hit{at:[1,1,0],..op.hit}),south,south));
+        op.receive(7,false,true);
+        assert_eq!(op.step(op.aligned(Some(op.hit),south,west)),Step::Stop);
+        assert_eq!(host.slots,[64,0]);
+        let mut op=Exchange{rule:op.rule,..exchange()};
+        op.receive(7,false,true);
+        assert_eq!(op.step(op.aligned(Some(op.hit),south,south)),Step::Swap);
+        assert!(op.pair.swap(&mut host));
+        op.submitted();
+        assert_eq!(op.step(op.aligned(Some(op.hit),south,west)),Step::Wait);
+        op.receive(7,true,true);
+        assert_eq!(op.step(op.aligned(Some(op.hit),south,south)),Step::VerifyOnly);
+        let mut a=Assist{exchange:Some(op),enabled:true,slot:9,..Default::default()};
+        a.disconnected();
+        a.answer(7,true,true);
+        assert!(a.exchange.is_none() && a.enabled && a.slot==9);
+        assert_eq!(host.slots,[0,64]);
+    }
+
+    #[test]
+    fn layer_switch_cancels_the_use_even_after_a_successful_swap(){
+        let mut op=exchange();
+        op.submitted();
+        let mut a=Assist{exchange:Some(op),..Default::default()};
+        a.show([0;3],"Old target");
+        a.changed_layer();
+        a.answer(7,true,true);
+        assert!(a.notice().is_none());
+        assert_eq!(a.exchange.as_mut().unwrap().step(true),Step::VerifyOnly);
+    }
+
+    #[test]
+    fn missing_material_notice_is_localized_and_clears_on_next_press(){
+        assert_eq!(locate(4,|_|false),Material::Missing);
+        for (lang,word) in [(Language::English,"Missing"),(Language::Spanish,"Falta")] {
+            let mut a=Assist{enabled:true,..Default::default()};
+            a.show([-1,65,2],&missing(lang,"minecraft:oak_log"));
+            assert_eq!(&*a.notice().unwrap(),format!("{word} · minecraft:oak_log · -1 65 2"));
+            assert_eq!(a.intercept(InteractionAttempt::Press,true),None);
+            assert!(a.notice().is_none() && a.exchange.is_none() && a.pending.is_empty());
+        }
+    }
+
+    #[test]
+    fn refill_consumption_and_progress_depend_on_separate_confirmations(){
+        let mut host=SimulatedClient{slots:[64,0],..Default::default()};
+        let mut op=exchange();
+        let name="minecraft:oak_log[axis=y]";
+        op.rule=Rule::read(name);
+        let mut a=Assist{enabled:true,..Default::default()};
+        let clip=Blueprint::new([1;3],vec![name.into()],vec![1]).unwrap();
+        let mut g=Guide::new(Arc::new(clip),op.hit.at,(-64,384)).unwrap();
+        let aimed=op.aligned(Some(op.hit),Look::default(),Look::default());
+        op.receive(7,false,true);
+        assert_eq!(op.step(aimed),Step::Swap);
+        assert!(op.pair.swap(&mut host));
+        op.submitted();
+        op.receive(7,true,true);
+        assert_eq!(op.step(aimed),Step::Use);
+        // Simulate an enqueued but refused use: no authoritative change.
+        a.queued(0);
+        for _ in 0..WAIT {
+            assert!(a.busy(0));
+            g.scan(|_,_|Mark::Missing);
+            a.tick(&g);
+            assert_eq!((g.total.done,host.slots),(0,[0,64]));
+        }
+        assert!(!a.busy(0));
+        assert_eq!(a.intercept(InteractionAttempt::Press,true),None);
+        a.claimed=true;
+        use_once(&mut host,op.hit,0,8,Language::English).unwrap();
+        a.queued(0);
+        assert_eq!(a.intercept(InteractionAttempt::Held,true),Some(true));
+        assert!(a.busy(0));
+        assert_eq!((g.total.done,host.slots),(0,[0,63]));
+        g.scan(|_,s|compare(s,name));
+        a.tick(&g);
+        assert_eq!((g.total.done,host.slots),(1,[0,63]));
+        assert!(a.pending.is_empty());
     }
 
     #[test]

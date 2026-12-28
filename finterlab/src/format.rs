@@ -1086,6 +1086,9 @@ mod tests {
         assert_eq!(c.count,1);
         assert_eq!(c.data[21],1);
         assert_eq!(c.palette,["minecraft:oak_log[axis=x]"]);
+        let sponge=decode(&encode(&c,5023).unwrap(),false).unwrap();
+        assert!(sponge.same_blocks(&c));
+        assert_eq!(sponge.palette,["minecraft:oak_log[axis=x]"]);
     }
     fn lite_part(pos:[i32;3],size:[i32;3],names:&[&str],indices:&[u64])->Fields{
         fn xyz_tag(p:[i32;3])->Tag {

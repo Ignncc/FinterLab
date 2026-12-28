@@ -27,12 +27,12 @@ with zipfile.ZipFile(package) as archive:
     entries = [e["id"] for e in uses["entries"]]
     for token in ["LevelRef::set_block", "LevelRef::height", "is_singleplayer_owner", "draw_model_instances", "WorldDrawContext::lines", "WorldDrawContext::quads",
                   "RenderAssets::model", "DrawContext::item_stack", "mouse_button_pre", "submit_custom_geometry", "screen_render_post", "mod_screen_open", "open_folder", "draw_scene", "ConfigFiles::list", "input_key", "screen_key_pressed_pre", "mod_key",
-                  "hook:interaction_key_mapping_triggered", "::crosshair_target", "::local_inventory",
+                  "hook:interaction_key_mapping_triggered", "::crosshair_target", "::local_inventory", "::local_rotation",
                   "::block_item", "::item_block", "::select_hotbar_slot", "::send_use_item_on",
                   "::swap_inventory_slots", "MenuRef::carried", "MenuRef::slot", "PlayerRef::container_menu"]:
         assert any(token.lower() in e.lower() for e in entries), token
     for forbidden in ["::set_inventory_slot", "::set_carried", "::set_slot", "::set_targeting", "::send_command", "::execute_command",
-                      "::set_local_rotation", "::set_mouse_grabbed", "::send_chat"]:
+                      "::set_local_rotation", "::set_mouse_grabbed", "::send_chat", "::use_item_on_block", "::place_block"]:
         assert not any(forbidden in e for e in entries), forbidden
     for path in root.glob("src/*.rs"):
         assert archive.read("src/"+path.name) == path.read_bytes()

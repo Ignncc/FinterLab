@@ -108,7 +108,7 @@ impl Sample {
 
 #[derive(Debug,Copy,Clone,PartialEq,Eq)]
 pub enum Click {
-    SmartBuilding, ToggleSmart, SmartSlot(i32),
+    SmartBuilding, ToggleSmart, SmartSlot(i32), ToggleOrientation, ToggleVisual,
     Graphics, RenderMode, Faces, Frustum, Strength(i32), GizmoSize(i32),
     Guide, Layer(i32), Navigate(i32), Materials, MatScope(bool), MatPrev, MatNext, MatSearch, MatMissing,
     Close, Files, Active, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
@@ -130,6 +130,8 @@ pub struct Panel {
     pub smart_page:bool,
     pub smart:bool,
     pub smart_slot:u8,
+    pub auto:bool,
+    pub visual:bool,
     pub smart_key:Option<String>,
     pub rendering:crate::render::Settings,
     pub survival:bool,
@@ -362,6 +364,8 @@ impl FinterLab {
             ui.rendering=state.rendering;
             ui.smart=state.smart.enabled;
             ui.smart_slot=state.smart.slot;
+            ui.auto=state.smart.auto;
+            ui.visual=state.smart.visual;
             if let Some(mode)=state.mode {
                 ui.rendering.solid=state.rendering.solid_for(mode,state.guide.is_some());
             }
@@ -411,6 +415,19 @@ impl FinterLab {
                 ui.smart=self.toggle_smart(host)?;
                 ui.notice=Some((if ui.smart {ui.lang.text("Colocación asistida activada","Smart Placement on")}
                     else {ui.lang.text("Colocación asistida desactivada","Smart Placement off")}.into(),false));
+            }
+            ToggleOrientation|ToggleVisual if ui.smart_page && ui.survival=>{
+                let orientation=button==ToggleOrientation;
+                let (key,value)=if orientation {(crate::smart::AUTO,!ui.auto)}else{(crate::smart::VISUAL,!ui.visual)};
+                host.set_setting(ID,key,if value {"true"}else{"false"});
+                self.read_smart(host);
+                let st=self.state();
+                ui.auto=st.smart.auto;
+                ui.visual=st.smart.visual;
+                if (if orientation {ui.auto}else{ui.visual})!=value {
+                    return Err(ui.lang.text("No se pudo guardar el ajuste.","Could not save setting.").into());
+                }
+                ui.notice=None;
             }
             SmartSlot(delta) if ui.smart_page && ui.survival=>{
                 let slot=(i32::from(self.state().smart.slot)+delta).clamp(0,9) as u8;
@@ -584,6 +601,8 @@ mod tests {
     struct Prefs {
         enabled:std::cell::Cell<bool>,
         slot:std::cell::Cell<u8>,
+        auto:std::cell::Cell<Option<bool>>,
+        visual:std::cell::Cell<Option<bool>>,
         refuse:bool,
     }
     impl mod_api::Host for Prefs {}
@@ -597,17 +616,48 @@ mod tests {
             match key {
                 "smart_placement"=>self.enabled.set(value.parse().unwrap()),
                 "smart_slot"=>self.slot.set(value.parse().unwrap()),
+                "smart_orientation"=>self.auto.set(Some(value.parse().unwrap())),
+                "smart_visual"=>self.visual.set(Some(value.parse().unwrap())),
                 _=>panic!("unexpected preference"),
             }
         }
     }
     impl mod_api::prelude::ConfigClientHost for Prefs {
         fn setting_bool(&self,key:&str)->Option<bool>{
-            (key=="smart_placement").then(||self.enabled.get())
+            match key {
+                "smart_placement"=>Some(self.enabled.get()),
+                "smart_orientation"=>self.auto.get(),
+                "smart_visual"=>self.visual.get(),
+                _=>None,
+            }
         }
         fn setting_f64(&self,key:&str)->Option<f64>{
             (key=="smart_slot").then(||f64::from(self.slot.get()))
         }
+    }
+    #[test]
+    fn orientation_preferences_survive_reconnect_independently_of_refill_and_activation(){
+        let app=FinterLab::default();
+        let mut host=Prefs::default();
+        host.enabled.set(true);
+        host.slot.set(3);
+        assert!(app.read_smart(&host));
+        let mut ui=Panel{survival:true,active:true,smart_page:true,auto:true,visual:true,..Default::default()};
+        assert!(app.state().smart.auto);
+        assert!(app.state().smart.visual);
+        for (click,auto,visual) in [(Click::ToggleVisual,true,false),(Click::ToggleOrientation,false,false),
+            (Click::ToggleVisual,false,true)] {
+            app.run_button(&mut host,&mut ui,click).unwrap();
+            assert_eq!((ui.auto,ui.visual),(auto,visual));
+            app.state().leave_world();
+            let fresh=FinterLab::default();
+            assert!(fresh.read_smart(&host));
+            let st=fresh.state();
+            assert_eq!((st.smart.auto,st.smart.visual,st.smart.slot),(auto,visual,3));
+        }
+        host.refuse=true;
+        assert!(app.run_button(&mut host,&mut ui,Click::ToggleOrientation).is_err());
+        assert!(!ui.auto && ui.visual);
     }
     #[test]
     fn f8_toggles_with_a_key_conflict_and_restores_slot_preferences(){

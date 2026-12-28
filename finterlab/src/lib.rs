@@ -16,6 +16,7 @@ mod panel;
 mod survival;
 mod guide;
 mod smart;
+mod orientation;
 mod inventory;
 mod resume_data;
 mod resume;
@@ -401,6 +402,8 @@ impl Hooks for FinterLab {
         shortcuts::register(r);
         let _=r.register_setting(mod_api::SettingSpec::toggle(smart::KEY,"setting.finterlab.smart",false));
         let _=r.register_setting(mod_api::SettingSpec::range(smart::SLOT,"setting.finterlab.smart_slot",0.,9.,1.,9.));
+        let _=r.register_setting(mod_api::SettingSpec::toggle(smart::AUTO,"setting.finterlab.smart_orientation",true));
+        let _=r.register_setting(mod_api::SettingSpec::toggle(smart::VISUAL,"setting.finterlab.smart_visual",true));
         inventory::register(r,self.inner.clone());
         render::Settings::register(r);
         bridge::register(r,self.inner.clone());
@@ -556,9 +559,13 @@ impl Hooks for FinterLab {
     }
 
     fn setting_changed(&self,host:&mut dyn ClientHost,event:&mut mod_api::SettingChangedEvent<'_>) {
-        if matches!(event.key,smart::KEY|smart::SLOT) {self.read_smart(host);return;}
+        if matches!(event.key,smart::KEY|smart::SLOT|smart::AUTO|smart::VISUAL) {self.read_smart(host);return;}
         let settings=render::Settings::read(host);
         self.state().apply_rendering(settings,event.key=="render_mode");
+    }
+
+    fn client_tick_post(&self,host:&mut dyn ClientHost,_:&mut mod_api::ClientTickPostEvent) {
+        self.tick_orientation(host);
     }
 
     fn client_tick_pre(&self,host:&mut dyn ClientHost,_:&mut ClientTickPreEvent) {
@@ -600,6 +607,8 @@ impl Hooks for FinterLab {
             let state=self.state();
             panel.smart=state.smart.enabled;
             panel.smart_slot=state.smart.slot;
+            panel.auto=state.smart.auto;
+            panel.visual=state.smart.visual;
         }
         // Resolve only visible material rows. Cache registry keys while the
         // panel is open; use the native GUI renderer with its current textures.

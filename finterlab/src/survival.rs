@@ -63,9 +63,23 @@ pub(crate) fn prop<'a>(s:&'a str,key:&str)->Option<&'a str> {
         .filter_map(|v|v.split_once('=')).find(|(k,_)|*k==key).map(|(_,v)|v)
 }
 
+pub(crate) fn orientation(state:&str,lang:Language)->String {
+    ["facing","axis","half","type","rotation","hinge","face","part","orientation","vertical_direction","attachment","hanging"].iter()
+        .filter_map(|k|prop(state,k)).map(|v|match v {
+            "x"=>lang.text("eje X","X axis"),"y"=>lang.text("eje Y","Y axis"),"z"=>lang.text("eje Z","Z axis"),
+            _ if lang==Language::English=>v,
+            "north"=>"norte","south"=>"sur","east"=>"este","west"=>"oeste",
+            "top"|"upper"|"up"=>"arriba","bottom"|"lower"|"down"=>"abajo",
+            "left"=>"izquierda","right"=>"derecha","double"=>"doble","single"=>"individual",
+            "head"=>"cabecera","foot"=>"pies",
+            "floor"=>"suelo","wall"=>"pared","ceiling"=>"techo",_=>v,
+        }).collect::<Vec<_>>().join(" ")
+}
+
 // Compare placement, ignoring transient simulation (leaf distance, power, crop age, etc.).
-const STRUCTURAL:[&str;15]=["axis","facing","half","type","part","hinge","rotation","face",
-    "attachment","hanging","layers","candles","pickles","flower_amount","segment_amount"];
+const STRUCTURAL:[&str;17]=["axis","facing","half","type","part","hinge","rotation","face",
+    "attachment","hanging","layers","candles","pickles","flower_amount","segment_amount",
+    "orientation","vertical_direction"];
 pub fn compare(expected:&str,actual:&str)->Mark {
     if expected==actual {return Mark::Done;}
     if blueprint::air(actual){return Mark::Missing;}
@@ -95,7 +109,7 @@ pub fn compare(expected:&str,actual:&str)->Mark {
         let (a,b)=(prop(expected,key),prop(actual,key));
         if a==b {continue;}
         let orientation=match key {
-            "axis"|"facing"|"rotation"|"hinge"|"face"=>true,
+            "axis"|"facing"|"rotation"|"hinge"|"face"|"orientation"|"vertical_direction"=>true,
             "half"|"type"=>matches!((a,b),(Some("top"),Some("bottom"))|(Some("bottom"),Some("top"))),
             _=>false,
         };
@@ -429,15 +443,6 @@ impl Guide {
             let name=&clip.palette[clip.data[i] as usize-1];
             let id=base(name).trim_start_matches("minecraft:");
             let mark=self.view.marks[i];
-            let orientation=|state:&str|["facing","axis","half","type","rotation","hinge","face"].iter()
-                .filter_map(|k|prop(state,k)).map(|v|match v {
-                    "x"=>lang.text("eje X","X axis"),"y"=>lang.text("eje Y","Y axis"),"z"=>lang.text("eje Z","Z axis"),
-                    _ if lang==Language::English=>v,
-                    "north"=>"norte","south"=>"sur","east"=>"este","west"=>"oeste",
-                    "top"|"upper"=>"arriba","bottom"|"lower"=>"abajo",
-                    "left"=>"izquierda","right"=>"derecha","double"=>"doble",
-                    "floor"=>"suelo","wall"=>"pared","ceiling"=>"techo",_=>v,
-                }).collect::<Vec<_>>().join(" ");
             let verb=match mark {
                 Mark::Wrong=>lang.text("Corrige","Expected"),Mark::Reorient=>lang.text("Reorienta","Reorient"),
                 Mark::HalfSlab=>lang.text("Completa","Complete"),Mark::PotOnly=>lang.text("Planta","Plant"),
@@ -445,12 +450,12 @@ impl Guide {
                 _=>lang.text("Coloca","Place"),
             };
             let item=if mark==Mark::PotOnly {id.trim_start_matches("potted_")}else{id};
-            let detail=orientation(name);
+            let detail=orientation(name,lang);
             let target=format!("{item} {detail}").replace('_'," ");
             let extra=match mark {
                 Mark::Excess=>format!(" {} {}",lang.text("a","to"),requirement(name).1),
                 Mark::Reorient|Mark::Wrong=>self.found.as_ref().filter(|(at,_)|*at==i).map(|(_,s)|{
-                    let actual=if mark==Mark::Reorient {orientation(s)}
+                    let actual=if mark==Mark::Reorient {orientation(s,lang)}
                         else {base(s).trim_start_matches("minecraft:").replace('_'," ")};
                     format!(" · {} {actual}",lang.text("hay","found"))
                 }).unwrap_or_default(),
