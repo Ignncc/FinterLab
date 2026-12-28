@@ -15,6 +15,8 @@ mod shortcuts;
 mod panel;
 mod survival;
 mod guide;
+#[cfg(test)]
+mod smart;
 mod resume_data;
 mod resume;
 
