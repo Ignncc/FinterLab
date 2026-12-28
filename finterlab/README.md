@@ -1,25 +1,24 @@
-# FinterLab 0.9.8-beta.2 — Block Orientation Update
+# FinterLab 0.9.8-beta.2.1 — Automatic Block Orientation
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, instala solo [finterlab-0.9.8-beta.2.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.2/finterlab-0.9.8-beta.2.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+Con Horizon cerrado, instala solo [finterlab-0.9.8-beta.2.1.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.2.1/finterlab-0.9.8-beta.2.1.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
 
-## 0.9.8-beta.2 · Orientación por cara y mirada
+## 0.9.8-beta.2.1 · Orientación automática
 
-Con la guía fijada y **Smart** activo, apunta a la cara de un bloque real junto al destino. El HUD indica el eje, la cara o hacia dónde mirar. **Orientación OK** significa que la interacción prevista encaja con el plano. Pulsa **Usar** una vez. El progreso se confirma al releer el mundo.
+En supervivencia local a solas, fija la guía con **Enter** y activa Smart con **J** o **F8**. Apunta a través de la celda pendiente a la cara exterior de un apoyo real contiguo. Pulsa **Usar** una vez y mantén la mira sobre ese apoyo mientras se confirma la solicitud. Smart Inventory busca el material. El servidor integrado propone la orientación del plano durante la colocación normal, incluso si miras en otra dirección. El progreso se confirma al releer el mundo.
 
-| Objetivo | Cómo orientar |
+| Objetivo | Propiedades automáticas |
 | --- | --- |
-| Troncos y pilares admitidos | Eje X: cara este u oeste. Y: arriba o abajo. Z: norte o sur. |
-| Hornos y similares | Mira en la dirección opuesta al frente deseado. Para un horno con frente norte, mira al sur. |
-| Barriles, dispensadores y pistones retraídos | Mira en la dirección opuesta, incluida la vertical. Para observadores mira en la misma dirección que `facing`. |
-| Losas simples y escaleras | Inferior: cara superior o lateral. Superior: cara inferior de un apoyo sobre el destino. En escaleras mira hacia `facing`. Para una losa usa otro bloque como apoyo. |
-| Trampillas | En un lateral quedan abajo y orientadas según la cara. En caras verticales de arriba o abajo, mira en dirección opuesta a `facing`. |
-| Puertas, cofres, camas, losas dobles y orientaciones desconocidas | Coloca a mano. Muros, vallas, paneles y esquinas de escalera se conectan por las reglas del juego. |
+| Troncos y pilares admitidos | Eje X, Y o Z. |
+| Hornos, ahumadores, telares y cortapiedras | Frente horizontal. |
+| Barriles, dispensadores, soltadores, observadores y pistones retraídos | Dirección, incluida la vertical. |
+| Losas simples | Mitad inferior o superior. Usa un apoyo de otro material para evitar la combinación. |
+| Escaleras y trampillas | Dirección y mitad. Las esquinas dependen de los vecinos y la apertura inicial de las trampillas depende de la señal real. |
 
-En **F8 → Plano actual → Ajustes Smart**, **Orientación automática** y **Ayuda visual** empiezan activadas y se guardan por separado. Si desactivas la primera, los bloques direccionales pasan al uso normal con el objeto que tienes en la mano. Elige el material antes de pulsar. Los bloques simples conservan Smart Inventory. Si desactivas solo la ayuda, la comprobación sigue activa.
+En **F8 → Plano actual → Ajustes Smart**, **Orientación automática** y **Ayuda visual** empiezan activadas. Para puertas, cofres, camas, losas dobles, pistones extendidos, apoyos de losa idéntica y orientaciones sin regla, elige **Permisiva** (inicial: pasa el clic original al juego con el objeto en mano) o **Estricta** (bloquea ese intento en la celda asistida). En permisiva selecciona tú el material de los casos manuales. Si desactivas la orientación, todos los direccionales pasan a mano y los bloques simples conservan Smart Inventory. Los tres ajustes se guardan por separado.
 
-Horizon envía el centro del apoyo. Apuntar más alto en un lateral no selecciona la mitad superior con Smart. Mantén la dirección estable durante la reposición. Una cara incompatible bloquea el intento antes del intercambio. Para los casos «A mano», desactiva la orientación o Smart. [Plano de orientación](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.2/FinterLab-orientacion.schem) · [Tabla, límites y cuestionario](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.2).
+El holograma carece de colisión: sin apoyo dentro del alcance y visible desde la mira no hay colocación asistida. Cambiar de objetivo, capa o ranura durante la espera cancela el uso. El aviso «Orientando» indica que se espera al servidor. [Plano de orientación](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.2.1/FinterLab-orientacion.schem) · [Límites y pruebas](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.2.1).
 
 ## 0.9.8-beta.1.1 · Colocación asistida e inventario
 

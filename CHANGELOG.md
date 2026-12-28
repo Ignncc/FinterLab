@@ -2,6 +2,12 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.8-beta.2.1 — Automatic Block Orientation
+
+- El servidor integrado propone eje, dirección y mitad en el uso real del jugador mediante `BlockPart::state_for_placement`. La orientación de la mirada deja de bloquear las familias admitidas.
+- Confirmación previa, revisión de la mira y del material antes del único uso, y comprobación de la propuesta antes de colocar. Se mantiene la relectura para el progreso.
+- F8 guarda la política permisiva (inicial) o estricta para casos manuales. [Compatibilidad, límites y diez pruebas](docs/0.9.8-beta.2.1.md).
+
 ## 0.9.8-beta.2 — Block Orientation Update
 
 - Se compara la cara real y la mirada del jugador con la paleta orientada de la guía. Antes de intercambiar y de usar se comprueban eje, dirección y mitad según la familia. Los casos sin regla segura quedan para colocación manual.

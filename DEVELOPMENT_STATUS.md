@@ -1,4 +1,10 @@
-# FinterLab · continuidad de 0.9.8-beta.2
+# FinterLab · continuidad de 0.9.8-beta.2.1
+
+## Automatic Block Orientation · 28 de diciembre de 2026
+
+- Base `1047b40`. Informe manual de beta.2: la restricción por cara o mirada impide usos deseados. No se recibieron cifras del cuestionario. Se pausa Smart Outline.
+- La [investigación del SDK](wiki.md#orientación-automática-de-beta21) permite proponer propiedades del propio bloque durante el uso del jugador con `BlockPart`. Petición confirmada, cara original, comprobación de la vista previa y política permisiva inicial o estricta. No hay escritura directa en supervivencia.
+- Codespaces: `cargo check --locked`, 211 pruebas de biblioteca y reimportación del ejercicio de orientación en ocho poses correctos. Falta validar el circuito cliente-servidor en Minecraft, con especial atención a consumo, rechazos, reconexión y compatibilidad con otras Parts. [Diez pruebas](docs/0.9.8-beta.2.1.md) antes de avanzar.
 
 ## Block Orientation Update · 28 de diciembre de 2026
 

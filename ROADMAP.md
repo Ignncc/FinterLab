@@ -2,7 +2,7 @@
 
 Objetivo: construcción manual asistida en supervivencia. El servidor integrado conserva las operaciones de creativo y su historial. SDK de Horizon fijado en `c666da0`. Una prueba automatizada no valida la escena, la interacción ni la persistencia real del mundo.
 
-**Prioridad actual:** recoger los [16 apartados de 0.9.8-beta.2](docs/0.9.8-beta.2.md) antes de iniciar Smart Outline. Rama `beta/0.9.8-smart-building`. La línea 0.9.7 permanece en beta.2 con pruebas manuales pendientes. Registrar los resultados por separado en [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
+**Prioridad actual:** recoger las [10 pruebas de 0.9.8-beta.2.1](docs/0.9.8-beta.2.1.md) antes de iniciar Smart Outline. Rama `beta/0.9.8-smart-building`. La línea 0.9.7 permanece en beta.2 con pruebas manuales pendientes. Registrar los resultados por separado en [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
 
 ## 0.9.8 · Smart Building
 
@@ -12,7 +12,8 @@ Cada beta requiere compilación WASM y verificador correctos para el mismo commi
 | --- | --- |
 | beta.1 · Smart Placement | Mira y apoyo reales, selección en barra, uso voluntario y relectura. Validación parcial: fallo de activación y fricción al trasladar materiales manualmente. |
 | beta.1.1 · Smart Placement Fix & Inventory | Informe de 20 pruebas: 15 correctas, 0 fallidas, 4 sin probar, 1 omitida. J y F8 funcionan. Pendientes en Minecraft: faltantes, consumo exacto, rechazos y reconexión. |
-| beta.2 · Block Orientation | Implementadas reglas de eje, dirección y mitad según la cara y mirada reales, ayuda en HUD y ajustes persistentes. [Tabla y pruebas](docs/0.9.8-beta.2.md) · [Límites del SDK](wiki.md#orientación-de-beta2). Pendiente de validación en Minecraft. |
+| beta.2 · Block Orientation | [Reglas de cara y mirada](docs/0.9.8-beta.2.md). El usuario observó bloqueos incómodos al orientar. |
+| beta.2.1 · Automatic Block Orientation | Propuesta del servidor durante el uso real y política permisiva o estricta. [Validación pendiente](docs/0.9.8-beta.2.1.md). |
 | beta.3 · Smart Outline | Contornos azul, amarillo y rojo por posición, modos combinables con holograma y ajustes en F8. Reutilizar parches locales y capa activa. Avance automático opcional, apagado inicialmente. |
 | beta.4 · Smart Materials | Totales, colocados, disponibles, faltantes, progreso, pilas y espacios según el límite real del objeto. Conservar iconos, añadir orden y actualizar capa y plano incrementalmente. |
 | beta.5 · Placement Restriction | Restricciones independientes y opcionales por posición, material y capa, aviso de orientación y suspensión configurable. Cancelar solo errores demostrables. |
@@ -40,7 +41,7 @@ Cada beta requiere compilación WASM y verificador correctos para el mismo commi
 
 ## Comprobaciones en Horizon
 
-Usar el [cuestionario actual](docs/0.9.8-beta.2.md). Los 55–60 FPS con 300.000 bloques son la referencia de 0.9.7-beta.1 comunicada por el usuario. Para comparar, repetir con la misma cámara, equipo, mundo y ajustes. El [banco de CPU](docs/rendering.md) excluye el dibujo dentro del juego.
+Usar el [cuestionario actual](docs/0.9.8-beta.2.1.md). El [banco de CPU](docs/rendering.md) excluye el dibujo dentro del juego.
 
 ### Regresiones adicionales de versiones anteriores
 
