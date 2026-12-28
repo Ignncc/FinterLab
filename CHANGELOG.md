@@ -2,6 +2,13 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.8-beta.1 — Smart Placement Update
+
+- Colocación asistida opcional en supervivencia local. Con la guía fijada, **K** o **F8 → Plano actual → Construcción**. Preferencia persistente, atajo configurable y textos en español e inglés.
+- Se utiliza la cara alcanzada por la mira para buscar la celda adyacente en la capa visible. Selección automática entre nueve ranuras y avisos de mochila o falta de material. Una interacción por pulsación, sin intercambios de inventario.
+- Verificación prioritaria del destino dentro del límite de 192 lecturas. El envío no suma progreso. El HUD distingue espera, falta de confirmación y discrepancias. La colocación depende del apoyo real y de las reglas del juego.
+- [Límites y cuestionario](docs/0.9.8-beta.1.md). Base: 0.9.7-beta.2, aún pendiente de validación manual.
+
 ## 0.9.7-beta.2 — Gizmo & Placement Update
 
 - Flechas, anillos, etiquetas y detección del cursor ajustados a la cámara activa y al FOV. Tamaño configurable desde F8 entre 60 y 140 %.

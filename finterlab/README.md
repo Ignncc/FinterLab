@@ -1,15 +1,23 @@
-# FinterLab 0.9.7-beta.2 — Gizmo & Placement Update
+# FinterLab 0.9.8-beta.1 — Smart Placement Update
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, instala solo [finterlab-0.9.7-beta.2.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.7-beta.2/finterlab-0.9.7-beta.2.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+Con Horizon cerrado, instala solo [finterlab-0.9.8-beta.1.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.1/finterlab-0.9.8-beta.1.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+
+## 0.9.8-beta.1 · Colocación asistida
+
+1. Fija la guía en supervivencia local y deja los materiales en la barra rápida. Pulsa **K** o ve a **F8 → Plano actual → Construcción** («Smart» en pantallas pequeñas). La opción viene desactivada, se guarda y se puede reasignar en **Controles → FinterLab**. Cuando está activa aparece «Smart» en el HUD.
+2. Apunta a una cara exterior de un bloque real junto a una celda vacía del plano o capa visible. Pulsa **Usar** (clic derecho por defecto). Se selecciona el material de la barra y se intenta un uso. Suelta y vuelve a pulsar para otro. La ranura elegida queda activa. Si el objeto está solo en la mochila, pásalo a la barra. Si falta, el HUD indica su identificador.
+3. Espera la comprobación del bloque en el mundo. Si aparece «Sin confirmar», revisa el lugar antes de repetir. Las propiedades estructurales incorrectas quedan pendientes. El servidor decide el resultado. La asistencia no coloca en el aire, no busca apoyos ocultos y no fuerza la orientación.
+
+Solo se asisten bloques con correspondencia directa de objeto. Usa **K** para construir a mano en casos especiales, como variantes de pared, líquidos o piezas de varias partes. En bordes, caras interiores, apoyos reemplazables o con entidad de bloque y fuera del objetivo asistido, **Usar** conserva su comportamiento normal y puede colocar el objeto en mano. [Límites y pruebas](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.1).
 
 ## Novedades de 0.9.7-beta.2
 
 - **V** muestra las flechas y **R** los anillos. Su tamaño en pantalla se ajusta a la cámara y al FOV. En **F8 → Render 3D → Tamaño del gizmo** elige entre 60 y 140 %. El ajuste incluye la zona de selección y conserva el pivote, los pasos de un bloque y los giros de 90°.
 - Al colocar un plano en creativo, el holograma muestra los bloques pendientes. **Comprobando** cuenta los destinos revisados. **Colocando** muestra porcentaje y escrituras verificadas sobre el total que requiere cambios. Los bloques idénticos, protegidos u omitidos por altura quedan excluidos. Los planos pequeños pueden terminar antes del primer fotograma.
 - `/flab status` consulta el progreso. **`/flab cancel`** interrumpe el envío o solicita revertir lo colocado. Durante la restauración se oculta el holograma. Tras un error o cancelación vuelve la vista editable. Si ya se han creado entidades, espera el resultado y usa **Ctrl+Z** al terminar.
-- Mantén la zona cargada, en creativo, a solas y con el mundo abierto hasta recibir el resultado del servidor. Un cierre forzado puede dejar cambios parciales. Si un bloque cambió durante la restauración, revisa el aviso y la zona indicada. La guía de supervivencia sigue siendo manual.
+- Mantén la zona cargada, en creativo, a solas y con el mundo abierto hasta recibir el resultado del servidor. Un cierre forzado puede dejar cambios parciales. Si un bloque cambió durante la restauración, revisa el aviso y la zona indicada.
 
 ## Novedades de 0.9.7-beta.1
 
@@ -82,7 +90,7 @@ Con Horizon cerrado, instala solo [finterlab-0.9.7-beta.2.hmod](https://github.c
 
 1. En **F8 → Biblioteca** elige un .schem, .schematic o .litematic y pulsa **Ver en mundo**. Para practicar sin archivo usa `/flab demo`.
 2. Ajusta el plano con **V** para mover y **R** para girar. Usa el botón central sobre una flecha o un aro y suéltalo antes de continuar.
-3. Pulsa **Enter** o **F8 → Plano actual → Fijar guía**. Empiezas con todas las capas visibles dentro de la altura del mundo. Coloca tú los bloques. La guía solo lee el mundo y el inventario.
+3. Pulsa **Enter** o **F8 → Plano actual → Fijar guía**. Empiezas con todas las capas visibles dentro de la altura del mundo. Construye a mano o activa la colocación asistida con **K**. La guía lee el mundo y el inventario para comprobar tu progreso.
 4. Un bloque correcto desaparece de la guía. Si lo rompes, vuelve a aparecer. Busca las esquinas rojas en los conflictos. En sólido, el error de la barra superior se señala con un contorno dorado visible incluso a través del plano y del terreno. En holograma, los conflictos conservan una opacidad alta y el terreno puede taparlos. La barra prioriza los errores cercanos a la cámara en la vista activa. Si no hay errores señala un bloque pendiente. «Reorienta» indica cómo debe quedar la pieza y «Completa» indica una losa doble a medio colocar. El juego actualiza por tandas la capa visible y el resto del plano.
 5. **Re Pág** o **Enter** empieza en la capa inferior y luego sube por capas. **Av Pág** desde la vista completa empieza en la superior y luego baja. **Inicio** vuelve a todas las capas. F8 permite las tres acciones. También puedes usar `/flab guide`, `/flab layer up`, `/flab layer down`, `/flab layer all` y `/flab status`.
 6. Abre **F8 → Plano actual → Materiales** para ver el icono del inventario de cada objeto, cuánto queda por colocar, cuánto llevas en el inventario principal y cuánto te falta conseguir. Si estás mirando una capa, la lista arranca en esa altura. Alterna entre **Y** y **Plano** para cambiar el recuento sin mover el holograma. La rueda cambia de página. Un signo de interrogación indica un objeto sin icono disponible. Cierra y vuelve a abrir F8 para actualizar la lista.
