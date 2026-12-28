@@ -19,7 +19,10 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 
 ### Smart Building · 28 de diciembre de 2026
 
-- **0.9.8-beta.3 · Smart Outline** autorizada expresamente desde `5a6afdb`.
+- [0.9.8-beta.3 · Smart Outline](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.3)
+  publicada como prerelease en `a4a5742` desde `5a6afdb`.
+  [Actions 52406680154](https://github.com/Ignncc/FinterLab/actions/runs/52406680154)
+  correcta (14 casos específicos y uno del plano). Ambos adjuntos verificados por descarga pública.
   Se mantienen pendientes las pruebas en juego de beta.2.1. Ver
   [controles, límites y cinco preguntas](docs/0.9.8-beta.3.md).
   Detenerse tras la prerelease. Beta.4 y la estable requieren autorización.
