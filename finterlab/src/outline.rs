@@ -7,6 +7,8 @@ use std::collections::HashMap;
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
 pub enum Display { #[default] Hologram, Outline, Combined }
 impl Display {
+    pub fn models(self)->bool {self!=Self::Outline}
+    pub fn outlines(self)->bool {self!=Self::Hologram}
     pub fn label(self,lang:Language)->&'static str {
         match self {
             Self::Hologram=>lang.text("Holograma","Hologram"),
@@ -35,7 +37,7 @@ pub struct Options {
 }
 impl Default for Options {
     fn default()->Self {
-        Self{modes:[Display::Hologram,Display::Outline],colors:COLORS,width:2,opacity:100,
+        Self{modes:[Display::Hologram,Display::Combined],colors:COLORS,width:2,opacity:100,
             through:false,errors:false,focus:true,advance:false}
     }
 }
@@ -44,12 +46,17 @@ impl Default for Options {
 pub enum Change { Cycle, Color(usize), Width(i8), Opacity(i8), Through, Errors, Focus, Advance, Reset }
 
 impl Options {
+    // Keep the beta.3 keys and choice order: Horizon uses the default only
+    // when no valid preference was stored for this game mode.
+    fn mode_specs()->[SettingSpec;2] {
+        let defaults=Self::default().modes;
+        std::array::from_fn(|i|SettingSpec::choice(MODES[i],format!("setting.finterlab.{}",MODES[i]),
+            ["setting.finterlab.hologram","setting.finterlab.outline","setting.finterlab.combined"],
+            defaults[i] as usize))
+    }
     pub fn register(r:&mut dyn mod_api::Registrar) {
         let label=|key:&str|format!("setting.finterlab.{key}");
-        for (i,key) in MODES.into_iter().enumerate() {
-            let _=r.register_setting(SettingSpec::choice(key,label(key),
-                ["setting.finterlab.hologram","setting.finterlab.outline","setting.finterlab.combined"],i));
-        }
+        for spec in Self::mode_specs() {let _=r.register_setting(spec);}
         for (key,color) in RGB.into_iter().zip(COLORS) {
             let _=r.register_setting(SettingSpec::color(key,label(key),color));
         }
@@ -398,10 +405,20 @@ mod tests {
 
     #[test]
     fn independent_modes_and_reset() {
+        use mod_api::SettingValue::Choice;
         let base=Options::default();
-        assert_eq!((base.mode(true),base.mode(false)),(Display::Outline,Display::Hologram));
+        assert_eq!((base.mode(true),base.mode(false)),(Display::Combined,Display::Hologram));
+        let [creative,survival]=Options::mode_specs();
+        assert_eq!(creative.read(None),Choice(0));
+        assert_eq!(survival.read(None),Choice(2));
+        for spec in [creative,survival] {
+            for i in 0..3 {
+                assert_eq!(spec.read(Some(&i.to_string())),Choice(i));
+            }
+        }
         let edited=base.changed(true,Change::Cycle).changed(true,Change::Advance).changed(true,Change::Color(0));
-        assert_eq!(edited.mode(true),Display::Combined);
+        assert_eq!(edited.mode(true),Display::Hologram);
+        assert_eq!(edited.changed(true,Change::Cycle).mode(true),Display::Outline);
         assert_eq!(edited.mode(false),Display::Hologram);
         assert_eq!(edited.changed(true,Change::Reset),base);
     }

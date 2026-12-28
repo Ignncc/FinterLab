@@ -1,4 +1,9 @@
-# FinterLab · continuidad de 0.9.8-beta.3
+# FinterLab · continuidad de 0.9.8-beta.3.1
+
+## Smart Outline Improvements · 28 de diciembre de 2026
+
+- Actualización menor autorizada desde `c4d3d87`. Combinado inicial en supervivencia y Holograma en creativo. Registro de Horizon y restauración comparten valores iniciales; las claves y los índices guardados de beta.3 se conservan.
+- Codespaces: dos pruebas dirigidas correctas. El plano universal existente pasa de 16 pendientes a 0, se simula romper la piedra (1 modelo y 12 aristas) y se corrige de nuevo (0). Se comprueban los lotes preparados en CPU. [Validación de texturas en Minecraft pendiente](docs/0.9.8-beta.3.1.md). Sin benchmarks. Detenerse antes de beta.4.
 
 ## Smart Outline Update · 28 de diciembre de 2026
 
@@ -352,9 +357,9 @@ git fetch origin --tags
 git branch -vv
 git log -5 --oneline --decorate
 git rev-list --left-right --count HEAD...origin/beta/0.9.8-smart-building
-git diff --stat v0.9.8-beta.3..HEAD
+git diff --stat v0.9.8-beta.3.1..HEAD
 gh run view 52367555304
-gh release view v0.9.8-beta.3
+gh release view v0.9.8-beta.3.1
 ```
 
 En la rama activa, `0 0` indica que ambos extremos coinciden. Para recuperar
@@ -362,7 +367,7 @@ el mod y el `.schem` universal en un directorio nuevo:
 
 ```sh
 dest=$(mktemp -d)
-gh release download v0.9.8-beta.3 --repo Ignncc/FinterLab --dir "$dest"
+gh release download v0.9.8-beta.3.1 --repo Ignncc/FinterLab --dir "$dest"
 sha256sum "$dest"/*
 ```
 
@@ -409,7 +414,7 @@ PY
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo check --locked --manifest-path finterlab/Cargo.toml
-cargo test --locked --manifest-path finterlab/Cargo.toml --lib -- outline survival::tests::placement_break_repair_unload_and_recheck shortcuts::tests::native_controls_have_labels smart::tests::ray_must_cross_an_outer_face smart::tests::refusal_timeout_wrong_axis_and_late_correction
+cargo test --locked --manifest-path finterlab/Cargo.toml --lib -- outline::tests::independent_modes_and_reset render::tests::universal_plan_combined_tracks_verified_blocks
 cargo test --locked --manifest-path ci/plan/Cargo.toml universal_plan
 git diff --check
 git diff --cached --check

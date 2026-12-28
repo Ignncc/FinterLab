@@ -1,17 +1,17 @@
-# FinterLab 0.9.8-beta.3 — Smart Outline Update
+# FinterLab 0.9.8-beta.3.1 — Smart Outline Improvements
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, instala solo [finterlab-0.9.8-beta.3.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.3/finterlab-0.9.8-beta.3.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+Con Horizon cerrado, instala solo [finterlab-0.9.8-beta.3.1.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.3.1/finterlab-0.9.8-beta.3.1.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
 
 ## Smart Outline
 
-1. Copia [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.3/FinterLab-Test.schem) en `horizon-mod-data/finterlab/`. Abre **F8 → Ver en mundo** en supervivencia local. Ajusta el plano con **V** y **R**. **Enter** fija la guía; en creativo coloca bloques reales.
-2. Pulsa **O** para alternar **Outline**, **Combinado** y **Holograma**. La preferencia se guarda por separado para supervivencia (Outline inicial) y creativo (Holograma inicial). Puedes reasignar O en Controles → FinterLab. En caso de conflicto usa **F8 → Render 3D → Smart Outline**.
-3. Antes de fijar se ve el plano pendiente. Una vez fijado, azul indica pendiente o sin verificar, amarillo orientación incorrecta y rojo material o cantidad incorrectos. El contorno desaparece al verificar el bloque y vuelve al romperlo. El HUD muestra progreso, pendientes y errores de la vista activa. **Inicio** vuelve a todas las capas. El avance opcional solo actúa al completar una capa seleccionada.
+1. Copia [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.3.1/FinterLab-Test.schem) en `horizon-mod-data/finterlab/`. Abre **F8 → Ver en mundo** en supervivencia local. Ajusta el plano con **V** y **R**. **Enter** fija la guía; en creativo coloca bloques reales.
+2. Pulsa **O** para alternar **Combinado**, **Holograma** y **Outline**. Sin elección guardada, supervivencia empieza en Combinado y creativo en Holograma. Se conservan los ajustes de beta.3. Puedes reasignar O en Controles → FinterLab o cambiar la vista en **F8 → Render 3D → Smart Outline**.
+3. En Combinado ves las texturas del holograma y los contornos a la vez. Con la guía fijada, azul indica pendiente o sin verificar, amarillo orientación incorrecta y rojo material o cantidad incorrectos. Al verificar el bloque correcto desaparecen tanto el holograma como el contorno. Ambos vuelven al detectar que falta, salvo si activaste «Solo errores». El HUD muestra progreso, pendientes y errores de la vista activa. **Inicio** vuelve a todas las capas. El avance opcional solo actúa al completar una capa seleccionada.
 4. En Smart Outline pulsa las muestras para cambiar de color o elige RGB libre en los ajustes de mods de Horizon. Ajusta grosor, opacidad, visión a través de bloques, filtro de errores, resaltado y avance. Restaurar valores recupera también los dos modos iniciales. Sólido/Holograma en Render 3D controla el acabado de los modelos.
 
-Puedes construir a mano o activar Smart con **J**. Apunta a un apoyo real a través de la celda. Los contornos se aproximan con cajas del estado esperado y comparten el presupuesto de líneas de Horizon. [Límites y cinco pruebas](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.3).
+Puedes construir a mano o activar Smart con **J**. Apunta a un apoyo real a través de la celda. Los contornos se aproximan con cajas del estado esperado y comparten el presupuesto de líneas de Horizon. [Notas y prueba en Minecraft](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.3.1).
 
 ## 0.9.8-beta.2.1 · Orientación automática
 

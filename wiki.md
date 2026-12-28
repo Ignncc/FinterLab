@@ -1,6 +1,6 @@
 # FinterLab · Guía de desarrollo de supervivencia e importación
 
-**28 de diciembre de 2026** · 0.9.8-beta.3 · Horizon `c666da0` · Rust → WASM → `.hmod` · [Estado de las betas](ROADMAP.md)
+**28 de diciembre de 2026** · 0.9.8-beta.3.1 · Horizon `c666da0` · Rust → WASM → `.hmod` · [Estado de las betas](ROADMAP.md)
 
 En un mundo local de supervivencia, el jugador construye a mano. Abre la biblioteca con **F8** y elige **Ver en mundo**. Usa **V** para mover el plano, **R** para girarlo y **Enter** para fijar la guía. Después, usa **Enter** o **Re Pág** para subir una capa y **Av Pág** para bajar. **F8 → Plano actual → Materiales** compara el trabajo pendiente con el inventario al abrir el menú.
 
@@ -10,11 +10,12 @@ Para retomar una tarea, consulta [AGENTS.md](AGENTS.md) y [el estado y las prueb
 
 ## Smart Outline
 
+- Desde beta.3.1, `Options::default` fija Combinado para supervivencia y Holograma para creativo. El registro de Horizon y Restaurar valores comparten esos valores iniciales. Se conservan las claves `outline_survival` y `outline_creative` y los índices 0 Holograma, 1 Outline y 2 Combinado. El [SDK](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/content/mod_settings.rs#L298-L321) prefiere una elección válida guardada. Los modelos y los contornos utilizan las marcas de la misma vista.
 - [outline.rs](finterlab/src/outline.rs) clasifica las marcas de `Guide`: `Unknown` y `Missing` pendientes, `Reorient` orientación, las demás discrepancias material/cantidad. `Done` y `Outside` quedan sin líneas. `compare` sigue ignorando conexiones, esquinas de escaleras y señales transitorias. Un cambio rojo ↔ amarillo también invalida el lote.
 - `Guide::scan_priority` conserva la prioridad de los usos enviados y emplea las plazas libres para la mira y el apoyo real. Mantiene las 192 consultas por ciclo. Seleccionar, intercambiar, orientar y enviar dejan intacto el contorno. El cliente observa el mundo cargado, sin correlación individual de paquetes. El cambio automático de capa reutiliza `State::layer`, incluido el cierre de operaciones pendientes, solo en una transición a completada y con capa superior.
 - El contrato de [`BlockStates::collision`](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/block/block_states.rs#L477-L489) permite obtener cajas de la paleta orientada. [`level_block_shape`](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/host/levels.rs#L631-L646) figura como función de servidor en esta revisión. Se recortan las cajas a la celda y se calculan aristas de la unión a 1/256 de bloque. Las formas sin cajas, posicionales o demasiado complejas para procesarlas de manera acotada usan el cubo. La geometría representa el objetivo del plano, incluso cuando el bloque real es distinto.
 - `Grid` conserva secciones y filtra intervalos Y sobre sus bits. `Cache` mantiene las plantillas, la visibilidad y el último lote. Las aristas coincidentes se dividen por intervalos y prevalece el resaltado, después el error. [`WorldLine`](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/client/world_draw.rs#L15-L38) admite grosor en píxeles, alfa ARGB y profundidad. El gizmo reserva líneas antes de enviar el lote. El recorte por presupuesto es visual.
-- [Prueba vigente](docs/0.9.8-beta.3.md): solo `ci/plan/FinterLab-Test.schem`. Los bancos y comandos de versiones anteriores quedan como referencia histórica.
+- [Prueba vigente](docs/0.9.8-beta.3.1.md): solo `ci/plan/FinterLab-Test.schem`. Los bancos y comandos de versiones anteriores quedan como referencia histórica.
 
 ## Colocación asistida
 

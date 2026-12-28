@@ -2,6 +2,11 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.8-beta.3.1 — Smart Outline Improvements
+
+- Combinado es la vista inicial en supervivencia. Creativo conserva Holograma. Las preferencias guardadas tienen prioridad en ambos modos.
+- [Comprobación con el plano universal](docs/0.9.8-beta.3.1.md): modelos y líneas de la guía se retiran juntos al verificar un bloque y se recuperan al detectar que falta.
+
 ## 0.9.8-beta.3 — Smart Outline Update
 
 - Contornos por estado verificado, plantillas de aristas por paleta y actualización de las secciones afectadas. Outline inicial en supervivencia y Holograma en creativo; Combinado muestra ambos.

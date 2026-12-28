@@ -893,7 +893,7 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
     let placing=!hidden.is_empty();
     let display=if placing || view.is_none() {Display::Hologram}else{settings.outline.mode(survival)};
     let solid=!placing && settings.solid_for(mode,guide.is_some());
-    if mode.models() && display!=Display::Outline {
+    if mode.models() && display.models() {
         if let Some((v,clip))=view.as_mut() {
             let camera=Camera{eye,min:scene.min,frustum,solid:solid || placing};
             v.errors_only=display==Display::Combined && settings.outline.errors && guide.is_some();
@@ -901,13 +901,13 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
         }else {arch(draw,scene,palette,solid,eye,&mut report,settings,&mut scratch.demo);}
     }
     let (lines,quads)=(&mut scratch.lines,&mut scratch.quads);
-    if display!=Display::Outline && let Some((view,_))=view.as_ref() {
+    if display.models() && let Some((view,_))=view.as_ref() {
         for &(point,face) in &view.actors {
             let p:V=std::array::from_fn(|i|scene.min[i]+point[i]);
             entity_marker(p,face,lines);
         }
     }
-    if display!=Display::Outline {
+    if display.models() {
         if mode.faces() && (mode==Mode::Faces || !solid) { surfaces(scene,quads); }
         if mode.edges() { borders(scene,lines); }
     }
@@ -930,7 +930,7 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
     }
     // Reserve the foreground controls first, submit them last. Smart outlines
     // are already biased toward the camera and share a single draw call.
-    if display!=Display::Hologram && let Some((v,clip))=view {
+    if display.outlines() && let Some((v,clip))=view {
         let usage=draw.usage();
         let free=(usage.line_capacity.saturating_sub(usage.lines) as usize).saturating_sub(lines.len());
         let camera=Camera{eye,min:scene.min,frustum,solid:false};
@@ -1586,6 +1586,48 @@ mod tests {
             assert_eq!(post.origin,part.origin);
             assert_eq!(post.color,part.color);
             assert_ne!(post.transform,part.transform);
+        }
+    }
+
+    #[test]
+    fn universal_plan_combined_tracks_verified_blocks() {
+        use crate::survival::{Guide,compare};
+        let data=std::fs::read("../ci/plan/FinterLab-Test.schem").unwrap();
+        let clip=std::sync::Arc::new(crate::format::decode(&data,false).unwrap());
+        assert_eq!(clip.count,16);
+        let mut guide=Guide::new(clip.clone(),[0;3],(-64,384)).unwrap();
+        let settings=Settings::default();
+        let display=settings.outline.mode(true);
+        assert!(display.models() && display.outlines());
+        let cam=Camera{eye:[3.,3.,8.],min:[0.;3],frustum:None,solid:settings.solid_for(Mode::Ghost,true)};
+        // One model group per material. The actual resource handles and final
+        // texture sampling belong to Horizon; exercise both CPU batches here.
+        let pose=crate::scene::Pose::new([0;3],0,false).unwrap().with_span(clip.span);
+        let mut view=Prepared::new(pose,true,true);
+        for (group,_) in clip.palette.iter().enumerate() {
+            let primary=Part::new(group,ModelInstance::at([0.;3],u32::MAX),0,view.map);
+            view.styles.push(Style{primary,details:vec![],approximate:false});
+            view.shapes.push(Shape::Other);
+            view.frame.batches.push(vec![]);
+        }
+        let stone=clip.palette.iter().position(|s|s=="minecraft:stone").unwrap();
+        assert_eq!(model_name(&clip.palette[stone]).as_deref(),Some("minecraft:block/stone"));
+        for pending in [16,0,1,0] {
+            guide.scan(|_,want|{
+                let missing=pending==16 || pending==1 && want=="minecraft:stone";
+                compare(want,if missing {"minecraft:air"}else{want})
+            });
+            view.patch(&guide.view,&guide.changed);
+            let report=frame(&mut view,&clip,Some(&guide.view),cam,64);
+            let (lines,_)=view.outline.stage(&clip,view.map,cam,Some(&guide.view),settings.outline,None,4096);
+            assert_eq!((report.copies,view.frame.active.len()),(pending,pending));
+            assert_eq!(lines.is_empty(),pending==0);
+            if pending==1 {
+                assert_eq!(view.frame.active,[stone]);
+                assert_eq!(view.frame.batches[stone][0].color>>24,GUIDE_MISSING_ALPHA);
+                assert_eq!(lines.len(),12);
+                assert!(lines.iter().all(|line|line.color==0xff4295ff));
+            }
         }
     }
 
