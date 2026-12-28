@@ -17,6 +17,7 @@ mod survival;
 mod guide;
 mod smart;
 mod orientation;
+mod orient_use;
 mod inventory;
 mod resume_data;
 mod resume;
@@ -403,21 +404,32 @@ impl Hooks for FinterLab {
         let _=r.register_setting(mod_api::SettingSpec::toggle(smart::KEY,"setting.finterlab.smart",false));
         let _=r.register_setting(mod_api::SettingSpec::range(smart::SLOT,"setting.finterlab.smart_slot",0.,9.,1.,9.));
         let _=r.register_setting(mod_api::SettingSpec::toggle(smart::AUTO,"setting.finterlab.smart_orientation",true));
+        let _=r.register_setting(mod_api::SettingSpec::toggle(smart::STRICT,"setting.finterlab.smart_strict",false));
         let _=r.register_setting(mod_api::SettingSpec::toggle(smart::VISUAL,"setting.finterlab.smart_visual",true));
         inventory::register(r,self.inner.clone());
+        orient_use::register(r,self.inner.clone());
         render::Settings::register(r);
         bridge::register(r,self.inner.clone());
     }
 
     fn server_tick(&self,host:&mut dyn ServerHost,event:&mut mod_api::ServerTickEvent<'_>) {
         if matches!(event.phase,mod_api::ServerTickPhase::ServerTickEnd{world_running:true,..}) {
+            orient_use::tick();
             inventory::tick(host);
             bridge::tick(host);
         }
     }
     fn player_logged_out(&self,_:&mut dyn ServerHost,event:&mut PlayerLoggedOutEvent<'_>) {
+        orient_use::clear();
         inventory::logout(event.player);
         bridge::logout(event.player);
+    }
+
+    fn right_click_block(&self,host:mod_api::HostSide<'_>,event:&mut mod_api::RightClickBlockEvent<'_>)->Flow {
+        orient_use::click(host,event)
+    }
+    fn entity_place(&self,host:&mut dyn ServerHost,event:&mut mod_api::EntityPlaceEvent)->Flow {
+        orient_use::preview(host,event)
     }
 
     fn standalone_models(&self,_:&RegistrationContext,event:&mut StandaloneModelsEvent<'_>) {
@@ -559,7 +571,7 @@ impl Hooks for FinterLab {
     }
 
     fn setting_changed(&self,host:&mut dyn ClientHost,event:&mut mod_api::SettingChangedEvent<'_>) {
-        if matches!(event.key,smart::KEY|smart::SLOT|smart::AUTO|smart::VISUAL) {self.read_smart(host);return;}
+        if matches!(event.key,smart::KEY|smart::SLOT|smart::AUTO|smart::VISUAL|smart::STRICT) {self.read_smart(host);return;}
         let settings=render::Settings::read(host);
         self.state().apply_rendering(settings,event.key=="render_mode");
     }
@@ -608,6 +620,7 @@ impl Hooks for FinterLab {
             panel.smart=state.smart.enabled;
             panel.smart_slot=state.smart.slot;
             panel.auto=state.smart.auto;
+            panel.strict=state.smart.strict;
             panel.visual=state.smart.visual;
         }
         // Resolve only visible material rows. Cache registry keys while the

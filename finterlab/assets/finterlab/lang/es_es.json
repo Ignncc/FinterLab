@@ -10,6 +10,7 @@
   "setting.finterlab.smart": "Colocación asistida en supervivencia",
   "setting.finterlab.smart_slot": "Ranura de reposición (0 = solo barra)",
   "setting.finterlab.smart_orientation": "Orientación automática",
+  "setting.finterlab.smart_strict": "Orientación estricta",
   "setting.finterlab.smart_visual": "Ayuda visual de orientación",
   "setting.finterlab.mode": "Renderizado del plano",
   "setting.finterlab.solid": "Sólido",

@@ -7,18 +7,25 @@ use crate::orientation::{Look,Rule};
 pub const KEY:&str="smart_placement";
 pub const SLOT:&str="smart_slot";
 pub const AUTO:&str="smart_orientation";
+pub const STRICT:&str="smart_strict";
 pub const VISUAL:&str="smart_visual";
 const WAIT:u8=40;
 const LIMIT:usize=8;
 
 #[derive(Clone,Copy,PartialEq,Eq)]
-struct Hit { support:Pos, face:u8, at:Pos }
+pub(crate) struct Hit { pub support:Pos, pub face:u8, pub at:Pos }
 
 struct Exchange {
     pair:Pair, hit:Hit, index:usize, selected:u8, ticket:i64,
     rule:Rule,
+    intent:Option<String>,
     slab_support:Option<mod_api::BlockKey>,
     after:bool, answer:Option<bool>, left:u8, cancelled:bool,
+}
+
+struct OrientedUse {
+    ticket:i64, hit:Hit, index:usize, expected:String, selected:u8, slot:u8,
+    ready:bool, left:u8,
 }
 
 #[derive(PartialEq,Debug)]
@@ -26,7 +33,7 @@ enum Step { Wait, Swap, Use, VerifyOnly, Stop }
 
 impl Exchange {
     fn aligned(&self,current:Option<Hit>,previous:Look,now:Look)->bool{
-        current==Some(self.hit) && self.rule.allows(self.hit.face,previous,now)
+        current==Some(self.hit) && (self.intent.is_some() || self.rule.allows(self.hit.face,previous,now))
     }
     fn receive(&mut self,ticket:i64,after:bool,ok:bool){
         if self.ticket==ticket && self.after==after && self.answer.is_none(){self.answer=Some(ok);}
@@ -54,6 +61,7 @@ impl Exchange {
 pub struct Assist {
     pub enabled:bool,
     pub auto:bool,
+    pub strict:bool,
     pub visual:bool,
     look:Look,
     cue:Option<Cue>,
@@ -63,6 +71,7 @@ pub struct Assist {
     pending:Vec<(usize,u8)>,
     message:Option<(Arc<str>,u8,Pos)>,
     exchange:Option<Exchange>,
+    oriented:Option<OrientedUse>,
     ticket:i64,
     uncertain:bool,
 }
@@ -86,6 +95,7 @@ impl Assist {
         self.cue=None;
         self.look=Look::default();
         self.claimed=false;
+        self.oriented=None;
         if let Some(op)=self.exchange.take(){self.uncertain|=op.after;}
     }
     pub fn disconnected(&mut self){
@@ -96,7 +106,13 @@ impl Assist {
     pub fn changed_layer(&mut self){
         self.message=None;
         self.cue=None;
+        self.oriented=None;
         if let Some(op)=&mut self.exchange{op.cancelled=true;}
+    }
+    pub fn oriented(&mut self,ticket:i64,hit:Hit,expected:&str){
+        if let Some(op)=&mut self.oriented && op.ticket==ticket && op.hit==hit && op.expected==expected {
+            op.ready=true;
+        }
     }
     pub fn answer(&mut self,ticket:i64,after:bool,ok:bool){
         if let Some(op)=&mut self.exchange {op.receive(ticket,after,ok);}
@@ -105,7 +121,7 @@ impl Assist {
         std::array::from_fn(|i|self.pending.get(i).map(|p|p.0))
     }
     fn busy(&self,i:usize)->bool{
-        self.exchange.is_some() || self.pending.len()>=LIMIT || self.spent>=LIMIT as u8 ||
+        self.exchange.is_some() || self.oriented.is_some() || self.pending.len()>=LIMIT || self.spent>=LIMIT as u8 ||
             self.pending.iter().any(|p|p.0==i)
     }
     pub fn notice(&self)->Option<Arc<str>>{
@@ -134,7 +150,7 @@ impl Assist {
 }
 
 // The ordinary game ray must actually cross the shared face of the two cells.
-const FACES:[Pos;6]=[[0,-1,0],[0,1,0],[0,0,-1],[0,0,1],[-1,0,0],[1,0,0]];
+pub(crate) const FACES:[Pos;6]=[[0,-1,0],[0,1,0],[0,0,-1],[0,0,1],[-1,0,0],[1,0,0]];
 fn adjacent(pos:Pos,hit:mod_api::BlockHit)->Option<(Pos,u8)> {
     let face=FACES.iter().position(|&f|f==hit.face)?;
     let mut target=pos;
@@ -233,16 +249,28 @@ fn use_once(host:&mut dyn ClientHost,hit:Hit,selected:u8,slot:u8,lang:Language)-
     Ok(())
 }
 
+#[derive(Debug,PartialEq)]
+enum Route { Ordinary, Block, Smart }
+
+fn route(rule:Rule,auto:bool,strict:bool,merge:bool)->Route {
+    if rule==Rule::Plain {return Route::Smart;}
+    if !auto {return Route::Ordinary;}
+    if rule.automatic() && !merge {return Route::Smart;}
+    if strict {Route::Block}else{Route::Ordinary}
+}
+
 impl FinterLab {
     pub fn read_smart(&self,host:&dyn ClientHost)->bool {
         let enabled=host.setting_bool(KEY).unwrap_or(false);
         let auto=host.setting_bool(AUTO).unwrap_or(true);
+        let strict=host.setting_bool(STRICT).unwrap_or(false);
         let visual=host.setting_bool(VISUAL).unwrap_or(true);
         let slot=host.setting_f64(SLOT).filter(|v|v.is_finite() && (0.0..=9.0).contains(v))
             .map_or(0,|v|v.round() as u8);
         let mut st=self.state();
-        if st.smart.slot!=slot || st.smart.auto!=auto {st.smart.changed_layer();}
+        if st.smart.slot!=slot || st.smart.auto!=auto || st.smart.strict!=strict {st.smart.changed_layer();}
         st.smart.auto=auto;
+        st.smart.strict=strict;
         st.smart.visual=visual;
         if !visual {st.smart.cue=None;}
         st.smart.slot=slot;
@@ -251,8 +279,7 @@ impl FinterLab {
         enabled
     }
 
-    // Sample the player, never the F5 camera. Keep the previous completed
-    // tick for the direction guard. No block reads or palette-wide searches.
+    // Manual hints sample the player, never the F5 camera.
     pub fn tick_orientation(&self,host:&dyn ClientHost) {
         let visual={
             let mut st=self.state();
@@ -268,7 +295,7 @@ impl FinterLab {
         let mut st=self.state();
         let previous=std::mem::replace(&mut st.smart.look,now);
         let lang=st.lang;
-        let Some((hit,(index,name)))=target.and_then(|(h,_)|Some((h,cell(st.guide.as_ref()?,h.at)?))) else {
+        let Some((hit,support,(index,name)))=target.and_then(|(h,b)|Some((h,b,cell(st.guide.as_ref()?,h.at)?))) else {
             st.smart.cue=None;
             return;
         };
@@ -278,11 +305,16 @@ impl FinterLab {
             return;
         }
         let face=hit.face;
-        let ready=st.smart.auto && rule.allows(face,previous,now);
+        let merge=matches!(rule,Rule::Slab(_)) && host.block_state_id(name).is_some_and(|s|s.block()==support);
+        let automatic=st.smart.auto && rule.automatic() && !merge;
+        let ready=automatic || (!st.smart.auto && rule.allows(face,previous,now));
         if st.smart.cue.as_ref().is_some_and(|c|(c.index,c.face,c.ready,c.lang)==(index,face,ready,lang)){return;}
-        let prefix=if !st.smart.auto {lang.text("A mano · ","Manual · ")}
-            else if ready {lang.text("Orientación OK · ","Orientation OK · ")}else{""};
-        let hint=if st.smart.auto {rule.hint(name,face,lang)}else{crate::survival::orientation(name,lang)};
+        let prefix=if automatic {lang.text("Automática · ","Automatic · ")}
+            else if st.smart.auto && st.smart.strict {lang.text("Estricta · Bloqueado · ","Strict · Blocked · ")}
+            else {lang.text("A mano · ","Manual · ")};
+        let hint=if !st.smart.auto && rule.automatic() && !ready {
+            rule.hint(name,face,lang)
+        }else{crate::survival::orientation(name,lang)};
         let [x,y,z]=hit.at;
         let text=format!("{prefix}{hint} · {x} {y} {z}").into();
         st.smart.cue=Some(Cue{index,face,ready,lang,text});
@@ -306,12 +338,15 @@ impl FinterLab {
             if let Some(cancel)=st.smart.intercept(attempt,armed){return cancel;}
         }
         let Some((hit,support))=aim(host) else{
-            if let Some(op)=&mut self.state().smart.exchange {op.cancelled=true;}
+            let mut st=self.state();
+            st.smart.oriented=None;
+            if let Some(op)=&mut st.smart.exchange {op.cancelled=true;}
             return false;
         };
         let at=hit.at;
-        let (index,expected,serial,lang,refill,rule,previous)={
+        let (index,expected,serial,lang,refill,rule)={
             let mut st=self.state();
+            if st.smart.oriented.as_ref().is_some_and(|op|op.hit!=hit){st.smart.oriented=None;}
             if let Some(op)=&mut st.smart.exchange && op.hit!=hit {
                 // No click has been sent during preflight, so a newer aim can
                 // supersede it. After SWAP we must finish verification first.
@@ -331,25 +366,31 @@ impl FinterLab {
                 return true;
             }
             let rule=Rule::read(name);
-            // With auto off, leave directional blocks to the player's
-            // original click and hand. Plain blocks retain Smart Inventory.
-            if rule!=Rule::Plain && !st.smart.auto {return false;}
+            let merge=matches!(rule,Rule::Slab(_)) && host.block_state_id(name).is_some_and(|s|s.block()==support);
+            match route(rule,st.smart.auto,st.smart.strict,merge) {
+                Route::Ordinary=>return false,
+                Route::Block=>{
+                    let lang=st.lang;
+                    st.smart.claimed=true;
+                    st.smart.show(at,if merge {lang.text("Usa otro apoyo","Use another support")}
+                        else {lang.text("Estricta · Coloca en modo manual","Strict · Switch to manual")});
+                    return true;
+                }
+                Route::Smart=>{}
+            }
             let name=name.to_owned();
             st.smart.spent+=1;
             st.smart.claimed=true;
-            (i,name,st.serial,st.lang,st.smart.slot,rule,st.smart.look)
+            (i,name,st.serial,st.lang,st.smart.slot,rule)
         };
-        if rule!=Rule::Plain && !rule.allows(hit.face,previous,Look::read(host.local_rotation())) {
-            let mut st=self.state();
-            if !st.smart.visual {
-                st.smart.show(at,lang.text("Orientación incompatible","Incompatible orientation"));
-            }
-            return true;
-        }
+        let intent=rule.automatic().then_some(expected.as_str());
         if !empty(host,at) {return true;}
-        let result=match prepare(host,&expected,rule,support,refill,lang) {
-            Err(reason)=>Err(reason),
-            Ok((selected,slot,None))=>use_once(host,hit,selected,slot,lang),
+        let reason=match prepare(host,&expected,rule,support,refill,lang) {
+            Err(reason)=>reason,
+            Ok((selected,slot,None))=>{
+                self.dispatch_use(host,hit,index,selected,slot,intent);
+                return true;
+            }
             Ok((selected,_,Some(pair)))=>{
                 let ticket={
                     let mut st=self.state();
@@ -360,28 +401,82 @@ impl FinterLab {
                     let mut st=self.state();
                     if st.serial==serial && st.smart.enabled {
                         let slab_support=matches!(rule,Rule::Slab(_)).then_some(support);
-                        st.smart.exchange=Some(Exchange{pair,hit,index,selected,ticket,rule,slab_support,after:false,
+                        st.smart.exchange=Some(Exchange{pair,hit,index,selected,ticket,rule,intent:intent.map(str::to_owned),slab_support,after:false,
                             answer:None,left:WAIT,cancelled:false});
                         st.smart.show(at,lang.text("Comprobando inventario","Checking inventory"));
                     }
                     return true;
                 }
-                Err(lang.text("Usa la barra manualmente","Use hotbar manually").into())
+                lang.text("Usa la barra manualmente","Use hotbar manually").into()
             }
         };
         let mut st=self.state();
         if st.serial==serial && st.smart.enabled {
-            match result {
-                Ok(())=>st.smart.queued(index),
-                Err(reason)=>st.smart.show(at,&reason),
-            }
+            st.smart.show(at,&reason);
         }
         true
+    }
+
+    fn dispatch_use(&self,host:&mut dyn ClientHost,hit:Hit,index:usize,selected:u8,slot:u8,intent:Option<&str>){
+        let lang=self.state().lang;
+        if let Some(name)=intent {
+            let ticket={
+                let mut st=self.state();
+                st.smart.ticket=st.smart.ticket.wrapping_add(1);
+                st.smart.ticket
+            };
+            if crate::orient_use::request(host,hit,name,ticket){
+                let mut st=self.state();
+                st.smart.oriented=Some(OrientedUse{ticket,hit,index,expected:name.into(),selected,slot,ready:false,left:WAIT});
+                st.smart.show(hit.at,lang.text("Orientando","Orienting"));
+            }else{
+                self.state().smart.show(hit.at,lang.text("Orientación no disponible","Orientation unavailable"));
+            }
+            return;
+        }
+        let result=use_once(host,hit,selected,slot,lang);
+        let mut st=self.state();
+        match result {
+            Ok(())=>st.smart.queued(index),
+            Err(reason)=>st.smart.show(hit.at,&reason),
+        }
+    }
+
+    fn finish_orientation(&self,host:&mut dyn ClientHost,mut op:OrientedUse,lang:Language){
+        let at=op.hit.at;
+        let valid={
+            let st=self.state();
+            st.keys.armed && st.smart.enabled && st.smart.auto && st.survival && st.build.is_none()
+                && st.guide.as_ref().and_then(|g|cell(g,at))==Some((op.index,op.expected.as_str()))
+        };
+        let Some((_,support))=aim(host).filter(|(h,_)|valid && *h==op.hit && host.local_selected_slot()==Some(op.selected))
+            else {self.state().smart.message=None;return;};
+        if !op.ready {
+            op.left-=1;
+            let mut st=self.state();
+            if op.left>0 {st.smart.oriented=Some(op);}
+            else {st.smart.show(at,lang.text("Orientación sin confirmar","Orientation not confirmed"));}
+            return;
+        }
+        self.state().smart.spent+=1;
+        let rule=Rule::read(&op.expected);
+        if !empty(host,at) || !matches!(prepare(host,&op.expected,rule,support,0,lang),
+            Ok((_,slot,None)) if slot==op.slot) {
+            self.state().smart.show(at,lang.text("Destino o material cambiado","Target or item changed"));
+            return;
+        }
+        self.dispatch_use(host,op.hit,op.index,op.selected,op.slot,None);
     }
 
     pub fn tick_inventory(&self,host:&mut dyn ClientHost){
         let (operation,armed,lang)={
             let mut st=self.state();
+            if let Some(op)=st.smart.oriented.take(){
+                let lang=st.lang;
+                drop(st);
+                self.finish_orientation(host,op,lang);
+                return;
+            }
             if st.smart.exchange.is_none() && st.smart.message.is_none(){return;}
             (st.smart.exchange.take(),st.keys.armed,st.lang)
         };
@@ -399,7 +494,8 @@ impl FinterLab {
         let same={
             let st=self.state();
             let target=st.guide.as_ref().and_then(|g|cell(g,at));
-            target.is_some_and(|(i,_)|i==op.index) && op.aligned(current.map(|c|c.0),st.smart.look,now)
+            target.is_some_and(|(i,name)|i==op.index && op.intent.as_deref().is_none_or(|s|s==name))
+                && op.aligned(current.map(|c|c.0),st.smart.look,now)
         };
         let aimed=same && current.is_some_and(|(_,block)|op.slab_support.is_none_or(|b|b==block))
             && host.local_selected_slot()==Some(op.selected);
@@ -430,12 +526,7 @@ impl FinterLab {
         }
         // Only a matching second server observation and a fresh local read
         // can release this press. Clearing the job prevents replay.
-        let result=use_once(host,op.hit,op.selected,op.pair.destination(),lang);
-        let mut st=self.state();
-        match result {
-            Ok(())=>st.smart.queued(op.index),
-            Err(reason)=>st.smart.show(at,&reason),
-        }
+        self.dispatch_use(host,op.hit,op.index,op.selected,op.pair.destination(),op.intent.as_deref());
     }
 
     fn stop_inventory(&self,uncertain:bool,at:Pos,lang:Language){
@@ -455,7 +546,53 @@ mod tests {
 
     fn exchange()->Exchange{
         Exchange{pair:Pair::example(),hit:Hit{at:[0,1,0],support:[0;3],face:1},
-            index:0,selected:1,ticket:7,rule:Rule::Plain,slab_support:None,after:false,answer:None,left:WAIT,cancelled:false}
+            index:0,selected:1,ticket:7,rule:Rule::Plain,intent:None,slab_support:None,after:false,answer:None,left:WAIT,cancelled:false}
+    }
+
+    #[test]
+    fn incompatible_look_no_longer_blocks_automatic_refill_but_changing_target_does(){
+        let name="minecraft:oak_stairs[half=top,facing=north]";
+        let rule=Rule::read(name);
+        let mut op=Exchange{rule,intent:Some(name.into()),..exchange()};
+        let south=Look::read(Some([0.,10.]));
+        let west=Look::read(Some([90.,10.]));
+        assert!(!rule.allows(op.hit.face,south,west));
+        for strict in [false,true] {assert_eq!(route(rule,true,strict,false),Route::Smart);}
+        op.receive(7,false,true);
+        assert_eq!(op.step(op.aligned(Some(op.hit),south,west)),Step::Swap);
+        op.submitted();
+        op.receive(7,true,true);
+        assert_eq!(op.step(op.aligned(None,west,west)),Step::VerifyOnly);
+    }
+
+    #[test]
+    fn unsupported_or_merging_blocks_pass_original_click_only_in_permissive_or_manual_mode(){
+        for (rule,merge) in [(Rule::Manual,false),(Rule::Slab(true),true)] {
+            assert_eq!(route(rule,true,true,merge),Route::Block);
+            assert_eq!(route(rule,true,false,merge),Route::Ordinary);
+            assert_eq!(route(rule,false,true,merge),Route::Ordinary);
+        }
+        assert_eq!(route(Rule::Axis(0),false,false,false),Route::Ordinary);
+        assert_eq!(route(Rule::Plain,false,true,false),Route::Smart);
+    }
+
+    #[test]
+    fn orientation_reply_cannot_release_a_different_or_cancelled_press(){
+        let hit=exchange().hit;
+        let name="minecraft:oak_log[axis=z]";
+        let mut a=Assist::default();
+        for disconnect in [false,true]{
+            a.oriented=Some(OrientedUse{ticket:8,hit,index:1,expected:name.into(),selected:0,slot:1,ready:false,left:WAIT});
+            a.oriented(7,hit,name);
+            a.oriented(8,Hit{face:0,..hit},name);
+            a.oriented(8,hit,"minecraft:oak_log[axis=x]");
+            assert!(a.busy(1) && !a.oriented.as_ref().unwrap().ready);
+            a.oriented(8,hit,name);
+            assert!(a.oriented.as_ref().unwrap().ready && a.pending.is_empty());
+            if disconnect {a.disconnected();}else{a.changed_layer();}
+            a.oriented(8,hit,name);
+            assert!(!a.busy(1) && a.pending.is_empty());
+        }
     }
 
     #[derive(Default)]

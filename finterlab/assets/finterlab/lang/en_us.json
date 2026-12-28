@@ -10,6 +10,7 @@
   "setting.finterlab.smart": "Smart Placement in survival",
   "setting.finterlab.smart_slot": "Refill slot (0 = hotbar only)",
   "setting.finterlab.smart_orientation": "Auto orientation",
+  "setting.finterlab.smart_strict": "Strict orientation",
   "setting.finterlab.smart_visual": "Visual orientation guidance",
   "setting.finterlab.mode": "Plan rendering",
   "setting.finterlab.solid": "Solid",

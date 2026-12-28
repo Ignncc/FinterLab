@@ -45,6 +45,19 @@ pub enum Rule {
 }
 
 impl Rule {
+    pub fn automatic(self)->bool { !matches!(self,Self::Plain|Self::Manual) }
+
+    // Only these keys may come from a plan. Never copy power, inventory,
+    // water, stair corners, piston extension or other simulated properties.
+    pub fn keys(self)->&'static [&'static str] {
+        match self {
+            Self::Axis(_)=>&["axis"],
+            Self::Horizontal(_)|Self::Nearest(_)=>&["facing"],
+            Self::Slab(_)=>&["type"],
+            Self::Stair(..)|Self::Trapdoor(..)=>&["half","facing"],
+            _=>&[],
+        }
+    }
     pub fn read(state:&str)->Self {
         use Rule::*;
         let (id,properties)=state.split_once('[').unwrap_or((state,""));

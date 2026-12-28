@@ -276,20 +276,24 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         u.button([right-32.,top+24.,23.,20.],"+",SmartSlot(1),TILE);
         for (i,(label,on,action)) in [
             (tr("Orientación automática","Auto orientation"),p.auto,ToggleOrientation),
+            (tr("Sin orientación","If unsupported"),p.strict,ToggleStrict),
             (tr("Ayuda visual","Visual guidance"),p.visual,ToggleVisual),
         ].into_iter().enumerate() {
-            let row=top+48.+24.*i as f32;
+            let row=top+48.+(if body<116. {22.}else{24.})*i as f32;
             u.label(label,[left,row,w-126.,20.],PAPER,false);
-            u.button([right-111.,row,102.,20.],if on {tr("Activada","On")}else{tr("Desactivada","Off")},
+            let value=if action==ToggleStrict {
+                if on {tr("Estricta","Strict")}else{tr("Permisiva","Permissive")}
+            }else if on {tr("Activada","On")}else{tr("Desactivada","Off")};
+            u.button([right-111.,row,102.,20.],value,
                 action,if on {ACTIVE}else{TILE});
         }
-        if body>=154. {
-            let info=if p.auto {tr("Sigue la cara y la mirada del HUD.","Follow the HUD face and look cues.")}
-                else {tr("Orienta a mano con el objeto seleccionado.","Place directional blocks by hand.")};
-            u.label(info,[left,top+96.,w-18.,16.],MUTED,false);
-            u.label(tr("Solo intercambia bloques simples o huecos.","Swaps only plain blocks or empty slots."),[left,top+113.,w-18.,16.],MUTED,false);
+        if body>=160. {
+            let info=if !p.auto {tr("Orienta a mano con el objeto seleccionado.","Place directional blocks by hand.")}
+                else if p.strict {tr("Bloquea orientaciones no admitidas.","Blocks unsupported orientations.")}
+                else {tr("Sin asistencia se usa el objeto en mano.","Manual clicks use the held item.")};
+            u.label(info,[left,top+120.,w-18.,16.],MUTED,false);
         }
-        u.label(&format!("{} · {key}",tr("Atajo","Shortcut")),[left,bottom-21.,w-18.,18.],LILAC,false);
+        if body>=137. {u.label(&format!("{} · {key}",tr("Atajo","Shortcut")),[left,bottom-21.,w-18.,18.],LILAC,false);}
         hint=tr("Manual: usa solo la barra. Atajo en Controles.","Manual: hotbar only. Rebind in Controls.").into();
     } else if p.graphics {
         let v=p.rendering;
@@ -609,7 +613,7 @@ mod tests {
                     assert!(targets.iter().any(|(_,c)|*c==ToggleSmart));
                     smart.queue(SmartBuilding);
                     let (options,_,_)=paint(&mut d,[0.;2],&smart,|_,_,_,_|false);
-                    for action in [ToggleSmart,SmartSlot(-1),SmartSlot(1),ToggleOrientation,ToggleVisual] {
+                    for action in [ToggleSmart,SmartSlot(-1),SmartSlot(1),ToggleOrientation,ToggleVisual,ToggleStrict] {
                         let &([x,y,w,h],_)=options.iter().find(|(_,c)|*c==action).unwrap();
                         let mut clicked=smart.clone();
                         clicked.targets=options.clone();
