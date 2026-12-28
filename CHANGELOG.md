@@ -2,6 +2,13 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.8-beta.1.1 — Smart Placement Fix & Inventory Update
+
+- J sustituye a K por defecto para evitar el control de shaders de Horizon Extras. Se conservan reasignaciones. Interruptor directo en F8 → Plano actual y ajuste independiente de la tecla.
+- Reposición de la barra desde la mochila mediante un único intercambio oficial entre ranuras. Se verifica el estado en cliente y servidor antes del uso. Destino 1–9 (9 por defecto), opción Manual y protección de herramientas y pilas especiales.
+- Seguimiento de hasta ocho celdas distintas sin la espera global de beta.1. Se mantienen 192 lecturas por ciclo, una acción por pulsación y un solo intercambio en curso. Los avisos muestran coordenadas y se retiran al cambiar de objetivo.
+- [Límites y pruebas manuales](docs/0.9.8-beta.1.1.md). La orientación automática continúa pendiente.
+
 ## 0.9.8-beta.1 — Smart Placement Update
 
 - Colocación asistida opcional en supervivencia local. Con la guía fijada, **K** o **F8 → Plano actual → Construcción**. Preferencia persistente, atajo configurable y textos en español e inglés.
