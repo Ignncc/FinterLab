@@ -2,7 +2,23 @@
 
 Objetivo: construcción manual asistida en supervivencia. El servidor integrado conserva las operaciones de creativo y su historial. SDK de Horizon fijado en `c666da0`. Una prueba automatizada no valida la escena, la interacción ni la persistencia real del mundo.
 
-**Prioridad actual:** validar [0.9.7-beta.2](docs/0.9.7-beta.2.md) en Minecraft y registrar los resultados en [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md). Para reanudar el desarrollo en `beta/0.9.7-rendering`, consultar [AGENTS.md](AGENTS.md). Los pendientes de la tabla son áreas de trabajo; no implican una nueva entrega aprobada.
+**Prioridad actual:** recoger los resultados de [0.9.8-beta.1](docs/0.9.8-beta.1.md) antes de continuar. Rama `beta/0.9.8-smart-building`. La línea 0.9.7 permanece en beta.2 con pruebas manuales pendientes. Registrar los resultados por separado en [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
+
+## 0.9.8 · Smart Building
+
+Cada beta requiere compilación WASM y verificador correctos para el mismo commit, prerelease con `.hmod` verificado, cuestionario y resultados del usuario antes de avanzar.
+
+| Versión | Objetivo y condición de avance |
+| --- | --- |
+| beta.1 · Smart Placement | Implementado: mira y apoyo reales, selección en barra, avisos de mochila y faltantes, uso voluntario y relectura. Confirmación por estado sincronizado. [Alcance del SDK](wiki.md#colocación-asistida). Pendiente de probar en Minecraft. |
+| beta.2 · Block Orientation | Evaluar orientación por cara y dirección natural. Para propiedades que dependan del punto exacto, vecinos o ajustes posteriores, guiar al jugador. Documentar compatibilidad por familia y comprobar el estado final. |
+| beta.3 · Smart Outline | Contornos azul, amarillo y rojo por posición, modos combinables con holograma y ajustes en F8. Reutilizar parches locales y capa activa. Avance automático opcional, apagado inicialmente. |
+| beta.4 · Smart Materials | Totales, colocados, disponibles, faltantes, progreso, pilas y espacios según el límite real del objeto. Conservar iconos, añadir orden y actualizar capa y plano incrementalmente. |
+| beta.5 · Placement Restriction | Restricciones independientes y opcionales por posición, material y capa, aviso de orientación y suspensión configurable. Cancelar solo errores demostrables. |
+| beta.6 · Stability & Optimization | Integración, interfaz, persistencia, regresiones y medición de CPU, GPU y memoria con los planos de referencia. |
+| 0.9.8 · Smart Building | Solo después de las validaciones y autorización explícita del usuario. |
+
+## Etapas anteriores y horizonte de 1.0
 
 | Etapa | Implementado | Pendiente para cerrar la etapa |
 | --- | --- | --- |
@@ -23,7 +39,7 @@ Objetivo: construcción manual asistida en supervivencia. El servidor integrado 
 
 ## Comprobaciones en Horizon
 
-Usar primero las [15 comprobaciones de beta.2](docs/0.9.7-beta.2.md). Los 55–60 FPS con 300.000 bloques son la referencia de beta.1 comunicada por el usuario. Para comparar, repetir con la misma cámara, equipo, mundo y ajustes. El [banco de CPU](docs/rendering.md) excluye el dibujo dentro del juego.
+Usar el [cuestionario actual](docs/0.9.8-beta.1.md). Los 55–60 FPS con 300.000 bloques son la referencia de 0.9.7-beta.1 comunicada por el usuario. Para comparar, repetir con la misma cámara, equipo, mundo y ajustes. El [banco de CPU](docs/rendering.md) excluye el dibujo dentro del juego.
 
 ### Regresiones adicionales de versiones anteriores
 

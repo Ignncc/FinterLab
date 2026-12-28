@@ -8,7 +8,7 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 1. Desde la raíz del Codespace, consultar `git status -sb`, `git branch -vv` y
    `git log -5 --oneline --decorate`. Ejecutar `git fetch origin --tags` y
    comparar con la rama remota antes de editar. Respetar cambios sin guardar.
-2. La línea de desarrollo de 0.9.7 es **`beta/0.9.7-rendering`** en
+2. La línea de desarrollo de 0.9.8 es **`beta/0.9.8-smart-building`** en
    `Ignncc/FinterLab`. `main` conserva una versión anterior. Trabajar sobre
    la rama de desarrollo, sin mover etiquetas publicadas ni fusionar por rutina.
 3. Leer [estado y pasos reproducibles](DEVELOPMENT_STATUS.md), luego
@@ -17,7 +17,21 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
    Si la rama avanzó, comprobar el código y las versiones antes de asumir
    que siguen vigentes las cifras de este documento.
 
-### Última entrega verificada · 28 de diciembre de 2026
+### Smart Building · 28 de diciembre de 2026
+
+- [0.9.8-beta.1 · Smart Placement](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.1)
+  publicada como prerelease en `2bcf018`. [Actions 52210988143](https://github.com/Ignncc/FinterLab/actions/runs/52210988143)
+  correcta: 185 pruebas de biblioteca, 58 de escena y 89 del verificador
+  (con solapamiento). Descargas públicas del `.hmod` y tres planos verificadas.
+  Base `ccd9868` de `beta/0.9.7-rendering`;
+  0.9.7 sigue en beta.2 sin estable. Se preservan la rama y sus etiquetas.
+- **Detenerse tras beta.1.** Esperar los [12 resultados del usuario](docs/0.9.8-beta.1.md)
+  antes de iniciar orientación (beta.2). Ver [contratos del SDK](wiki.md#colocación-asistida),
+  [orden de las betas](ROADMAP.md) y [registro](DEVELOPMENT_STATUS.md).
+  Cada beta requiere pruebas, prerelease con `.hmod`, cuestionario en Markdown
+  y resultados antes de seguir. Ninguna estable está autorizada.
+
+### Referencia 0.9.7
 
 - [0.9.7-beta.2 — Gizmo & Placement Update](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.7-beta.2)
   publicada como **prerelease**. La etiqueta `v0.9.7-beta.2` apunta a `00e6013`.
@@ -28,7 +42,7 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
   Hay casos compartidos. Pasaron la comprobación del SDK y `ci/check.py`.
   Simulación de 300.000 bloques: 293 tandas y cero secciones reconstruidas
   con la caché preparada. El banco mide CPU nativa y excluye WASM, servidor y GPU.
-- **Siguiente comprobación:** recoger los resultados de las
+- **Pendiente de 0.9.7:** recoger los resultados de las
   [15 pruebas manuales de beta.2](docs/0.9.7-beta.2.md) en una copia de un
   mundo local. Priorizar F5/FOV y puntería, parpadeo entre holograma y terreno,
   cancelación, historial, recuperación de guía, FPS y memoria. Las 15 pruebas
@@ -45,6 +59,7 @@ Rust 2024, mod WASM con cliente y servidor integrado. Archivos en `finterlab/src
 | Planos | `format.rs` lee NBT acotado: Litematica multirregión, Sponge v1–3 y Alpha parcial; exporta Sponge v3. `clipboard.rs` captura selecciones y resuelve estados. `blueprint.rs` conserva paleta portátil, celdas en orden X, Z, Y, avisos, entidades y datos admitidos. |
 | Vista y controles | `scene.rs` transforma posiciones, giros y reflejos con `Pose`. `gizmo.rs` y `render.rs` comparten la geometría de dibujo y selección. V mueve, R gira. `sections.rs` calcula superficies; `render.rs` agrupa los modelos y los entrega por vista. |
 | Supervivencia | `guide.rs` lee terreno e inventario. `survival.rs` calcula progreso, capas, conflictos, navegación y materiales. `resume.rs` y `resume_data.rs` guardan la guía comprimida por carpeta del mundo y dimensión. Al reanudar se vuelve a observar el mundo. |
+| Colocación asistida | `smart.rs` vincula la mira del juego con la celda adyacente, elige la ranura e intenta un solo uso voluntario. `Guide::scan_priority` relee el destino. K reasignable, preferencia `smart_placement` apagada inicialmente. |
 | Creativo | `bridge.rs` valida y transporta solicitudes por `finterlab:arch` v9. `placement.rs` gestiona comprobación, escritura, entidades, restauración e historial. `progress.rs` valida las tandas y mantiene los contadores y la máscara temporal del cliente. |
 
 ## Sistemas que deben preservarse
@@ -52,8 +67,12 @@ Rust 2024, mod WASM con cliente y servidor integrado. Archivos en `finterlab/src
 - **Permisos y datos:** solo el propietario local, en creativo, a solas y en
   la dimensión correcta puede editar. Conservar la validación del servidor,
   las comprobaciones de altura, bordes, carga, jugador y contenido protegido.
-  La guía de supervivencia es de solo lectura (hasta 192 consultas de bloques por
-  ciclo). Enter fija la guía o cambia de capa en supervivencia y coloca en
+  El seguimiento de supervivencia es de solo lectura (hasta 192 consultas de
+  bloques por ciclo contando la comprobación al pulsar). La asistencia opcional
+  solo usa la interacción oficial en guía local fijada. Conservar alcance,
+  cara real, reglas del servidor y una pulsación por intento. Nunca contar como
+  éxito un envío encolado, reintentar automáticamente ni intercambiar pilas.
+  Enter fija la guía o cambia de capa en supervivencia y coloca en
   creativo. Conservar Inicio, las reasignaciones y el ratón fuera del gizmo.
 - **Compatibilidad:** una celda cero puede ser aire, una omisión o un hueco
   entre regiones. Ni borrar terreno ni marcar sobrantes a partir de ese dato.

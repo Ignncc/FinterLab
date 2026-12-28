@@ -1,4 +1,45 @@
-# FinterLab · continuidad de 0.9.7-beta.2
+# FinterLab · continuidad de 0.9.8-beta.1
+
+## Smart Placement · 28 de diciembre de 2026
+
+- **[Prerelease pública](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.1)**
+  · [Descarga directa](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.1/finterlab-0.9.8-beta.1.hmod).
+  Etiqueta `v0.9.8-beta.1` en `2bcf0183429e544d9ab688b09948a8c1505eaef3`.
+  [Actions 52210988143](https://github.com/Ignncc/FinterLab/actions/runs/52210988143):
+  `build` y `plan-checker` correctos. Pasaron 185 pruebas de biblioteca, 58
+  de escena y 89 del verificador (con casos compartidos), el SDK y `ci/check.py`.
+  Banco CPU nativo de creativo con 300.000 bloques: 293 tandas, mediana de
+  129,295 µs, p95 de 143,005 µs y cero secciones reconstruidas con caché preparada.
+- WASM de 17.824.056 bytes. `.hmod` de 4.350.003 bytes, SHA-256
+  `69bf60a8ff175d29b3a21902bd3ccc74b9790f2a688a2078ac632c27a15a351d`.
+  Comprobados el registro de Actions, 20 fuentes Rust, README, llamadas
+  de la asistencia y permisos. Descargados sin autenticación los cuatro
+  adjuntos: mod idéntico al de Actions y planos idénticos a los probados.
+  Notas verificadas contra `docs/0.9.8-beta.1.md`.
+- Rama `beta/0.9.8-smart-building` de `Ignncc/FinterLab`, abierta desde `ccd9868`
+  limpio y sincronizado. `beta/0.9.7-rendering` permanece intacta. No existe
+  estable 0.9.7. Las pruebas de 0.9.7-beta.2 siguen pendientes; solo
+  0.9.7-beta.1 tiene 15 respuestas positivas y 55–60 FPS comunicados.
+- Prueba de concepto `274c6f1`, integración `deb3c9a`, candidata `2bcf018`.
+  SDK y permisos sin cambios. [Decisiones y fuentes oficiales](wiki.md#colocación-asistida).
+  Selección de barra en supervivencia local con K o F8. Uso oficial sobre
+  apoyo real; sin intercambio de pilas ni control de cámara. Relectura
+  prioritaria de la celda sincronizada. Sin acuse por acción ni motivo de
+  rechazo; tras 40 ciclos se deja de priorizar y continúa el barrido normal.
+- Codespaces: `cargo check --locked` correcto, 37 pruebas específicas sin
+  fallos (`smart:: shortcuts:: panel:: guide:: survival:: tests::survival_`).
+  Con `FINTERLAB_PLANS="$PWD/dist"` se leyeron los tres `.schem` de referencia,
+  cotejados con los hashes de Releases. Simulación de una actualización en la
+  última celda ocupada: 24, 191 y 191 lecturas de guía respectivamente, más
+  una reservada para la pulsación, una sola celda cambiada. Sin ejecución
+  del cliente de Minecraft. No se modificaron el renderer, el gizmo ni el
+  canal de edición en creativo.
+- **Siguiente paso:** esperar las [12 respuestas manuales de 0.9.8-beta.1](docs/0.9.8-beta.1.md).
+  Priorizar sincronización de ranura y consumo, pulsación mantenida, rechazos,
+  estado al cambiar de capa y rendimiento. No iniciar beta.2 sin resultados.
+  [Roadmap](ROADMAP.md) · [Preparación](#reanudar) · [Publicación](#publicar-una-beta).
+
+## Base anterior · 0.9.7-beta.2
 
 Repositorio `Ignncc/FinterLab`, rama `beta/0.9.7-rendering`. Base de beta.2:
 `e693552` (0.9.7-beta.1, Actions 52172320250, correcta). SDK fijado:
@@ -211,10 +252,10 @@ git status -sb
 git fetch origin --tags
 git branch -vv
 git log -5 --oneline --decorate
-git rev-list --left-right --count HEAD...origin/beta/0.9.7-rendering
-git diff --stat v0.9.7-beta.2..HEAD
-gh run view 52180341524
-gh release view v0.9.7-beta.2
+git rev-list --left-right --count HEAD...origin/beta/0.9.8-smart-building
+git diff --stat v0.9.8-beta.1..HEAD
+gh run view 52210988143
+gh release view v0.9.8-beta.1
 ```
 
 En la rama activa, `0 0` indica que ambos extremos coinciden. Para recuperar
@@ -222,7 +263,7 @@ el mod y los tres `.schem` de prueba en un directorio nuevo:
 
 ```sh
 dest=$(mktemp -d)
-gh release download v0.9.7-beta.2 --repo Ignncc/FinterLab --dir "$dest"
+gh release download v0.9.8-beta.1 --repo Ignncc/FinterLab --dir "$dest"
 sha256sum "$dest"/*
 ```
 

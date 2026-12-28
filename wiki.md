@@ -1,12 +1,26 @@
 # FinterLab · Guía de desarrollo de supervivencia e importación
 
-**28 de diciembre de 2026** · 0.9.7-beta.2 · Horizon `c666da0` · Rust → WASM → `.hmod` · [Estado de las betas](ROADMAP.md)
+**28 de diciembre de 2026** · 0.9.8-beta.1 · Horizon `c666da0` · Rust → WASM → `.hmod` · [Estado de las betas](ROADMAP.md)
 
 En un mundo local de supervivencia, el jugador construye a mano. Abre la biblioteca con **F8** y elige **Ver en mundo**. Usa **V** para mover el plano, **R** para girarlo y **Enter** para fijar la guía. Después, usa **Enter** o **Re Pág** para subir una capa y **Av Pág** para bajar. **F8 → Plano actual → Materiales** compara el trabajo pendiente con el inventario al abrir el menú.
 
 En creativo, **Enter coloca bloques reales**. El servidor solo permite editar al dueño si está solo y en creativo. FinterEdit es otro proyecto.
 
-Para retomar una tarea, consulta [AGENTS.md](AGENTS.md) y [el estado y las pruebas](DEVELOPMENT_STATUS.md). En `beta/0.9.7-rendering`, `git diff v0.9.7-beta.2..HEAD -- finterlab/src/` muestra los cambios de código desde el paquete publicado. El [README](README.md) cubre instalación y uso.
+Para retomar una tarea, consulta [AGENTS.md](AGENTS.md) y [el estado y las pruebas](DEVELOPMENT_STATUS.md). En `beta/0.9.8-smart-building`, `git diff v0.9.7-beta.2..HEAD -- finterlab/src/` muestra los cambios desde la base anterior. El [README](README.md) cubre instalación y uso.
+
+## Colocación asistida
+
+Prueba de concepto `274c6f1`: el compilador comprobó las firmas públicas del SDK y una prueba simuló el impacto y la comparación del eje. Integración `deb3c9a`: [smart.rs](finterlab/src/smart.rs), con preferencia `smart_placement` inicialmente apagada, **K** reasignable y F8. La prueba en Minecraft está pendiente.
+
+| Decisión | Contrato oficial de la Nightly fijada |
+| --- | --- |
+| Una acción por pulsación de Usar | [interaction_key_mapping_triggered](https://github.com/horizon-rust/horizon/blob/c666da0ce8ba97d5542e9d321d40f9df10455e29/crates/horizon-mod-vocab/src/hooks/interaction_key_mapping_triggered.rs#L79-L97): distinguir `Press` y `Held`, mano principal. Consumir la acción asistida y sus repeticiones para evitar un segundo uso. |
+| Destino apoyado | [crosshair_target](https://github.com/horizon-rust/horizon/blob/c666da0ce8ba97d5542e9d321d40f9df10455e29/crates/horizon-mod-vocab/src/host/client_view.rs#L300-L306) devuelve la intersección real con alcance y oclusión. El holograma carece de colisión. Se intersecta la cara exterior con la celda contigua del plano orientado mediante un índice X/Z/Y. Se comprueba que esté cargada y vacía, incluso si aún figura como desconocida. Sin barrido adicional del plano. |
+| Objeto y ranura | [block_item e item_block](https://github.com/horizon-rust/horizon/blob/c666da0ce8ba97d5542e9d321d40f9df10455e29/crates/horizon-mod-vocab/src/host/block_states.rs#L64-L74) deben coincidir en ambos sentidos. [local_inventory y local_selected_slot](https://github.com/horizon-rust/horizon/blob/c666da0ce8ba97d5542e9d321d40f9df10455e29/crates/horizon-mod-vocab/src/host/players.rs#L482-L493) conservan huecos y orden, excluyendo mano secundaria. `select_hotbar_slot` elige 0–8. El cambio 9–35 se deja al jugador: `swap_inventory_slots` modifica inventario y su contrato advierte de intercambios parciales. |
+| Interacción y orientación | [send_use_item_on](https://github.com/horizon-rust/horizon/blob/c666da0ce8ba97d5542e9d321d40f9df10455e29/crates/horizon-mod-vocab/src/host/players.rs#L519-L557) envía apoyo, cara real y mano con cursor central y secuencia 0. La cara puede influir en el eje y la mirada en la dirección. Mitad, bisagra y conexiones dependen del juego. Se mantiene `survival::compare` y su conjunto de propiedades estructurales. No se fuerza cámara ni estado. |
+| Resultado | Sin predicción local de este envío. Un `true` indica encolado. `Guide::scan_priority` relee primero el destino, comparte las 192 consultas con la comprobación inicial, la selección de errores y la capa, y alimenta la caché existente. Espera hasta 40 ciclos antes de avisar. No hay atribución inequívoca a un paquete: [client_block_changed](https://github.com/horizon-rust/horizon/blob/c666da0ce8ba97d5542e9d321d40f9df10455e29/crates/horizon-mod-vocab/src/hooks/client_block_changed.rs#L4-L22) puede omitir estados iguales o reemplazos de columna. Evitamos un hook global por escritura. |
+
+Para probar los tres archivos de Releases en Codespaces, con los `.schem` en `dist/`: `FINTERLAB_PLANS="$PWD/dist" cargo test --locked --manifest-path finterlab/Cargo.toml --lib smart:: -- --nocapture`. Sin la variable se usan volúmenes sintéticos para CI. Se simulan las observaciones del mundo; no se envían interacciones al juego.
 
 ## Dos formas de mostrar el progreso
 
