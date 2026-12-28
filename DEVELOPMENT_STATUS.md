@@ -2,6 +2,7 @@
 
 ## Smart Outline Improvements · 28 de diciembre de 2026
 
+- [Prerelease y etiqueta `v0.9.8-beta.3.1`](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.3.1) en `2019b56bd56f49ebffd7ea70ce8b271405cdfdf3`. [Actions 52411345020](https://github.com/Ignncc/FinterLab/actions/runs/52411345020) correcta para ese commit: 2 pruebas dirigidas y `universal_plan`, SDK `c666da0` y `ci/check.py`. WASM de 17.936.431 bytes y [paquete](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.3.1/finterlab-0.9.8-beta.3.1.hmod) de 4.428.875 bytes, SHA-256 `a7567ea1a2d6168731f07c0426bbd8b32204ff655ae51dbd21c7ccbc3b92a207` cotejado con Actions. Notas y etiqueta comprobadas. Ambas descargas públicas coinciden byte a byte con el artefacto y el plano de beta.3.
 - Actualización menor autorizada desde `c4d3d87`. Combinado inicial en supervivencia y Holograma en creativo. Registro de Horizon y restauración comparten valores iniciales; las claves y los índices guardados de beta.3 se conservan.
 - Codespaces: dos pruebas dirigidas correctas. El plano universal existente pasa de 16 pendientes a 0, se simula romper la piedra (1 modelo y 12 aristas) y se corrige de nuevo (0). Se comprueban los lotes preparados en CPU. [Validación de texturas en Minecraft pendiente](docs/0.9.8-beta.3.1.md). Sin benchmarks. Detenerse antes de beta.4.
 
