@@ -14,6 +14,22 @@ use scene::{Operation,Pose,Pos};
 use blueprint::{Actor,Blueprint,Cargo};
 use placement::{World,Bounds,Task,History};
 
+#[test]
+fn universal_plan() {
+    let clip=format::decode(include_bytes!("FinterLab-Test.schem"),false).unwrap();
+    assert_eq!((clip.count,clip.ignored,clip.span),(16,0,[7,2,3]));
+    assert_eq!(clip.data.iter().filter(|&&id|id!=0).count(),16);
+    let mut guide=survival::Guide::new(clip.into(),[0;3],(-64,384)).unwrap();
+    guide.scan(|_,expected|survival::compare(expected,"minecraft:air"));
+    assert_eq!((guide.total.unknown,guide.total.done,guide.total.wrong),(0,0,0));
+    guide.scan(|_,expected|survival::compare(expected,expected));
+    assert_eq!(guide.total.done,16);
+    guide.change(1);
+    assert_eq!(guide.current().done,12);
+    guide.change(1);
+    assert_eq!(guide.current().done,4);
+}
+
 #[derive(Default)]
 struct Map {
     blocks:BTreeMap<Pos,usize>,

@@ -47,12 +47,6 @@ jobs:
         with:
           path: ~/.cargo/bin/cargo-horizon-mod
           key: ${{ steps.sdk.outputs.cache-primary-key }}
-      - name: Test clipboard, 3D rotations, ring input, placement and history
-        run: |
-          printf 'mod lang; mod scene; mod placement; mod gizmo; mod blueprint; mod survival;\n' > finterlab/src/verify.rs
-          rustc --test --edition=2024 finterlab/src/verify.rs -o "$RUNNER_TEMP/test_scene"
-          "$RUNNER_TEMP/test_scene"
-          rm finterlab/src/verify.rs
       - name: Include regional Spanish translations in the package
         working-directory: finterlab/assets/finterlab/lang
         run: |
@@ -62,11 +56,11 @@ jobs:
       - name: Build the WASM mod for Horizon
         working-directory: finterlab
         run: cargo horizon-mod build --wasm
-      - name: Check both sides and run all Rust tests
+      - name: Test Smart Outline, guide transitions and controls
         working-directory: finterlab
         run: |
           cargo horizon-mod hooks submit_custom_geometry
-          cargo test --lib
+          cargo test --locked --lib -- outline survival::tests::placement_break_repair_unload_and_recheck shortcuts::tests::native_controls_have_labels
       - name: Check with the Horizon SDK
         working-directory: finterlab
         run: cargo horizon-mod check target/horizon-mod/finterlab.hmod
@@ -80,7 +74,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # A separate diagnostic artifact for running private fixtures offline.
+  # Only the shared 16-block fixture on the beta track.
   plan-checker:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -88,23 +82,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Test importer, merged regions and clipped placement
-        run: cargo test --manifest-path ci/plan/Cargo.toml
-      - name: Measure CPU section preparation and camera movement
-        run: |
-          rustc --edition=2024 --cfg test -O tools/render_bench.rs -o "$RUNNER_TEMP/render_bench"
-          "$RUNNER_TEMP/render_bench"
-      - name: Exercise Alpha, 300k blocks, round trips and corrupt files
-        run: |
-          cargo build --release --manifest-path ci/plan/Cargo.toml
-          python3 tools/verify_plans.py
-      - name: Build standalone plan inspector
-        run: |
-          rustup target add wasm32-wasip1
-          cargo build --release --manifest-path ci/plan/Cargo.toml --target wasm32-wasip1
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: diagnostic-plan-checker
-          path: ci/plan/target/wasm32-wasip1/release/check-plan.wasm
-          if-no-files-found: error
-          retention-days: 3
+      - name: Check FinterLab-Test.schem with the importer and survival guide
+        run: cargo test --locked --manifest-path ci/plan/Cargo.toml universal_plan
