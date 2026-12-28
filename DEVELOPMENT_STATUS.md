@@ -6,6 +6,16 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
 
 ## 0.9.7-beta.2 · Gizmo & Placement Update
 
+- **[Prerelease pública verificada](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.7-beta.2)**.
+  La etiqueta `v0.9.7-beta.2` apunta al commit compilado `00e6013`.
+  [Descarga directa del mod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.7-beta.2/finterlab-0.9.7-beta.2.hmod).
+  Verificados los hashes y descargados los cuatro adjuntos sin autenticación:
+  el mod coincide byte a byte con Actions y los tres planos con los ensayados.
+  Notas idénticas a `docs/0.9.7-beta.2.md`. Solo se publicó la beta.
+- **Pendiente:** las 15 pruebas de beta.2 en Minecraft. Revisar en especial
+  la selección con F5, profundidad y parpadeo durante la sincronización,
+  cancelación en un mundo de prueba, FPS y RAM/VRAM con 300.000 bloques.
+  Mantener el mundo abierto hasta recibir el resultado de cada operación.
 - Rama recuperada limpia `beta/0.9.7-rendering`, sincronizada en `eca0b09`.
   Se conserva el renderer de `e693552`, la Nightly y la API indicadas arriba.
 - **Resultado comunicado por el usuario para beta.1:** 15 pruebas manuales
@@ -47,14 +57,19 @@ Horizon Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API 0.2.
   tras calentar la caché. CPU nativa sintética, sin medición en Minecraft.
 - `6b37002` guarda las pruebas y el banco de colocación. Actualizados los
   manifiestos, Cargo.lock, ambos README y CHANGELOG para 0.9.7-beta.2.
-- Candidata `00e60130d04a2b1435490f64fd3bce4bde7d3a28` enviada a
-  [Actions 52180341524](https://github.com/Ignncc/FinterLab/actions/runs/52180341524).
+- Compilación oficial de `00e60130d04a2b1435490f64fd3bce4bde7d3a28`:
+  [Actions 52180341524](https://github.com/Ignncc/FinterLab/actions/runs/52180341524)
+  correcta en `build` y `plan-checker`. 58 pruebas de escena, 179 de biblioteca
+  y 89 del verificador correctas, `cargo horizon-mod check` y `ci/check.py` OK.
+  WASM de 17.810.771 bytes; `.hmod` de 4.337.912 bytes. Auditoría independiente:
+  coinciden los 19 archivos Rust, el README, idiomas, SDK, permisos y hashes.
+  SHA-256 del `.hmod`: `5e69fa994c043cd36d5e41c13addc91f428f77bdf63bd3e0bc2ed5d2e32ea295`.
+  En Actions, 293 tandas de geometría de colocación: 127,66 µs de mediana,
+  143,94 µs p95, 37.504 bytes de máscara y cero secciones reconstruidas.
   El verificador de la candidata recorrió los tres `.schem` de prueba en
   ocho poses, incluido historial y Survival, y conservó el contenido Sponge
   descomprimido al reexportar. [Método y mediciones](docs/rendering.md).
   [Notas y 15 comprobaciones manuales](docs/0.9.7-beta.2.md).
-  Pendiente: verificar ambos trabajos y el artefacto, publicar la prerelease
-  y comprobar beta.2 dentro del juego.
 
 ## 0.9.7-beta.1 · beta publicada y probada
 
@@ -163,7 +178,7 @@ git log -5 --oneline
 gh run list --branch beta/0.9.7-rendering --limit 3
 gh run view 52180341524
 gh release view v0.9.7-beta.2
-git diff 00e6013..HEAD -- finterlab/ ci/ .github/ tools/
+git diff v0.9.7-beta.2..HEAD -- finterlab/ ci/ .github/ tools/
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo test --locked --manifest-path finterlab/Cargo.toml --lib
 rustc --edition=2024 --cfg test -O tools/render_bench.rs -o /tmp/opencode/render_bench
