@@ -262,7 +262,23 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     let rw=right-9.-rx;
     let bottom=top+body;
     let hint;
-    if p.graphics {
+    if p.smart_page {
+        u.label(tr("Construcción asistida","Smart Building"),[left,y+33.,w-112.,17.],LILAC,false);
+        u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Active,TILE);
+        u.label(tr("Colocación asistida","Smart Placement"),[left,top,w-126.,20.],PAPER,false);
+        u.button([right-111.,top,102.,20.],if p.smart {tr("Activada","On")}else{tr("Desactivada","Off")},
+            ToggleSmart,if p.smart {ACTIVE}else{TILE});
+        let key=p.smart_key.as_deref().unwrap_or("–");
+        for (i,line) in [
+            tr("Apunta a la cara de apoyo del bloque.","Aim at the supporting face."),
+            tr("Usar selecciona el material de la barra.","Use selects the material from the hotbar."),
+            tr("Un intento por pulsación. Espera al servidor.","One try per press. Wait for the server."),
+        ].into_iter().enumerate() {
+            u.label(line,[left,top+29.+i as f32*17.,w-18.,16.],MUTED,false);
+        }
+        u.label(&format!("{} · {key}",tr("Atajo","Shortcut")),[left,bottom-21.,w-18.,18.],LILAC,false);
+        hint=tr("Cambia el atajo en Controles → FinterLab.","Rebind in Controls → FinterLab.").into();
+    } else if p.graphics {
         let v=p.rendering;
         let toggle=|on|if on {tr("Activado","On")}else{tr("Desactivado","Off")};
         let step=(body/if v.solid {4.}else{5.}).floor().min(34.);
@@ -377,7 +393,11 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
                     u.label(tr("Construye a mano","Build by hand"),[rx,top+2.*step,rw,bh],GREEN,true);
                     u.button([rx,top+3.*step,rw,bh],tr("Fijar guía","Pin guide"),Guide,PURPLE);
                 }
-                u.button([rx,bottom-bh,rw,bh],tr("Ocultar","Hide"),Hide,TILE);
+                if p.progress.is_some() {
+                    let title=if bw>=104. {tr("Construcción","Smart Building")}else{"Smart"};
+                    u.button([rx,bottom-bh,bw,bh],title,SmartBuilding,if p.smart {ACTIVE}else{TILE});
+                    u.button([rx+bw+4.,bottom-bh,bw,bh],tr("Ocultar","Hide"),Hide,TILE);
+                } else {u.button([rx,bottom-bh,rw,bh],tr("Ocultar","Hide"),Hide,TILE);}
             } else {
                 u.button([rx,top+2.*step,bw,bh],tr("Comprobar","Check"),Check,TILE);
                 u.button([rx+bw+4.,top+2.*step,bw,bh],tr("Ocultar","Hide"),Hide,TILE);
@@ -570,6 +590,12 @@ mod tests {
                 assert!(targets.iter().any(|(_,click)|*click==expected));
                 if !active {assert!(targets.iter().any(|(_,click)|*click==Sort));}
                 if p.survival {
+                    let mut smart=p.clone();
+                    assert!(targets.iter().any(|(_,c)|*c==SmartBuilding));
+                    smart.queue(SmartBuilding);
+                    let (options,_,_)=paint(&mut d,[0.;2],&smart,|_,_,_,_|false);
+                    assert!(options.iter().any(|(_,c)|*c==ToggleSmart));
+                    assert!(smart.key("key.keyboard.escape") && !smart.smart_page);
                     assert!(targets.iter().any(|(_,c)|*c==Navigate(-1)));
                     let &([x,y,w,h],_)=targets.iter().find(|(_,c)|*c==Layer(0)).unwrap();
                     let mut clicked=p.clone();
@@ -578,6 +604,7 @@ mod tests {
                     assert_eq!(clicked.pending,Some(Layer(0)));
                     assert!(!targets.iter().any(|(_,c)|matches!(c,Place|Confirm|Undo|Redo)));
                 }else{
+                    assert!(!targets.iter().any(|(_,c)|*c==SmartBuilding));
                     assert!(!targets.iter().any(|(_,c)|*c==Layer(0)));
                 }
                 if confirm {assert!(targets.iter().all(|(_,c)|matches!(c,Confirm|Cancel|Close)));}

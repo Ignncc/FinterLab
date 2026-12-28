@@ -4,16 +4,18 @@ use mod_api::{ClientHost,KeyAction,KeyRegistration,KeyConflictContext,Registrar}
 use crate::{State,scene::Mode,lang::Language,shelf::ID};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Shortcut { Rings, Move, Place, Undo, Redo, AllLayers }
-const KEYS:[(Shortcut,&str,&str);6]=[
+pub enum Shortcut { Rings, Move, Place, Undo, Redo, AllLayers, Smart }
+const KEYS:[(Shortcut,&str,&str);7]=[
     (Shortcut::Rings,"rings","key.keyboard.r"),
     (Shortcut::Move,"move","key.keyboard.v"),
     (Shortcut::Place,"place","key.keyboard.enter"),
     (Shortcut::Undo,"undo","key.keyboard.z"),
     (Shortcut::Redo,"redo","key.keyboard.y"),
     (Shortcut::AllLayers,"all_layers","key.keyboard.home"),
+    (Shortcut::Smart,"smart","key.keyboard.k"),
 ];
 const ALL:usize=Shortcut::AllLayers as usize;
+const SMART:usize=Shortcut::Smart as usize;
 fn default_mods(action:Shortcut)->u32 {
     if matches!(action,Shortcut::Undo|Shortcut::Redo){2}else{0}
 }
@@ -28,23 +30,25 @@ pub fn register(r:&mut dyn Registrar) {
 #[derive(Clone,Debug)]
 pub struct Bindings {
     keys:[(String,u32);KEYS.len()],
-    all_layers_conflict:bool,
+    external:[bool;KEYS.len()],
 }
 impl Bindings {
     pub fn read(host:&dyn ClientHost)->Self {
         let keys=KEYS.map(|(action,id,default)|host.mod_key(ID,id)
             .map(|(key,mods)|(key,mods.bits)).unwrap_or_else(||(default.into(),default_mods(action))));
-        let mut bindings=Self{keys,all_layers_conflict:false};
+        let mut bindings=Self{keys,external:[false;KEYS.len()]};
         // Only refresh on control reactivation or when opening F8, never per tick.
-        if bindings.keys[ALL].0!="key.keyboard.unknown" {
+        if [ALL,SMART].iter().any(|&i|bindings.keys[i].0!="key.keyboard.unknown") {
             bindings.check_external(&host.all_keybinds());
         }
         bindings
     }
     fn check_external(&mut self,registered:&[mod_api::RegisteredKeyBind]){
-        let (key,bits)=&self.keys[ALL];
-        self.all_layers_conflict=registered.iter().any(|b|b.owner!=ID && b.key==*key && b.modifiers==*bits &&
-            b.context.conflicts(KeyConflictContext::InGame));
+        for i in [ALL,SMART] {
+            let (key,bits)=&self.keys[i];
+            self.external[i]=registered.iter().any(|b|b.owner!=ID && b.key==*key && b.modifiers==*bits &&
+                b.context.conflicts(KeyConflictContext::InGame));
+        }
     }
     fn reserved(key:&str,bits:u32)->bool {
         bits==0 && matches!(key,"key.keyboard.f8"|"key.keyboard.page.up"|"key.keyboard.page.down")
@@ -60,7 +64,8 @@ impl Bindings {
                 found=Some(KEYS[i].0);
             }
         }
-        found.filter(|&action|action!=Shortcut::AllLayers || !(self.all_layers_conflict || Self::reserved(key,bits)))
+        found.filter(|&action|!matches!(action,Shortcut::AllLayers|Shortcut::Smart) ||
+            !(self.external[action as usize] || Self::reserved(key,bits)))
     }
 
     fn label(&self,i:usize,lang:Language)->String {
@@ -81,6 +86,10 @@ impl Bindings {
                 return Some(lang.text("Todas las capas requiere una tecla del teclado.",
                     "All layers requires a keyboard key.").into());
             }
+            if i==SMART && key.starts_with("key.mouse.") {
+                return Some(lang.text("La colocación asistida requiere una tecla del teclado.",
+                    "Smart Placement needs a keyboard key.").into());
+            }
             if key=="key.keyboard.f8" && *bits==0 {
                 return Some(lang.text("F8 abre la biblioteca · Cambia el atajo en Controles",
                     "F8 opens the library · Change the key in Controls").into());
@@ -97,6 +106,10 @@ impl Bindings {
         let (key,bits)=&self.keys[ALL];
         if self.resolve(key,*bits)!=Some(Shortcut::AllLayers){return None;}
         Some(self.label(ALL,lang))
+    }
+    pub fn smart_label(&self,lang:Language)->Option<String>{
+        let (key,bits)=&self.keys[SMART];
+        (self.resolve(key,*bits)==Some(Shortcut::Smart)).then(||self.label(SMART,lang))
     }
     fn hints(&self,lang:Language,survival:bool)->String {
         self.warning(lang).unwrap_or_else(||{
@@ -167,7 +180,7 @@ impl State {
             Shortcut::Rings=>Mode::Rings(None),
             Shortcut::Move=>Mode::All,
             Shortcut::Place=>return mode.models(),
-            Shortcut::Undo|Shortcut::Redo=>return false,
+            Shortcut::Undo|Shortcut::Redo|Shortcut::Smart=>return false,
         };
         if mode!=target {
             scene.release();
@@ -186,7 +199,7 @@ mod tests {
     fn keys()->Keyboard {
         let mut k=Keyboard::default();
         let keys=KEYS.map(|(op,_,key)|(key.to_string(),default_mods(op)));
-        k.configure(Bindings{keys,all_layers_conflict:false},Language::Spanish,false);
+        k.configure(Bindings{keys,external:[false;KEYS.len()]},Language::Spanish,false);
         k.armed=true;
         k
     }
@@ -256,6 +269,23 @@ mod tests {
         assert_eq!(k.all_layers_label(Language::English).as_deref(),Some("Ctrl+L"));
         k.keys[ALL]=("key.keyboard.unknown".into(),0);
         assert_eq!(k.all_layers_label(Language::English),None);
+    }
+
+    #[test]
+    fn smart_toggle_respects_external_bindings_and_reserved_layers(){
+        let mut k=keys().bindings.unwrap();
+        assert_eq!(k.smart_label(Language::Spanish).as_deref(),Some("K"));
+        let mut other=mod_api::RegisteredKeyBind::default();
+        other.key="key.keyboard.k".into();
+        other.context=KeyConflictContext::InGame;
+        k.check_external(&[other]);
+        assert_eq!(k.smart_label(Language::English),None);
+        assert_eq!(k.resolve("key.keyboard.home",0),Some(Shortcut::AllLayers));
+        k.keys[SMART]=("key.keyboard.page.up".into(),0);
+        k.check_external(&[]);
+        assert_eq!(k.smart_label(Language::English),None);
+        k.keys[SMART]=("key.keyboard.j".into(),2);
+        assert_eq!(k.smart_label(Language::English).as_deref(),Some("Ctrl+J"));
     }
 
     #[test]

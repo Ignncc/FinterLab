@@ -284,10 +284,17 @@ impl Guide {
 
     // Bound both reads and empty-cell traversal. Prioritize the visible layer
     // without losing changes on the rest of the structure.
-    pub fn scan(&mut self,mut read:impl FnMut(Pos,&str)->Mark) {
+    pub fn scan(&mut self,read:impl FnMut(Pos,&str)->Mark) {
+        self.scan_priority(None,false,read);
+    }
+    pub fn scan_priority(&mut self,target:Option<usize>,spent:bool,mut read:impl FnMut(Pos,&str)->Mark) {
         self.changed.clear();
         let range=self.view.range();
-        let mut budget=192;
+        let mut budget=192-usize::from(spent);
+        if let Some(i)=target.filter(|&i|i<self.view.marks.len() && self.view.selected!=Some(i)) {
+            self.walk(i..i+1,true,0,1,&mut read);
+            budget-=1;
+        }
         if let Some(i)=self.view.selected {
             self.walk(i..i+1,true,0,1,&mut read);
             budget-=1;

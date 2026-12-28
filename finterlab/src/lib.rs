@@ -15,7 +15,6 @@ mod shortcuts;
 mod panel;
 mod survival;
 mod guide;
-#[cfg(test)]
 mod smart;
 mod resume_data;
 mod resume;
@@ -44,6 +43,8 @@ fn help(lang:Language)->String {
             "Defaults: R · Rings   V · Move   Enter · Pin guide or place in creative"),
         lang.text("Supervivencia · Inicio · Todas las capas   Re/Av Pág · Subir/bajar   F8 · Materiales",
             "Survival · Home · All layers   PgUp/PgDn · Up/down   F8 · Materials"),
+        lang.text("Guía fija · K por defecto · Colocación asistida desde la barra",
+            "Pinned guide · K by default · Smart Placement from the hotbar"),
         "/flab guide · /flab layer up|down|all · /flab resume",
         lang.text("Errores · /flab error next|prev|auto","Errors · /flab error next|prev|auto"),
         lang.text("Creativo · Ctrl+Z · Deshacer   Ctrl+Y · Rehacer","Creative · Ctrl+Z · Undo   Ctrl+Y · Redo"),
@@ -73,6 +74,7 @@ struct State {
     lang:Language,
     survival:bool,
     guide:Option<survival::Guide>,
+    smart:smart::Assist,
     build:Option<progress::Build>,
     keys:shortcuts::Keyboard,
     capture:Option<clipboard::Capture>,
@@ -123,6 +125,7 @@ impl State {
     }
     fn expected(&self)->usize {self.active().map_or(scene::COUNT,|c|c.count)}
     fn invalidate(&mut self) {
+        self.smart.reset();
         if self.guide.take().is_some(){self.preview=None;self.report=Report::default();}
         self.blocked=None;
         self.serial=self.serial.wrapping_add(1);
@@ -150,7 +153,7 @@ impl State {
 
     fn prepare(&mut self,op:Operation)->Result<(Option<scene::Pose>,i64),String> {
         if self.build.is_some(){return Err(self.busy().into());}
-        if self.survival || self.guide.is_some(){return Err(self.lang.text("La guía es solo visual.","The guide is visual only.").into());}
+        if self.survival || self.guide.is_some(){return Err(self.lang.text("La edición del plano requiere creativo.","Plan edits require creative mode.").into());}
         let pose=if matches!(op,Operation::Place|Operation::Check) {
             if let Some(e)=self.preview.as_ref().and_then(|v|v.error.clone()) {return Err(e);}
             if self.report.pending>0 {return Err(self.lang.text("Espera a que se prepare la vista previa.","Wait for the preview to finish preparing.").into());}
@@ -394,6 +397,7 @@ impl FinterLab {
 impl Hooks for FinterLab {
     fn register(&self,r:&mut dyn Registrar,_:&RegistrationContext) {
         shortcuts::register(r);
+        let _=r.register_setting(mod_api::SettingSpec::toggle(smart::KEY,"setting.finterlab.smart",false));
         render::Settings::register(r);
         bridge::register(r,self.inner.clone());
     }
@@ -524,6 +528,13 @@ impl Hooks for FinterLab {
             if state.survival && matches!(action,shortcuts::Shortcut::Undo|shortcuts::Shortcut::Redo){return;}
             if state.scene.is_some_and(|s|s.dragging()) {return;}
             match action {
+                shortcuts::Shortcut::Smart=>{
+                    if state.survival && state.guide.is_some() {
+                        drop(state);
+                        if let Err(message)=self.toggle_smart(host){let _=host.chat_line(line(message));}
+                    }
+                    return;
+                }
                 shortcuts::Shortcut::Undo=>Operation::Undo,
                 shortcuts::Shortcut::Redo=>Operation::Redo,
                 _ if state.shortcut(action)=>Operation::Place,
@@ -539,12 +550,14 @@ impl Hooks for FinterLab {
     }
 
     fn setting_changed(&self,host:&mut dyn ClientHost,event:&mut mod_api::SettingChangedEvent<'_>) {
+        if event.key==smart::KEY {self.read_smart(host);return;}
         let settings=render::Settings::read(host);
         self.state().apply_rendering(settings,event.key=="render_mode");
     }
 
     fn client_tick_pre(&self,host:&mut dyn ClientHost,_:&mut ClientTickPreEvent) {
         if !self.state().settings_loaded {
+            self.read_smart(host);
             let settings=render::Settings::read(host);
             self.state().apply_rendering(settings,false);
         }
@@ -605,7 +618,7 @@ impl Hooks for FinterLab {
         if host.mod_screen()!=Some(shelf::ID){return Flow::Continue;}
         if let Some(p)=self.desk().panel.as_mut() {
             use shelf::Click::*;
-            if p.graphics {return Flow::Cancel;}
+            if p.graphics || p.smart_page {return Flow::Cancel;}
             let dy=event.scroll[1];
             let over_model=p.targets.iter().any(|(r,c)|*c==Model && shelf::inside(*r,event.screen.mouse));
             if dy!=0. {
@@ -629,6 +642,15 @@ impl Hooks for FinterLab {
         if host.mod_screen()!=Some(shelf::ID){return Flow::Continue;}
         if let Some(p)=self.desk().panel.as_mut() {p.push(Some(event.c));}
         Flow::Cancel
+    }
+
+    fn interaction_key_mapping_triggered(&self,host:&mut dyn ClientHost,event:&mut mod_api::InteractionKeyMappingTriggeredEvent)->Flow {
+        if event.key==mod_api::InteractionKey::Use && event.hand==mod_api::Hand::Main &&
+            self.smart_use(host,event.attempt) {
+            event.swing_hand=false;
+            return Flow::Cancel;
+        }
+        Flow::Continue
     }
 
     fn mouse_button_pre(&self,host:&mut dyn ClientHost,event:&mut MouseButtonPreEvent)->Flow {
@@ -726,7 +748,7 @@ impl Hooks for FinterLab {
         let (mode,scene,report,expected,second,hints,actors,omitted,overlay,lang,hud,progress)={
             let state=self.state();
             let Some(mode)=state.mode else {return};
-            let hud=state.guide.as_ref().map(|g|guide::Hud::new(g,state.report,state.lang,state.keys.guide_hints.clone()));
+            let hud=state.guide.as_ref().map(|g|guide::Hud::new(g,state.report,state.lang,state.keys.guide_hints.clone(),&state.smart));
             (mode,state.scene,state.report,state.expected(),state.corners[1].is_some(),state.keys.hints.clone(),
                 state.active().map_or(0,|c|c.actors.len()),state.active().map_or(0,|c|c.omitted),state.overlay(),state.lang,hud,
                 state.build.as_ref().map(|b|(b.label.clone(),b.counts)))

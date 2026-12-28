@@ -108,6 +108,7 @@ impl Sample {
 
 #[derive(Debug,Copy,Clone,PartialEq,Eq)]
 pub enum Click {
+    SmartBuilding, ToggleSmart,
     Graphics, RenderMode, Faces, Frustum, Strength(i32), GizmoSize(i32),
     Guide, Layer(i32), Navigate(i32), Materials, MatScope(bool), MatPrev, MatNext, MatSearch, MatMissing,
     Close, Files, Active, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
@@ -126,6 +127,9 @@ pub struct LayerSupplies {
 pub struct Panel {
     pub lang:Language,
     pub graphics:bool,
+    pub smart_page:bool,
+    pub smart:bool,
+    pub smart_key:Option<String>,
     pub rendering:crate::render::Settings,
     pub survival:bool,
     pub materials:bool,
@@ -280,8 +284,9 @@ impl Panel {
             Prev|Next=>self.page(what==Next),
             View(step)=>self.angle=(self.angle+step).rem_euclid(8),
             Model=>self.angle=(self.angle+1)%8,
-            Graphics=>{self.graphics=!self.graphics;self.materials=false;}
-            Active|Files=>{self.graphics=false;self.materials=false;self.active=what==Active;self.angle=0;}
+            SmartBuilding=>self.smart_page=self.survival && self.progress.is_some(),
+            Graphics=>{self.graphics=!self.graphics;self.materials=false;self.smart_page=false;}
+            Active|Files=>{self.graphics=false;self.smart_page=false;self.materials=false;self.active=what==Active;self.angle=0;}
             Materials=>{self.materials=self.survival && self.progress.is_some();self.mat_offset=0;}
             MatScope(layer)=>{
                 if self.materials && (!layer || self.layer_supplies.is_some()) {
@@ -313,6 +318,8 @@ impl Panel {
         match key {
             "key.keyboard.escape" if self.graphics=>self.queue(Graphics),
             _ if self.graphics=>{},
+            "key.keyboard.escape" if self.smart_page=>self.queue(Active),
+            _ if self.smart_page=>{},
             "key.keyboard.escape" if self.materials=>self.queue(Active),
             "key.keyboard.tab" if self.materials=>self.queue(MatSearch),
             "key.keyboard.backspace" if self.materials=>self.push(None),
@@ -345,12 +352,14 @@ impl FinterLab {
         let bindings=crate::shortcuts::Bindings::read(host);
         ui.key_warning=bindings.warning(ui.lang).map(Arc::from);
         ui.all_layers_key=bindings.all_layers_label(ui.lang).map(Arc::from);
+        ui.smart_key=bindings.smart_label(ui.lang);
         let in_survival=crate::guide::mode(host)==Some(mod_api::GameMode::Survival);
         let inventory=if in_survival {crate::guide::inventory(host)}else{None};
         let (copy,name,p,serial,oriented)={
             let mut state=self.state();
             state.lang=ui.lang;
             ui.rendering=state.rendering;
+            ui.smart=state.smart.enabled;
             if let Some(mode)=state.mode {
                 ui.rendering.solid=state.rendering.solid_for(mode,state.guide.is_some());
             }
@@ -396,6 +405,7 @@ impl FinterLab {
         }
         match button {
             Close=>return Ok(true),
+            ToggleSmart if ui.smart_page && ui.survival=>ui.smart=self.toggle_smart(host)?,
             RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_) if ui.graphics=>{
                 let current=ui.rendering;
                 let (key,value)=match button {

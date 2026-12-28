@@ -89,18 +89,18 @@ impl FinterLab {
 
     pub fn tick_guide(&self,host:&dyn ClientHost) {
         let current=mode(host);
-        let (mut guide,serial)={
+        let (mut guide,serial,target,spent)={
             let mut st=self.state();
             if let Some(current)=current {st.set_survival(current==GameMode::Survival);}
             if current!=Some(GameMode::Survival){return;}
             let Some(guide)=st.guide.take() else {return};
-            (guide,st.serial)
+            (guide,st.serial,st.smart.target(),std::mem::take(&mut st.smart.spent))
         };
         if let Some(level)=host.client_session().client_level() {
             let mut cache=HashMap::new();
             let mut chunks=HashMap::new();
             let mut conflicts=Vec::new();
-            guide.scan(|pos,expected|{
+            let read=|pos:crate::Pos,expected:&str|{
                 let chunk=(pos[0].div_euclid(16),pos[2].div_euclid(16));
                 if !*chunks.entry(chunk).or_insert_with(||level.is_loaded(host,pos)) {return Mark::Unknown;}
                 let Some(state)=level.block_state(host,pos) else {return Mark::Unknown;};
@@ -108,7 +108,9 @@ impl FinterLab {
                 let mark=name.as_deref().map_or(Mark::Unknown,|actual|survival::compare(expected,actual));
                 if matches!(mark,Mark::Wrong|Mark::Reorient){conflicts.push((pos,state));}
                 mark
-            });
+            };
+            if target.is_some() || spent {guide.scan_priority(target,spent,read);}
+            else {guide.scan(read);}
             if let Some(pos)=guide.hint_position() {
                 if let Some((_,state))=conflicts.iter().find(|(at,_)|*at==pos) {
                     if let Some(Some(name))=cache.get(state){guide.record_found(name);}
@@ -117,6 +119,8 @@ impl FinterLab {
         }
         let mut st=self.state();
         if st.serial==serial {
+            let lang=st.lang;
+            st.smart.tick(&guide,lang);
             if let Some(preview)=&mut st.preview {preview.patch(&guide.view,&guide.changed);}
             st.guide=Some(guide);
         }
@@ -159,7 +163,7 @@ fn fit(text:&str,positioned:bool,limit:f32,mut width:impl FnMut(&str)->f32)->Cow
 }
 
 impl Hud {
-    pub fn new(g:&Guide,report:crate::render::Report,lang:Language,keys:Option<Arc<str>>)->Self {
+    pub fn new(g:&Guide,report:crate::render::Report,lang:Language,keys:Option<Arc<str>>,smart:&crate::smart::Assist)->Self {
         let p=g.current();
         let t=g.total;
         let label=g.layer_name(lang);
@@ -171,9 +175,10 @@ impl Hud {
             else if outside>0 {format!(" · {outside} {}",lang.text("fuera","outside"))}else{String::new()};
         if report.sampled>0 {warning.push_str(lang.text(" · Vista parcial"," · Partial preview"));}
         if report.pending>0 {warning.push_str(lang.text(" · Preparando"," · Preparing"));}
-        let short=format!("{label} · {}/{}{warning}",p.done,p.total);
+        let prefix=if smart.enabled {"Smart · "}else{""};
+        let short=format!("{prefix}{label} · {}/{}{warning}",p.done,p.total);
         let title=format!("{} · {short}   |   {} {}/{}",lang.text("Guía","Guide"),lang.text("Plano","Plan"),t.done,t.total);
-        let keys=keys.unwrap_or_else(||lang.text("F8 · Materiales","F8 · Materials").into());
+        let keys=smart.notice().or(keys).unwrap_or_else(||lang.text("F8 · Materiales","F8 · Materials").into());
         Self{title,short,detail:g.hint(lang),progress:p.done as f32/p.total as f32,
             alert:p.wrong>0,keys,positioned:g.hint_position().is_some()}
     }
