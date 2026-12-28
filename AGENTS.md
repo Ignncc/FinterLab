@@ -3,6 +3,98 @@
 ## Alcance
 Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/FinterLab`).
 
+## Al iniciar una sesión
+
+1. Desde la raíz del Codespace, consultar `git status -sb`, `git branch -vv` y
+   `git log -5 --oneline --decorate`. Ejecutar `git fetch origin --tags` y
+   comparar con la rama remota antes de editar. Respetar cambios sin guardar.
+2. La línea de desarrollo de 0.9.7 es **`beta/0.9.7-rendering`** en
+   `Ignncc/FinterLab`. `main` conserva una versión anterior. Trabajar sobre
+   la rama de desarrollo, sin mover etiquetas publicadas ni fusionar por rutina.
+3. Leer [estado y pasos reproducibles](DEVELOPMENT_STATUS.md), luego
+   [renderizado](docs/rendering.md) o [guías e importación](wiki.md) según
+   la tarea. [ROADMAP](ROADMAP.md) separa propuestas y trabajo implementado.
+   Si la rama avanzó, comprobar el código y las versiones antes de asumir
+   que siguen vigentes las cifras de este documento.
+
+### Última entrega verificada · 28 de diciembre de 2026
+
+- [0.9.7-beta.2 — Gizmo & Placement Update](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.7-beta.2)
+  publicada como **prerelease**. La etiqueta `v0.9.7-beta.2` apunta a `00e6013`.
+  La rama incluye documentación posterior. El `.hmod` y los tres planos de
+  prueba se recuperan de Releases; `dist/` está ignorado por Git.
+- [Actions 52180341524](https://github.com/Ignncc/FinterLab/actions/runs/52180341524):
+  179 pruebas de biblioteca, 58 de escena y 89 del verificador, sin fallos.
+  Hay casos compartidos. Pasaron la comprobación del SDK y `ci/check.py`.
+  Simulación de 300.000 bloques: 293 tandas y cero secciones reconstruidas
+  con la caché preparada. El banco mide CPU nativa y excluye WASM, servidor y GPU.
+- **Siguiente comprobación:** recoger los resultados de las
+  [15 pruebas manuales de beta.2](docs/0.9.7-beta.2.md) en una copia de un
+  mundo local. Priorizar F5/FOV y puntería, parpadeo entre holograma y terreno,
+  cancelación, historial, recuperación de guía, FPS y memoria. Las 15 pruebas
+  superadas y los 55–60 FPS con 300.000 bloques corresponden a **beta.1**.
+  Registrar resultados por versión en `DEVELOPMENT_STATUS.md`.
+
+## Arquitectura y funcionalidades
+
+Rust 2024, mod WASM con cliente y servidor integrado. Archivos en `finterlab/src/`:
+
+| Área | Punto de entrada y responsabilidades |
+| --- | --- |
+| Ciclo de vida e interfaz | `lib.rs` conecta los hooks con `State`, comandos `/flab`, HUD y cambios de mundo. `shortcuts.rs` protege la entrada al cerrar menús o chat. `shelf.rs` gestiona biblioteca, miniatura, filtros y acciones; `panel.rs` dibuja F8. `lang.rs` y `assets/finterlab/lang/` cubren español e inglés. |
+| Planos | `format.rs` lee NBT acotado: Litematica multirregión, Sponge v1–3 y Alpha parcial; exporta Sponge v3. `clipboard.rs` captura selecciones y resuelve estados. `blueprint.rs` conserva paleta portátil, celdas en orden X, Z, Y, avisos, entidades y datos admitidos. |
+| Vista y controles | `scene.rs` transforma posiciones, giros y reflejos con `Pose`. `gizmo.rs` y `render.rs` comparten la geometría de dibujo y selección. V mueve, R gira. `sections.rs` calcula superficies; `render.rs` agrupa los modelos y los entrega por vista. |
+| Supervivencia | `guide.rs` lee terreno e inventario. `survival.rs` calcula progreso, capas, conflictos, navegación y materiales. `resume.rs` y `resume_data.rs` guardan la guía comprimida por carpeta del mundo y dimensión. Al reanudar se vuelve a observar el mundo. |
+| Creativo | `bridge.rs` valida y transporta solicitudes por `finterlab:arch` v9. `placement.rs` gestiona comprobación, escritura, entidades, restauración e historial. `progress.rs` valida las tandas y mantiene los contadores y la máscara temporal del cliente. |
+
+## Sistemas que deben preservarse
+
+- **Permisos y datos:** solo el propietario local, en creativo, a solas y en
+  la dimensión correcta puede editar. Conservar la validación del servidor,
+  las comprobaciones de altura, bordes, carga, jugador y contenido protegido.
+  La guía de supervivencia es de solo lectura (hasta 192 consultas de bloques por
+  ciclo). Enter fija la guía o cambia de capa en supervivencia y coloca en
+  creativo. Conservar Inicio, las reasignaciones y el ratón fuera del gizmo.
+- **Compatibilidad:** una celda cero puede ser aire, una omisión o un hueco
+  entre regiones. Ni borrar terreno ni marcar sobrantes a partir de ese dato.
+  Preservar los avisos, las guías antiguas, las ranuras y los formatos.
+  Usar estados portátiles y datos tipados; excluir NBT arbitrario y eventos.
+  Respetar los presupuestos de entrada (16 MiB), descompresión, celdas y
+  transferencia (64 MiB cada uno). La memoria del plano depende de su volumen.
+- **Edición:** comprobar el destino antes de escribir. Distinguir exclusiones
+  de escrituras confirmadas por relectura. El servidor procesa 4.096 unidades
+  por paso, hasta 1.024 escrituras simples. Mantener la secuencia, la pose
+  inmóvil, el reintento de un único mensaje ante `Backpressure` y el progreso
+  por tanda. Una colocación ocupa un paso de los ocho del historial de sesión.
+  `/flab cancel` permite restaurar hasta que se creen entidades; después hay
+  que esperar el resultado y usar Ctrl+Z. Respetar cambios ajenos al revertir.
+  Cerrar el mundo durante la operación puede dejar cambios parciales.
+- **Renderizado:** conservar secciones de 16³, preparación diferida por
+  cercanía, recorte por campo visual, máscaras de caras internas, descarte
+  de caras posteriores cuando proceda y lotes reutilizables por modelo.
+  Parchear la celda y sus vecinos incluso entre secciones. Mantener separadas
+  vista libre, guía y colocación. El holograma temporal usa alfa 128/255 y
+  un bit por celda retirada; no sobrescribir las preferencias. Liberar el
+  estado temporal al terminar y las cachés al descargar el mundo.
+- **Gizmo:** usar profundidad del pivote y proyección de la cámara activa
+  para dibujo y selección (F8: 60–140 %). Mantener el arrastre en bloques,
+  el pivote real y los giros de 90°. Antes de cambiar estos sistemas,
+  reproducir el problema, añadir pruebas y comparar con la base publicada.
+
+## Restricciones de Horizon
+
+- Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API `0.2`, `side = "both"`,
+  única capacidad `registries`. Contrastar `finterlab/Cargo.toml`,
+  `finterlab/horizon-mod.toml`, `HORIZON` del workflow y `ci/check.py`.
+  No introducir código nativo, llamadas internas, ejecución de comandos del
+  juego, escritura de inventario ni control forzado de cámara o ratón.
+- Hay **16.384 instancias compartidas por vista**. Al agotarlas puede faltar
+  geometría; conservar el plano completo para colocar y exportar. Una máscara
+  no nula afecta a la ruta de instanciación; el motor ordena transparencias.
+  El ordinal de `BlockState` no es un `BlockStateId` global. Mantener modelos
+  del paquete y alternativas para recursos ausentes. Consultar las
+  [fuentes del SDK y decisiones de rendimiento](docs/rendering.md).
+
 ## Perfil y criterio de ingeniería
 Actuar como un ingeniero sénior especializado en Rust, WebAssembly, gráficos 3D y arquitectura de software. Priorizar la calidad sobre la velocidad.
 
@@ -23,15 +115,23 @@ Actuar como un ingeniero sénior especializado en Rust, WebAssembly, gráficos 3
 - La documentación de usuario principal está en `README.md` y `finterlab/README.md`.
 
 ## Flujo de trabajo y entregas
-- Trabajar en cambios pequeños, verificables y seguros; evitar regresiones y cambios innecesarios.
-- Antes de dar por lista una entrega, revisar que el cambio preserve la compatibilidad con Horizon y no rompa funcionalidades existentes.
-- Las compilaciones oficiales se generan en GitHub Actions (`.github/workflows/wasm.yml`), no en entornos locales como fuente de distribución.
-- El workflow actual construye con `cargo horizon-mod build --wasm`, ejecuta pruebas/checks y valida el paquete con `ci/check.py`.
-- Para betas publicadas en GitHub Releases:
-  - Adjuntar el archivo `.hmod` listo para usar.
-  - Incluir en la publicación un resumen de cambios claro.
-  - Incluir en la publicación una guía de pruebas concreta (pasos y resultados esperados).
-  - Marcar la publicación como prerelease/beta cuando corresponda.
+
+1. En Codespaces, seguir [preparación, pruebas y publicación](DEVELOPMENT_STATUS.md).
+   Para una nueva beta sincronizar versión en los dos manifiestos y
+   `finterlab/Cargo.lock`, ambos README, `CHANGELOG.md` y notas en `docs/`.
+   Revisar `git diff --check`, pruebas y cambios antes del commit y push.
+2. Solo distribuir el `.hmod` generado por [GitHub Actions](.github/workflows/wasm.yml)
+   con `cargo horizon-mod build --wasm`. Exigir éxito de `build` y
+   `plan-checker` para el SHA exacto. Verificar el paquete con el SDK y
+   `ci/check.py`. El WASM del verificador es una herramienta de diagnóstico.
+3. Para una beta autorizada descargar el artefacto, cotejar el SHA-256 del
+   `.hmod` con el registro de Actions y publicar en GitHub Releases como
+   prerelease sobre ese commit. Incluir cambios, Nightly, pruebas realizadas,
+   límites, guía manual con resultados esperados y enlace directo. Verificar
+   etiqueta, adjuntos y descargas públicas.
+4. Anotar avance, decisiones, versión, pruebas, riesgos y siguiente paso en
+   `DEVELOPMENT_STATUS.md`. Actualizar este resumen si cambia la base.
+   Hacer commits descriptivos y comprobar que el remoto coincide con la rama.
 
 ## Calidad y compatibilidad
 - Priorizar siempre estabilidad y rendimiento en mundos reales (carga, colocación, deshacer/rehacer, guías, render/holograma).
