@@ -268,16 +268,16 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         u.label(tr("Colocación asistida","Smart Placement"),[left,top,w-126.,20.],PAPER,false);
         u.button([right-111.,top,102.,20.],if p.smart {tr("Activada","On")}else{tr("Desactivada","Off")},
             ToggleSmart,if p.smart {ACTIVE}else{TILE});
-        let key=p.smart_key.as_deref().unwrap_or("–");
-        for (i,line) in [
-            tr("Apunta a la cara de apoyo del bloque.","Aim at the supporting face."),
-            tr("Usar selecciona el material de la barra.","Use selects the material from the hotbar."),
-            tr("Un intento por pulsación. Espera al servidor.","One try per press. Wait for the server."),
-        ].into_iter().enumerate() {
-            u.label(line,[left,top+29.+i as f32*17.,w-18.,16.],MUTED,false);
-        }
+        let key=p.smart_key.as_deref().unwrap_or(tr("Sin tecla disponible","No available key"));
+        let slot=if p.smart_slot==0 {tr("Manual","Manual").into()}else{p.smart_slot.to_string()};
+        u.label(tr("Ranura de reposición","Refill slot"),[left,top+24.,w-126.,20.],PAPER,false);
+        u.button([right-111.,top+24.,23.,20.],"-",SmartSlot(-1),TILE);
+        u.label(&slot,[right-88.,top+24.,56.,20.],LILAC,true);
+        u.button([right-32.,top+24.,23.,20.],"+",SmartSlot(1),TILE);
+        u.label(tr("Usar · Una pulsación por bloque con apoyo.","Use · One press per supported block."),[left,top+50.,w-18.,16.],MUTED,false);
+        u.label(tr("Solo intercambia bloques simples o huecos.","Swaps only plain blocks or empty slots."),[left,top+67.,w-18.,16.],MUTED,false);
         u.label(&format!("{} · {key}",tr("Atajo","Shortcut")),[left,bottom-21.,w-18.,18.],LILAC,false);
-        hint=tr("Cambia el atajo en Controles → FinterLab.","Rebind in Controls → FinterLab.").into();
+        hint=tr("Manual: usa solo la barra. Atajo en Controles.","Manual: hotbar only. Rebind in Controls.").into();
     } else if p.graphics {
         let v=p.rendering;
         let toggle=|on|if on {tr("Activado","On")}else{tr("Desactivado","Off")};
@@ -354,10 +354,11 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         let location=if let Some(s)=&p.progress {s.clone()}else if let Some(pose)=p.live {
             let [a,b,c]=pose.min;format!("{}  {a}  {b}  {c}",tr("Origen","Origin"))
         } else {tr("Portapapeles","Clipboard").to_string()};
-        u.label(&location,[left,y+33.,w-143.,17.],MUTED,false);
+        u.label(&location,[left,y+33.,w-if p.survival {183.}else{143.},17.],MUTED,false);
         if p.survival {
-            if p.progress.is_some(){u.button([right-128.,y+33.,119.,17.],tr("Materiales","Materials"),Materials,PURPLE);}
-            else {u.label(tr("Supervivencia","Survival"),[right-128.,y+33.,119.,17.],GREEN,true);}
+            u.button([right-168.,y+33.,84.,17.],tr("Ajustes Smart","Smart Building"),SmartBuilding,TILE);
+            if p.progress.is_some(){u.button([right-81.,y+33.,72.,17.],tr("Materiales","Materials"),Materials,PURPLE);}
+            else {u.label(tr("Supervivencia","Survival"),[right-81.,y+33.,72.,17.],GREEN,true);}
         } else {
             u.button([right-128.,y+33.,58.,17.],tr("Deshacer","Undo"),Undo,TILE);
             u.button([right-67.,y+33.,58.,17.],tr("Rehacer","Redo"),Redo,TILE);
@@ -394,8 +395,8 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
                     u.button([rx,top+3.*step,rw,bh],tr("Fijar guía","Pin guide"),Guide,PURPLE);
                 }
                 if p.progress.is_some() {
-                    let title=if bw>=104. {tr("Construcción","Smart Building")}else{"Smart"};
-                    u.button([rx,bottom-bh,bw,bh],title,SmartBuilding,if p.smart {ACTIVE}else{TILE});
+                    let title=if p.smart {tr("Smart · Sí","Smart · On")}else{tr("Smart · No","Smart · Off")};
+                    u.button([rx,bottom-bh,bw,bh],title,ToggleSmart,if p.smart {ACTIVE}else{TILE});
                     u.button([rx+bw+4.,bottom-bh,bw,bh],tr("Ocultar","Hide"),Hide,TILE);
                 } else {u.button([rx,bottom-bh,rw,bh],tr("Ocultar","Hide"),Hide,TILE);}
             } else {
@@ -592,9 +593,16 @@ mod tests {
                 if p.survival {
                     let mut smart=p.clone();
                     assert!(targets.iter().any(|(_,c)|*c==SmartBuilding));
+                    assert!(targets.iter().any(|(_,c)|*c==ToggleSmart));
                     smart.queue(SmartBuilding);
                     let (options,_,_)=paint(&mut d,[0.;2],&smart,|_,_,_,_|false);
-                    assert!(options.iter().any(|(_,c)|*c==ToggleSmart));
+                    for action in [ToggleSmart,SmartSlot(-1),SmartSlot(1)] {
+                        let &([x,y,w,h],_)=options.iter().find(|(_,c)|*c==action).unwrap();
+                        let mut clicked=smart.clone();
+                        clicked.targets=options.clone();
+                        clicked.click([x+w/2.,y+h/2.]);
+                        assert_eq!(clicked.pending,Some(action));
+                    }
                     assert!(smart.key("key.keyboard.escape") && !smart.smart_page);
                     assert!(targets.iter().any(|(_,c)|*c==Navigate(-1)));
                     let &([x,y,w,h],_)=targets.iter().find(|(_,c)|*c==Layer(0)).unwrap();

@@ -8,6 +8,7 @@
   "key.finterlab.all_layers": "All layers",
   "key.finterlab.smart": "Toggle Smart Placement",
   "setting.finterlab.smart": "Smart Placement in survival",
+  "setting.finterlab.smart_slot": "Refill slot (0 = hotbar only)",
   "setting.finterlab.mode": "Plan rendering",
   "setting.finterlab.solid": "Solid",
   "setting.finterlab.hologram": "Hologram",

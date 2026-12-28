@@ -285,13 +285,15 @@ impl Guide {
     // Bound both reads and empty-cell traversal. Prioritize the visible layer
     // without losing changes on the rest of the structure.
     pub fn scan(&mut self,read:impl FnMut(Pos,&str)->Mark) {
-        self.scan_priority(None,false,read);
+        self.scan_priority([],0,read);
     }
-    pub fn scan_priority(&mut self,target:Option<usize>,spent:bool,mut read:impl FnMut(Pos,&str)->Mark) {
+    pub fn scan_priority(&mut self,targets:impl IntoIterator<Item=usize>,spent:u8,mut read:impl FnMut(Pos,&str)->Mark) {
         self.changed.clear();
         let range=self.view.range();
-        let mut budget=192-usize::from(spent);
-        if let Some(i)=target.filter(|&i|i<self.view.marks.len() && self.view.selected!=Some(i)) {
+        // At most eight fresh clicks and one swap check between scans.
+        let mut budget=192-usize::from(spent.min(9));
+        for i in targets.into_iter().take(8) {
+            if i>=self.view.marks.len() || self.view.selected==Some(i){continue;}
             self.walk(i..i+1,true,0,1,&mut read);
             budget-=1;
         }

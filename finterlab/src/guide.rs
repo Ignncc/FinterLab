@@ -43,6 +43,7 @@ impl State {
         let guide=self.pinned()?;
         guide.change(dir);
         let label=guide.layer_name(lang);
+        self.smart.changed_layer();
         self.serial=self.serial.wrapping_add(1);
         Ok(format!("{} · {label}",lang.text("Guía","Guide")))
     }
@@ -94,7 +95,7 @@ impl FinterLab {
             if let Some(current)=current {st.set_survival(current==GameMode::Survival);}
             if current!=Some(GameMode::Survival){return;}
             let Some(guide)=st.guide.take() else {return};
-            (guide,st.serial,st.smart.target(),std::mem::take(&mut st.smart.spent))
+            (guide,st.serial,st.smart.targets(),std::mem::take(&mut st.smart.spent))
         };
         if let Some(level)=host.client_session().client_level() {
             let mut cache=HashMap::new();
@@ -109,7 +110,7 @@ impl FinterLab {
                 if matches!(mark,Mark::Wrong|Mark::Reorient){conflicts.push((pos,state));}
                 mark
             };
-            if target.is_some() || spent {guide.scan_priority(target,spent,read);}
+            if target[0].is_some() || spent>0 {guide.scan_priority(target.into_iter().flatten(),spent,read);}
             else {guide.scan(read);}
             if let Some(pos)=guide.hint_position() {
                 if let Some((_,state))=conflicts.iter().find(|(at,_)|*at==pos) {
@@ -119,8 +120,7 @@ impl FinterLab {
         }
         let mut st=self.state();
         if st.serial==serial {
-            let lang=st.lang;
-            st.smart.tick(&guide,lang);
+            st.smart.tick(&guide);
             if let Some(preview)=&mut st.preview {preview.patch(&guide.view,&guide.changed);}
             st.guide=Some(guide);
         }
@@ -178,9 +178,11 @@ impl Hud {
         let prefix=if smart.enabled {"Smart · "}else{""};
         let short=format!("{prefix}{label} · {}/{}{warning}",p.done,p.total);
         let title=format!("{} · {short}   |   {} {}/{}",lang.text("Guía","Guide"),lang.text("Plano","Plan"),t.done,t.total);
-        let keys=smart.notice().or(keys).unwrap_or_else(||lang.text("F8 · Materiales","F8 · Materials").into());
-        Self{title,short,detail:g.hint(lang),progress:p.done as f32/p.total as f32,
-            alert:p.wrong>0,keys,positioned:g.hint_position().is_some()}
+        let keys=keys.unwrap_or_else(||lang.text("F8 · Materiales","F8 · Materials").into());
+        let notice=smart.notice();
+        let positioned=notice.is_some() || g.hint_position().is_some();
+        Self{title,short,detail:notice.map_or_else(||g.hint(lang),|s|s.to_string()),progress:p.done as f32/p.total as f32,
+            alert:p.wrong>0,keys,positioned}
     }
     pub fn draw(self,d:&mut dyn DrawContext,width:f32) {
         let header=if d.text_width(&self.title)+20.<=width {self.title}else{self.short};

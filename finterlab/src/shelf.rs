@@ -108,7 +108,7 @@ impl Sample {
 
 #[derive(Debug,Copy,Clone,PartialEq,Eq)]
 pub enum Click {
-    SmartBuilding, ToggleSmart,
+    SmartBuilding, ToggleSmart, SmartSlot(i32),
     Graphics, RenderMode, Faces, Frustum, Strength(i32), GizmoSize(i32),
     Guide, Layer(i32), Navigate(i32), Materials, MatScope(bool), MatPrev, MatNext, MatSearch, MatMissing,
     Close, Files, Active, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
@@ -129,6 +129,7 @@ pub struct Panel {
     pub graphics:bool,
     pub smart_page:bool,
     pub smart:bool,
+    pub smart_slot:u8,
     pub smart_key:Option<String>,
     pub rendering:crate::render::Settings,
     pub survival:bool,
@@ -284,7 +285,7 @@ impl Panel {
             Prev|Next=>self.page(what==Next),
             View(step)=>self.angle=(self.angle+step).rem_euclid(8),
             Model=>self.angle=(self.angle+1)%8,
-            SmartBuilding=>self.smart_page=self.survival && self.progress.is_some(),
+            SmartBuilding=>self.smart_page=self.survival && self.active,
             Graphics=>{self.graphics=!self.graphics;self.materials=false;self.smart_page=false;}
             Active|Files=>{self.graphics=false;self.smart_page=false;self.materials=false;self.active=what==Active;self.angle=0;}
             Materials=>{self.materials=self.survival && self.progress.is_some();self.mat_offset=0;}
@@ -360,6 +361,7 @@ impl FinterLab {
             state.lang=ui.lang;
             ui.rendering=state.rendering;
             ui.smart=state.smart.enabled;
+            ui.smart_slot=state.smart.slot;
             if let Some(mode)=state.mode {
                 ui.rendering.solid=state.rendering.solid_for(mode,state.guide.is_some());
             }
@@ -405,7 +407,18 @@ impl FinterLab {
         }
         match button {
             Close=>return Ok(true),
-            ToggleSmart if ui.smart_page && ui.survival=>ui.smart=self.toggle_smart(host)?,
+            ToggleSmart if ui.active && ui.survival=>{
+                ui.smart=self.toggle_smart(host)?;
+                ui.notice=Some((if ui.smart {ui.lang.text("Colocación asistida activada","Smart Placement on")}
+                    else {ui.lang.text("Colocación asistida desactivada","Smart Placement off")}.into(),false));
+            }
+            SmartSlot(delta) if ui.smart_page && ui.survival=>{
+                let slot=(i32::from(self.state().smart.slot)+delta).clamp(0,9) as u8;
+                host.set_setting(ID,crate::smart::SLOT,&slot.to_string());
+                self.read_smart(host);
+                ui.smart_slot=self.state().smart.slot;
+                if ui.smart_slot!=slot {return Err(ui.lang.text("No se pudo guardar el ajuste.","Could not save setting.").into());}
+            }
             RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_) if ui.graphics=>{
                 let current=ui.rendering;
                 let (key,value)=match button {
@@ -567,6 +580,60 @@ impl FinterLab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[derive(Default)]
+    struct Prefs {
+        enabled:std::cell::Cell<bool>,
+        slot:std::cell::Cell<u8>,
+        refuse:bool,
+    }
+    impl mod_api::Host for Prefs {}
+    mod_api::impl_host_areas!(Prefs,except(config));
+    impl mod_api::ClientHost for Prefs {}
+    mod_api::impl_client_host_areas!(Prefs,except(config));
+    impl mod_api::prelude::ConfigHost for Prefs {
+        fn set_setting(&self,id:&str,key:&str,value:&str){
+            assert_eq!(id,ID);
+            if self.refuse {return;}
+            match key {
+                "smart_placement"=>self.enabled.set(value.parse().unwrap()),
+                "smart_slot"=>self.slot.set(value.parse().unwrap()),
+                _=>panic!("unexpected preference"),
+            }
+        }
+    }
+    impl mod_api::prelude::ConfigClientHost for Prefs {
+        fn setting_bool(&self,key:&str)->Option<bool>{
+            (key=="smart_placement").then(||self.enabled.get())
+        }
+        fn setting_f64(&self,key:&str)->Option<f64>{
+            (key=="smart_slot").then(||f64::from(self.slot.get()))
+        }
+    }
+    #[test]
+    fn f8_toggles_with_a_key_conflict_and_restores_slot_preferences(){
+        let app=FinterLab::default();
+        let mut host=Prefs::default();
+        host.slot.set(9);
+        assert!(!app.read_smart(&host));
+        let mut ui=Panel{active:true,survival:true,key_warning:Some("K conflict".into()),..Default::default()};
+        ui.queue(Click::ToggleSmart);
+        let click=ui.pending.take().unwrap();
+        assert!(!app.run_button(&mut host,&mut ui,click).unwrap());
+        assert!(ui.smart && app.state().smart.enabled);
+        ui.queue(Click::SmartBuilding);
+        app.run_button(&mut host,&mut ui,Click::SmartSlot(-1)).unwrap();
+        assert_eq!(ui.smart_slot,8);
+        let restored=FinterLab::default();
+        assert!(restored.read_smart(&host));
+        assert_eq!(restored.state().smart.slot,8);
+        // Keyboard path and both F8 buttons share the same persisted state.
+        assert!(!restored.toggle_smart(&mut host).unwrap());
+        restored.run_button(&mut host,&mut ui,Click::ToggleSmart).unwrap();
+        assert!(ui.smart && restored.state().smart.enabled);
+        host.refuse=true;
+        assert!(restored.run_button(&mut host,&mut ui,Click::ToggleSmart).is_err());
+        assert!(ui.smart && restored.state().smart.enabled);
+    }
     #[test]
     fn material_search_is_cached_separate_from_files_and_resets_paging(){
         use Click::*;

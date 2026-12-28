@@ -12,7 +12,7 @@ const KEYS:[(Shortcut,&str,&str);7]=[
     (Shortcut::Undo,"undo","key.keyboard.z"),
     (Shortcut::Redo,"redo","key.keyboard.y"),
     (Shortcut::AllLayers,"all_layers","key.keyboard.home"),
-    (Shortcut::Smart,"smart","key.keyboard.k"),
+    (Shortcut::Smart,"smart","key.keyboard.j"),
 ];
 const ALL:usize=Shortcut::AllLayers as usize;
 const SMART:usize=Shortcut::Smart as usize;
@@ -46,7 +46,9 @@ impl Bindings {
     fn check_external(&mut self,registered:&[mod_api::RegisteredKeyBind]){
         for i in [ALL,SMART] {
             let (key,bits)=&self.keys[i];
-            self.external[i]=registered.iter().any(|b|b.owner!=ID && b.key==*key && b.modifiers==*bits &&
+            // Extras tests the physical shader key even with modifiers held.
+            self.external[i]=registered.iter().any(|b|b.owner!=ID && b.key==*key &&
+                (b.modifiers==*bits || b.owner.is_empty() && b.id=="horizon.shader_pack") &&
                 b.context.conflicts(KeyConflictContext::InGame));
         }
     }
@@ -272,12 +274,18 @@ mod tests {
     }
 
     #[test]
-    fn smart_toggle_respects_external_bindings_and_reserved_layers(){
+    fn smart_toggle_respects_shader_binding_and_reserved_layers(){
         let mut k=keys().bindings.unwrap();
-        assert_eq!(k.smart_label(Language::Spanish).as_deref(),Some("K"));
         let mut other=mod_api::RegisteredKeyBind::default();
         other.key="key.keyboard.k".into();
+        other.id="horizon.shader_pack".into();
         other.context=KeyConflictContext::InGame;
+        k.check_external(std::slice::from_ref(&other));
+        assert_eq!(k.smart_label(Language::Spanish).as_deref(),Some("J"));
+        k.keys[SMART]=(other.key.clone(),0);
+        k.check_external(std::slice::from_ref(&other));
+        assert_eq!(k.smart_label(Language::English),None);
+        k.keys[SMART].1=2;
         k.check_external(&[other]);
         assert_eq!(k.smart_label(Language::English),None);
         assert_eq!(k.resolve("key.keyboard.home",0),Some(Shortcut::AllLayers));

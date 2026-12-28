@@ -1,18 +1,58 @@
 //! One voluntary use on an existing support. Never fabricate a hit in empty air.
-use crate::{FinterLab, Language, blueprint, guide, scene::Pos, survival::{Guide, Mark, prop}};
+use crate::{FinterLab, Language, blueprint, guide, inventory::Pair, scene::Pos, survival::{Guide, Mark, prop}};
 use mod_api::{ClientHost, CrosshairTarget, GameMode, HostBlockStates, InteractionAttempt};
 use std::sync::Arc;
 
 pub const KEY:&str="smart_placement";
+pub const SLOT:&str="smart_slot";
 const WAIT:u8=40;
+const LIMIT:usize=8;
+
+#[derive(Clone,Copy,PartialEq,Eq)]
+struct Hit { support:Pos, face:u8, at:Pos }
+
+struct Exchange {
+    pair:Pair, hit:Hit, index:usize, selected:u8, ticket:i64,
+    after:bool, answer:Option<bool>, left:u8, cancelled:bool,
+}
+
+#[derive(PartialEq,Debug)]
+enum Step { Wait, Swap, Use, VerifyOnly, Stop }
+
+impl Exchange {
+    fn receive(&mut self,ticket:i64,after:bool,ok:bool){
+        if self.ticket==ticket && self.after==after && self.answer.is_none(){self.answer=Some(ok);}
+    }
+    fn step(&mut self,aimed:bool)->Step {
+        self.cancelled|=!aimed;
+        if self.cancelled && !self.after {return Step::Stop;}
+        match self.answer {
+            Some(false)=>Step::Stop,
+            Some(true) if self.cancelled=>Step::VerifyOnly,
+            Some(true) if self.after=>Step::Use,
+            Some(true)=>Step::Swap,
+            None if self.left>1=>{self.left-=1;Step::Wait}
+            None=>Step::Stop,
+        }
+    }
+    fn submitted(&mut self){
+        self.after=true;
+        self.left=WAIT;
+        self.answer=None;
+    }
+}
 
 #[derive(Default)]
 pub struct Assist {
     pub enabled:bool,
-    pub spent:bool,
+    pub slot:u8,
+    pub spent:u8,
     claimed:bool,
-    pending:Option<(usize,u8)>,
-    message:Option<(Arc<str>,u8)>,
+    pending:Vec<(usize,u8)>,
+    message:Option<(Arc<str>,u8,Pos)>,
+    exchange:Option<Exchange>,
+    ticket:i64,
+    uncertain:bool,
 }
 
 impl Assist {
@@ -21,33 +61,53 @@ impl Assist {
         if !self.enabled {return Some(false);}
         if attempt==InteractionAttempt::Held {return Some(self.claimed);}
         self.claimed=false;
+        self.message=None;
         (attempt!=InteractionAttempt::Press || !armed).then_some(false)
     }
     pub fn reset(&mut self) {
-        *self=Self{enabled:self.enabled,..Self::default()};
+        self.pending.clear();
+        self.message=None;
+        self.claimed=false;
+        if let Some(op)=self.exchange.take(){self.uncertain|=op.after;}
     }
-    pub fn target(&self)->Option<usize>{self.pending.map(|v|v.0)}
+    pub fn disconnected(&mut self){
+        self.reset();
+        self.uncertain=false;
+        self.spent=0;
+    }
+    pub fn changed_layer(&mut self){
+        self.message=None;
+        if let Some(op)=&mut self.exchange{op.cancelled=true;}
+    }
+    pub fn answer(&mut self,ticket:i64,after:bool,ok:bool){
+        if let Some(op)=&mut self.exchange {op.receive(ticket,after,ok);}
+    }
+    pub fn targets(&self)->[Option<usize>;LIMIT]{
+        std::array::from_fn(|i|self.pending.get(i).map(|p|p.0))
+    }
+    fn busy(&self,i:usize)->bool{
+        self.exchange.is_some() || self.pending.len()>=LIMIT || self.spent>=LIMIT as u8 ||
+            self.pending.iter().any(|p|p.0==i)
+    }
     pub fn notice(&self)->Option<Arc<str>>{self.message.as_ref().map(|v|v.0.clone())}
-    fn show(&mut self,text:impl Into<Arc<str>>) {self.message=Some((text.into(),WAIT));}
-    fn queued(&mut self,index:usize,lang:Language) {
-        self.pending=Some((index,WAIT));
-        self.show(lang.text("Esperando al servidor…","Waiting for server…"));
+    fn show(&mut self,[x,y,z]:Pos,text:&str) {
+        self.message=Some((format!("{text} · {x} {y} {z}").into(),24,[x,y,z]));
+    }
+    fn queued(&mut self,index:usize) {
+        self.pending.push((index,WAIT));
+        self.message=None;
     }
     // send_use_item_on does not predict a placement. Only the ordinary guide
     // scan of the synchronized level can update counts or retire geometry.
-    pub fn tick(&mut self,guide:&Guide,lang:Language) {
-        if let Some((_,ttl))=&mut self.message {
+    pub fn tick(&mut self,guide:&Guide) {
+        if let Some((_,ttl,_))=&mut self.message {
             *ttl-=1;
             if *ttl==0 {self.message=None;}
         }
-        let Some((i,left))=self.pending else{return};
-        self.pending=None;
-        match guide.view.marks[i] {
-            Mark::Missing|Mark::Unknown if left>1=>self.pending=Some((i,left-1)),
-            Mark::Missing|Mark::Unknown=>self.show(lang.text("Sin confirmar · Sigue pendiente","Unconfirmed · Still pending")),
-            Mark::Done=>self.show(lang.text("Bloque verificado","Block verified")),
-            _=>self.show(lang.text("Revisa el bloque y su orientación","Check block and orientation")),
-        }
+        self.pending.retain_mut(|(i,left)|{
+            *left-=1;
+            *left>0 && matches!(guide.view.marks[*i],Mark::Missing|Mark::Unknown)
+        });
     }
 }
 
@@ -80,17 +140,33 @@ fn cell(guide:&Guide,at:Pos)->Option<(usize,&str)> {
 }
 
 #[derive(Debug,PartialEq)]
-enum Material { Bar(u8), Pack, Missing }
+enum Material { Bar(u8), Pack(u8), Missing }
 fn locate(selected:u8,mut matches:impl FnMut(usize)->bool)->Material {
     if selected<9 && matches(selected as usize){return Material::Bar(selected);}
     match (0..36).find(|&i|matches(i)) {
         Some(i) if i<9=>Material::Bar(i as u8),
-        Some(_)=>Material::Pack,
+        Some(i)=>Material::Pack(i as u8),
         None=>Material::Missing,
     }
 }
 
-fn place(host:&mut dyn ClientHost,expected:&str,support:Pos,face:u8,lang:Language)->Result<(),String> {
+fn aim(host:&dyn ClientHost)->Option<Hit>{
+    if !host.playing() || !host.window_focused() || !host.mouse_grabbed() || host.mod_screen().is_some()
+        || guide::mode(host)!=Some(GameMode::Survival)
+        || !host.client_session().client_server()?.integrated_local {return None;}
+    let CrosshairTarget::Block{pos,state,hit}=host.crosshair_target()? else{return None};
+    let support=[pos.x,pos.y,pos.z];
+    let (at,face)=adjacent(support,hit)?;
+    if host.block_states().replaceable(state)? || host.block_states().has_block_entity(state)? {return None;}
+    Some(Hit{support,face,at})
+}
+
+fn empty(host:&dyn ClientHost,at:Pos)->bool{
+    host.client_session().client_level().filter(|l|l.is_loaded(host,at))
+        .and_then(|l|l.block_state(host,at)).and_then(|s|host.block_states().is_air(s))==Some(true)
+}
+
+fn prepare(host:&dyn ClientHost,expected:&str,refill:u8,lang:Language)->Result<(u8,u8,Option<Pair>),String> {
     let manual=lang.text("Usa colocación manual para este bloque","Place this block manually");
     if prop(expected,"half")==Some("upper") || prop(expected,"part")==Some("head") {return Err(manual.into());}
     let block=host.block_state_id(expected).ok_or(manual)?.block();
@@ -100,19 +176,25 @@ fn place(host:&mut dyn ClientHost,expected:&str,support:Pos,face:u8,lang:Languag
     let unavailable=lang.text("No se pudo seleccionar el material","Could not select material");
     let selected=host.local_selected_slot().filter(|s|*s<9).ok_or(unavailable)?;
     let slots=host.local_inventory().filter(|v|v.len()==36).ok_or(unavailable)?;
-    let slot=match locate(selected,|i|slots[i].as_ref().is_some_and(|s|s.count()>0 && s.item()==item)) {
-        Material::Bar(slot)=>slot,
-        other=>{
-            let msg=if other==Material::Pack {lang.text("Pasa a la barra","Move to hotbar")}
-                else {lang.text("Falta","Missing")};
-            return Err(format!("{msg} · {}",item.id(host)));
+    match locate(selected,|i|slots[i].as_ref().is_some_and(|s|s.count()>0 && s.item()==item)) {
+        Material::Bar(slot)=>Ok((selected,slot,None)),
+        Material::Pack(pack) if refill>0=>{
+            let pair=Pair::plan(host,&slots,pack,refill-1).ok_or_else(||format!("{} {refill} · {}",
+                lang.text("Revisa ranura","Check slot"),item.id(host)))?;
+            Ok((selected,refill-1,Some(pair)))
         }
-    };
+        Material::Pack(_)=>Err(format!("{} · {}",lang.text("Pasa a la barra","Move to hotbar"),item.id(host))),
+        Material::Missing=>Err(format!("{} · {}",lang.text("Falta","Missing"),item.id(host))),
+    }
+}
+
+fn use_once(host:&mut dyn ClientHost,hit:Hit,selected:u8,slot:u8,lang:Language)->Result<(),String>{
+    let unavailable=lang.text("No se pudo seleccionar el material","Could not select material");
     if slot!=selected {
         host.select_hotbar_slot(slot).map_err(|_|unavailable)?;
         if host.local_selected_slot()!=Some(slot){return Err(unavailable.into());}
     }
-    if !host.send_use_item_on(support,face,false) {
+    if !host.send_use_item_on(hit.support,hit.face,false) {
         return Err(lang.text("Uso no enviado · Sigue pendiente","Use not sent · Still pending").into());
     }
     Ok(())
@@ -121,7 +203,11 @@ fn place(host:&mut dyn ClientHost,expected:&str,support:Pos,face:u8,lang:Languag
 impl FinterLab {
     pub fn read_smart(&self,host:&dyn ClientHost)->bool {
         let enabled=host.setting_bool(KEY).unwrap_or(false);
+        let slot=host.setting_f64(SLOT).filter(|v|v.is_finite() && (0.0..=9.0).contains(v))
+            .map_or(0,|v|v.round() as u8);
         let mut st=self.state();
+        if st.smart.slot!=slot {st.smart.changed_layer();}
+        st.smart.slot=slot;
         st.smart.enabled=enabled;
         if !enabled {st.smart.reset();}
         enabled
@@ -144,42 +230,127 @@ impl FinterLab {
             let armed=st.keys.armed;
             if let Some(cancel)=st.smart.intercept(attempt,armed){return cancel;}
         }
-        if !host.playing() || !host.window_focused() || !host.mouse_grabbed() || host.mod_screen().is_some()
-            || guide::mode(host)!=Some(GameMode::Survival)
-            || !host.client_session().client_server().is_some_and(|s|s.integrated_local) {return false;}
-        let Some(CrosshairTarget::Block{pos,state,hit})=host.crosshair_target() else{return false};
-        let support=[pos.x,pos.y,pos.z];
-        let Some((at,face))=adjacent(support,hit) else{return false};
-        if host.block_states().replaceable(state)!=Some(false) ||
-            host.block_states().has_block_entity(state)!=Some(false) {return false;}
-        let (index,expected,serial,lang)={
+        let Some(hit)=aim(host) else{
+            if let Some(op)=&mut self.state().smart.exchange {op.cancelled=true;}
+            return false;
+        };
+        let at=hit.at;
+        let (index,expected,serial,lang,refill)={
             let mut st=self.state();
+            if let Some(op)=&mut st.smart.exchange && op.hit!=hit {
+                // No click has been sent during preflight, so a newer aim can
+                // supersede it. After SWAP we must finish verification first.
+                if op.after {op.cancelled=true;} else {st.smart.exchange=None;}
+            }
             let Some((i,name))=st.guide.as_ref().and_then(|g|cell(g,at)) else{return false};
-            if st.smart.spent || st.smart.pending.is_some() {
+            if st.smart.uncertain {
+                let lang=st.lang;
+                st.smart.show(at,lang.text("Reabre el mundo para sincronizar","Reopen world to sync"));
                 st.smart.claimed=true;
                 return true;
             }
+            if st.smart.busy(i) {
+                let lang=st.lang;
+                st.smart.claimed=true;
+                st.smart.show(at,lang.text("Confirmación pendiente","Confirmation pending"));
+                return true;
+            }
             let name=name.to_owned();
-            st.smart.spent=true;
+            st.smart.spent+=1;
             st.smart.claimed=true;
-            (i,name,st.serial,st.lang)
+            (i,name,st.serial,st.lang,st.smart.slot)
         };
-        let air=host.client_session().client_level().filter(|l|l.is_loaded(host,at))
-            .and_then(|l|l.block_state(host,at)).and_then(|s|host.block_states().is_air(s));
-        if air!=Some(true) {
-            let mut st=self.state();
-            st.smart.claimed=false;
-            return false;
-        }
-        let result=place(host,&expected,support,face,lang);
+        if !empty(host,at) {return true;}
+        let result=match prepare(host,&expected,refill,lang) {
+            Err(reason)=>Err(reason),
+            Ok((selected,slot,None))=>use_once(host,hit,selected,slot,lang),
+            Ok((selected,_,Some(pair)))=>{
+                let ticket={
+                    let mut st=self.state();
+                    st.smart.ticket=st.smart.ticket.wrapping_add(1);
+                    st.smart.ticket
+                };
+                if pair.ask(host,ticket,false){
+                    let mut st=self.state();
+                    if st.serial==serial && st.smart.enabled {
+                        st.smart.exchange=Some(Exchange{pair,hit,index,selected,ticket,after:false,
+                            answer:None,left:WAIT,cancelled:false});
+                        st.smart.show(at,lang.text("Comprobando inventario","Checking inventory"));
+                    }
+                    return true;
+                }
+                Err(lang.text("Usa la barra manualmente","Use hotbar manually").into())
+            }
+        };
         let mut st=self.state();
         if st.serial==serial && st.smart.enabled {
             match result {
-                Ok(())=>st.smart.queued(index,lang),
-                Err(reason)=>st.smart.show(reason),
+                Ok(())=>st.smart.queued(index),
+                Err(reason)=>st.smart.show(at,&reason),
             }
         }
         true
+    }
+
+    pub fn tick_inventory(&self,host:&mut dyn ClientHost){
+        let (operation,armed,lang)={
+            let mut st=self.state();
+            if st.smart.exchange.is_none() && st.smart.message.is_none(){return;}
+            (st.smart.exchange.take(),st.keys.armed,st.lang)
+        };
+        let current=if armed {aim(host)}else{None};
+        let Some(mut op)=operation else {
+            let mut st=self.state();
+            if st.smart.message.as_ref().is_some_and(|m|Some(m.2)!=current.map(|h|h.at) ||
+                st.guide.as_ref().and_then(|g|cell(g,m.2)).is_none()){
+                st.smart.message=None;
+            }
+            return;
+        };
+        let at=op.hit.at;
+        let aimed=current==Some(op.hit) && host.local_selected_slot()==Some(op.selected)
+            && self.state().guide.as_ref().and_then(|g|cell(g,at)).is_some_and(|(i,_)|i==op.index);
+        if !aimed {self.state().smart.message=None;}
+        let step=op.step(aimed);
+        if step==Step::Wait {self.state().smart.exchange=Some(op);return;}
+        if op.cancelled && !op.after {self.state().smart.message=None;return;}
+        if step==Step::Stop || !op.pair.matches(host,op.after) {
+            self.stop_inventory(op.after,at,lang);
+            if !aimed {self.state().smart.message=None;}
+            return;
+        }
+        if step==Step::VerifyOnly {self.state().smart.message=None;return;}
+        self.state().smart.spent+=1;
+        if !empty(host,at){self.state().smart.message=None;return;}
+        if step==Step::Swap {
+            if !op.pair.swap(host) {
+                self.stop_inventory(!op.pair.matches(host,false),at,lang);
+                return;
+            }
+            if !op.pair.matches(host,true) || !op.pair.ask(host,op.ticket,true) {
+                self.stop_inventory(true,at,lang);
+                return;
+            }
+            op.submitted();
+            self.state().smart.exchange=Some(op);
+            return;
+        }
+        // Only a matching second server observation and a fresh local read
+        // can release this press. Clearing the job prevents replay.
+        let result=use_once(host,op.hit,op.selected,op.pair.destination(),lang);
+        let mut st=self.state();
+        match result {
+            Ok(())=>st.smart.queued(op.index),
+            Err(reason)=>st.smart.show(at,&reason),
+        }
+    }
+
+    fn stop_inventory(&self,uncertain:bool,at:Pos,lang:Language){
+        let mut st=self.state();
+        st.smart.uncertain|=uncertain;
+        let reason=if uncertain {lang.text("Reabre el mundo para sincronizar","Reopen world to sync")}
+            else {lang.text("Intercambio cancelado · Usa la barra","Swap cancelled · Use hotbar")};
+        st.smart.show(at,reason);
     }
 }
 
@@ -188,7 +359,121 @@ mod tests {
     use super::*;
     use crate::{blueprint::Blueprint,survival::compare};
     use mod_api::BlockHit;
-    const LANG:Language=Language::English;
+
+    fn exchange()->Exchange{
+        Exchange{pair:Pair::example(),hit:Hit{at:[0,1,0],support:[0;3],face:1},
+            index:0,selected:1,ticket:7,after:false,answer:None,left:WAIT,cancelled:false}
+    }
+
+    #[derive(Default)]
+    struct SimulatedClient {
+        slots:[u8;2], selected:u8, blocked:bool,
+    }
+    impl mod_api::Host for SimulatedClient {}
+    mod_api::impl_host_areas!(SimulatedClient);
+    impl mod_api::ClientHost for SimulatedClient {}
+    mod_api::impl_client_host_areas!(SimulatedClient,except(players));
+    impl mod_api::prelude::PlayersClientHost for SimulatedClient {
+        fn local_selected_slot(&self)->Option<u8>{Some(self.selected)}
+        fn select_hotbar_slot(&mut self,slot:u8)->Result<(),mod_api::HotbarSlotError>{
+            self.selected=slot;
+            Ok(())
+        }
+        fn swap_inventory_slots(&mut self,pack:u8,bar:u8)->bool{
+            assert_eq!((pack,bar),(35,8));
+            if self.blocked {return false;}
+            self.slots.swap(0,1);
+            true
+        }
+        fn send_use_item_on(&mut self,pos:Pos,face:u8,offhand:bool)->bool {
+            assert_eq!((pos,face,offhand,self.selected),([0;3],1,false,8));
+            if self.blocked || self.slots[1]==0 {return false;}
+            self.slots[1]-=1;
+            true
+        }
+    }
+
+    #[test]
+    fn one_swap_and_one_use_consume_one_unit_only_on_simulated_acceptance(){
+        let mut host=SimulatedClient{slots:[64,0],blocked:true,..Default::default()};
+        let op=exchange();
+        assert!(!op.pair.swap(&mut host));
+        assert_eq!(host.slots,[64,0]);
+        host.blocked=false;
+        assert!(op.pair.swap(&mut host));
+        assert_eq!(host.slots,[0,64]);
+        let lang=Language::English;
+        use_once(&mut host,op.hit,0,op.pair.destination(),lang).unwrap();
+        assert_eq!(host.slots,[0,63]);
+        host.blocked=true;
+        assert!(use_once(&mut host,op.hit,8,8,lang).is_err());
+        assert_eq!(host.slots,[0,63]);
+    }
+
+    #[test]
+    fn only_two_fresh_confirmations_can_release_a_refill_use(){
+        let mut op=exchange();
+        op.receive(6,false,true);
+        op.receive(7,true,true);
+        assert_eq!(op.step(true),Step::Wait);
+        op.receive(7,false,true);
+        assert_eq!(op.step(true),Step::Swap);
+        op.submitted();
+        op.receive(7,false,true);
+        assert_eq!(op.step(true),Step::Wait);
+        op.receive(7,true,true);
+        assert_eq!(op.step(true),Step::Use);
+    }
+
+    #[test]
+    fn rejection_timeout_disconnect_or_changed_aim_never_release_a_use(){
+        for after in [false,true] {
+            let mut op=exchange();
+            if after {op.submitted();}
+            op.receive(7,after,false);
+            op.receive(7,after,true);
+            assert_eq!(op.step(true),Step::Stop);
+            let mut op=exchange();
+            if after {op.submitted();}
+            for _ in 1..WAIT {assert_eq!(op.step(true),Step::Wait);}
+            assert_eq!(op.step(true),Step::Stop);
+            let mut op=exchange();
+            if after {op.submitted();}
+            op.receive(7,after,true);
+            assert_eq!(op.step(false),if after {Step::VerifyOnly}else{Step::Stop});
+            let mut a=Assist{exchange:Some(op),ticket:7,..Default::default()};
+            assert!(a.busy(1));
+            a.reset();
+            assert_eq!(a.uncertain,after);
+            a.disconnected();
+            a.answer(7,after,true);
+            assert!(a.exchange.is_none() && !a.uncertain && a.ticket==7);
+        }
+    }
+
+    #[test]
+    fn consecutive_targets_are_independent_and_never_double_counted(){
+        let clip=Blueprint::new([100,30,100],vec!["minecraft:stone".into()],vec![1;300_000]).unwrap();
+        let mut g=Guide::new(Arc::new(clip),[0;3],(-64,384)).unwrap();
+        g.change(1);
+        let mut a=Assist::default();
+        for i in 0..LIMIT {
+            assert!(!a.busy(i));
+            a.queued(i);
+            assert!(a.busy(i));
+        }
+        assert!(a.busy(LIMIT));
+        let mut reads=0;
+        g.scan_priority(a.targets().into_iter().flatten(),9,|[x,y,z],_|{
+            reads+=1;
+            if (1..8).contains(&x) && y==0 && z==0 {Mark::Done}else{Mark::Missing}
+        });
+        a.tick(&g);
+        assert!(reads<=183);
+        assert_eq!((g.total.done,g.changed.len()),(7,7));
+        assert!(a.busy(0) && !a.busy(7));
+        assert_eq!(a.pending.len(),1);
+    }
 
     #[test]
     fn ray_must_cross_an_outer_face_in_the_active_layer(){
@@ -216,10 +501,10 @@ mod tests {
     }
 
     #[test]
-    fn prefer_held_then_hotbar_never_move_backpack_stacks(){
+    fn prefer_held_then_hotbar_before_refill(){
         assert_eq!(locate(8,|i|[0,8,9].contains(&i)),Material::Bar(8));
         assert_eq!(locate(3,|i|[8,9].contains(&i)),Material::Bar(8));
-        assert_eq!(locate(0,|i|i==35),Material::Pack);
+        assert_eq!(locate(0,|i|i==35),Material::Pack(35));
         assert_eq!(locate(0,|i|i==36),Material::Missing);
     }
 
@@ -235,9 +520,9 @@ mod tests {
         assert_eq!(a.intercept(Held,true),Some(true));
         assert_eq!(a.intercept(Press,true),None);
         assert_eq!(a.intercept(Held,true),Some(false));
-        a.queued(0,LANG);
+        a.queued(0);
         a.reset();
-        assert!(a.enabled && a.target().is_none() && a.notice().is_none());
+        assert!(a.enabled && a.pending.is_empty() && a.notice().is_none());
     }
 
     #[test]
@@ -246,18 +531,18 @@ mod tests {
         let clip=Blueprint::new([1;3],vec![want.into()],vec![1]).unwrap();
         let mut g=Guide::new(Arc::new(clip),[0;3],(-64,384)).unwrap();
         let mut a=Assist::default();
-        a.queued(0,LANG);
+        a.queued(0);
         for tick in 0..WAIT {
-            g.scan_priority(a.target(),false,|_,_|if tick%2==0 {Mark::Unknown}else{Mark::Missing});
-            a.tick(&g,LANG);
+            g.scan_priority(a.targets().into_iter().flatten(),0,|_,_|if tick%2==0 {Mark::Unknown}else{Mark::Missing});
+            a.tick(&g);
             assert_eq!(g.total.done,0);
-            assert_eq!(a.target().is_some(),tick+1<WAIT);
+            assert_eq!(!a.pending.is_empty(),tick+1<WAIT);
         }
         assert_eq!(g.materials(None)[0].need,1);
-        a.queued(0,LANG);
-        g.scan_priority(a.target(),false,|_,s|compare(s,"minecraft:oak_log[axis=y]"));
-        a.tick(&g,LANG);
-        assert_eq!((g.total.done,g.total.wrong,a.target()),(0,1,None));
+        a.queued(0);
+        g.scan_priority(a.targets().into_iter().flatten(),0,|_,s|compare(s,"minecraft:oak_log[axis=y]"));
+        a.tick(&g);
+        assert_eq!((g.total.done,g.total.wrong,a.pending.len()),(0,1,0));
         g.scan(|_,s|compare(s,want));
         assert_eq!(g.total.done,1);
         g.scan(|_,s|compare(s,"minecraft:air"));
@@ -278,17 +563,17 @@ mod tests {
             g.change(-1);
             assert_eq!(cell(&g,local).unwrap().0,i);
             let mut a=Assist::default();
-            a.queued(i,LANG);
+            a.queued(i);
             assert_eq!(g.total.done,0);
             let mut reads=0;
-            g.scan_priority(a.target(),true,|p,s|{
+            g.scan_priority(a.targets().into_iter().flatten(),1,|p,s|{
                 reads+=1;
                 if reads==1 {assert_eq!(p,local);}
                 compare(s,if p==local {s}else{"minecraft:air"})
             });
-            a.tick(&g,LANG);
+            a.tick(&g);
             assert!(reads<=191);
-            assert_eq!((g.total.done,g.current().done,a.target()),(1,1,None));
+            assert_eq!((g.total.done,g.current().done,a.pending.len()),(1,1,0));
             assert_eq!(g.changed,[local]);
             assert!(cell(&g,local).is_none());
             eprintln!("{file}: {count} blocks, {reads} scan reads, 1 changed cell");

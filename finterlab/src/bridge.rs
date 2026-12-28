@@ -115,7 +115,7 @@ fn apply_reply(view:&mut State,packet:&Packet) {
     }
 }
 
-fn dimension(host:&dyn ClientHost)->Option<String> {
+pub(crate) fn dimension(host:&dyn ClientHost)->Option<String> {
     let session=host.client_session();
     if !session.client_server()?.integrated_local {return None;}
     session.client_level()?.dimension().id(host).map(|s|s.to_string())

@@ -16,6 +16,7 @@ mod panel;
 mod survival;
 mod guide;
 mod smart;
+mod inventory;
 mod resume_data;
 mod resume;
 
@@ -43,8 +44,8 @@ fn help(lang:Language)->String {
             "Defaults: R · Rings   V · Move   Enter · Pin guide or place in creative"),
         lang.text("Supervivencia · Inicio · Todas las capas   Re/Av Pág · Subir/bajar   F8 · Materiales",
             "Survival · Home · All layers   PgUp/PgDn · Up/down   F8 · Materials"),
-        lang.text("Guía fija · K por defecto · Colocación asistida desde la barra",
-            "Pinned guide · K by default · Smart Placement from the hotbar"),
+        lang.text("Guía fija · J por defecto · F8 → Plano actual → Ajustes Smart",
+            "Pinned guide · J by default · F8 → Active plan → Smart Building"),
         "/flab guide · /flab layer up|down|all · /flab resume",
         lang.text("Errores · /flab error next|prev|auto","Errors · /flab error next|prev|auto"),
         lang.text("Creativo · Ctrl+Z · Deshacer   Ctrl+Y · Rehacer","Creative · Ctrl+Z · Undo   Ctrl+Y · Redo"),
@@ -145,6 +146,7 @@ impl State {
     }
     fn leave_world(&mut self) {
         self.clear();
+        self.smart.disconnected();
         self.settings_loaded=false;
         self.clip_name.clear();
         self.clip=None;
@@ -398,16 +400,20 @@ impl Hooks for FinterLab {
     fn register(&self,r:&mut dyn Registrar,_:&RegistrationContext) {
         shortcuts::register(r);
         let _=r.register_setting(mod_api::SettingSpec::toggle(smart::KEY,"setting.finterlab.smart",false));
+        let _=r.register_setting(mod_api::SettingSpec::range(smart::SLOT,"setting.finterlab.smart_slot",0.,9.,1.,9.));
+        inventory::register(r,self.inner.clone());
         render::Settings::register(r);
         bridge::register(r,self.inner.clone());
     }
 
     fn server_tick(&self,host:&mut dyn ServerHost,event:&mut mod_api::ServerTickEvent<'_>) {
         if matches!(event.phase,mod_api::ServerTickPhase::ServerTickEnd{world_running:true,..}) {
+            inventory::tick(host);
             bridge::tick(host);
         }
     }
     fn player_logged_out(&self,_:&mut dyn ServerHost,event:&mut PlayerLoggedOutEvent<'_>) {
+        inventory::logout(event.player);
         bridge::logout(event.player);
     }
 
@@ -550,7 +556,7 @@ impl Hooks for FinterLab {
     }
 
     fn setting_changed(&self,host:&mut dyn ClientHost,event:&mut mod_api::SettingChangedEvent<'_>) {
-        if event.key==smart::KEY {self.read_smart(host);return;}
+        if matches!(event.key,smart::KEY|smart::SLOT) {self.read_smart(host);return;}
         let settings=render::Settings::read(host);
         self.state().apply_rendering(settings,event.key=="render_mode");
     }
@@ -562,6 +568,7 @@ impl Hooks for FinterLab {
             self.state().apply_rendering(settings,false);
         }
         self.tick_resume(host);
+        self.tick_inventory(host);
         self.tick_guide(host);
         self.tick_library(host);
         if let Some(serial)=bridge::pump(host){
@@ -588,7 +595,12 @@ impl Hooks for FinterLab {
         self.state().keys.suspend();
         if host.mod_screen()!=Some(shelf::ID){return;}
         let panel=self.desk().panel.clone();
-        let Some(panel)=panel else {return;};
+        let Some(mut panel)=panel else {return;};
+        {
+            let state=self.state();
+            panel.smart=state.smart.enabled;
+            panel.smart_slot=state.smart.slot;
+        }
         // Resolve only visible material rows. Cache registry keys while the
         // panel is open; use the native GUI renderer with its current textures.
         let mut icons=panel.icons.clone();
