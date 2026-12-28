@@ -30,9 +30,17 @@
   función, con dos verificaciones por intercambio. Si el resultado queda
   incierto, se bloquea la asistencia hasta volver al mundo. El intercambio
   puede haberse aplicado aunque se cancele la colocación.
-- **Detener aquí.** Esperar los [14 resultados de beta.1.1](docs/0.9.8-beta.1.1.md).
-  Validar en Minecraft la interacción, la conservación de pilas y cursor, la
-  confirmación real, las desconexiones y el rendimiento. No iniciar beta.2.
+- **Informe manual del usuario para beta.1.1:** 20 pruebas, 15 correctas,
+  0 fallidas, 4 sin probar, 1 omitida. Éxito: 15/15 (100 % de las realizadas).
+  Se conserva el recuento comunicado, sin repartirlo entre los 14 apartados
+  del [cuestionario](docs/0.9.8-beta.1.1.md). El aviso sobre J fue un error
+  del tester: con holograma colocado funcionan J y F8. También se verificaron
+  selección desde la mochila, intercambio con las 36 ranuras ocupadas,
+  conservación de la pila desplazada, protección de herramientas, reposición,
+  colocaciones consecutivas y modo Manual. Sin tirones ni parpadeos observados;
+  no se midieron FPS. Pendientes: faltantes, consumo exacto, rechazos y
+  conservación del inventario y preferencias al reconectar. El usuario
+  autorizó continuar con beta.2. La prueba omitida no está identificada.
   [Reanudar](#reanudar) · [Publicar](#publicar-una-beta) · [Roadmap](ROADMAP.md).
 
 ## Smart Placement · 0.9.8-beta.1 · 28 de diciembre de 2026

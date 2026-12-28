@@ -22,10 +22,11 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 - [0.9.8-beta.1.1 · Smart Placement Fix & Inventory Update](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.1.1)
   publicada como prerelease en `0a9b93f`. [Actions 52216559434](https://github.com/Ignncc/FinterLab/actions/runs/52216559434)
   correcta (193 biblioteca, 58 escena, 89 verificador; hay casos compartidos).
-  `.hmod` y tres planos verificados por descarga pública. **Esperar los
-  [14 resultados manuales](docs/0.9.8-beta.1.1.md) antes de iniciar beta.2**.
-  J sustituye a K por conflicto con shaders. Conservar reasignaciones y F8
-  independiente. Validar consumo, cursor, rechazos y salida del mundo.
+  `.hmod` y tres planos verificados por descarga pública. Informe recibido:
+  20 pruebas, 15 correctas, 0 fallos, 4 sin probar y 1 omitida. J funciona
+  con el holograma colocado; el informe de fallo fue un error del tester.
+  Conservar atajos y F8. Pendientes en Minecraft: faltantes, consumo exacto,
+  rechazos y reconexión. Sin mediciones exactas de FPS.
 - El usuario comunicó para beta.1: 10 correctas, 1 fallo de activación,
   7 sin realizar y 2 omitidas. En capturas de 3.537 bloques se observaron
   48–67 FPS. Smart Placement sigue pendiente de validación completa.
