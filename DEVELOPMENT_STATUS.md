@@ -3,8 +3,11 @@
 ## Automatic Block Orientation · 28 de diciembre de 2026
 
 - Base `1047b40`. Informe manual de beta.2: la restricción por cara o mirada impide usos deseados. No se recibieron cifras del cuestionario. Se pausa Smart Outline.
+- Integración `c42deed`. [Prerelease y etiqueta `v0.9.8-beta.2.1`](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.2.1) en `245cbe09d611e0e3a1d57f0caff32af51e5e1dbd`. [Descarga directa del paquete](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.2.1/finterlab-0.9.8-beta.2.1.hmod).
+- [Actions 52367555304](https://github.com/Ignncc/FinterLab/actions/runs/52367555304): `build` y `plan-checker` correctos para ese SHA. Pasaron 211 pruebas de biblioteca, 58 de escena y 89 del verificador (con solapamiento), SDK y `ci/check.py`. WASM de 17.886.999 bytes, `.hmod` de 4.399.737 bytes. SHA-256 `dfeb98ed1645a5abb09ee47627319be6d96bb6a2b14e151a123d91757434ae1b` cotejado con el registro. Verificados 23 archivos Rust, manifiestos, módulo, README, etiqueta, notas y las cinco descargas públicas byte a byte.
 - La [investigación del SDK](wiki.md#orientación-automática-de-beta21) permite proponer propiedades del propio bloque durante el uso del jugador con `BlockPart`. Petición confirmada, cara original, comprobación de la vista previa y política permisiva inicial o estricta. No hay escritura directa en supervivencia.
-- Codespaces: `cargo check --locked`, 211 pruebas de biblioteca y reimportación del ejercicio de orientación en ocho poses correctos. Falta validar el circuito cliente-servidor en Minecraft, con especial atención a consumo, rechazos, reconexión y compatibilidad con otras Parts. [Diez pruebas](docs/0.9.8-beta.2.1.md) antes de avanzar.
+- Codespaces: `cargo check --locked`, 211 pruebas de biblioteca, 89 del verificador y `tools/verify_plans.py` correctos. Los cuatro planos públicos (16, 23, 13.824 y 300.000 bloques) superaron ocho poses y la reimportación Sponge sin diferencias al descomprimir. SHA-256 iguales a los de beta.2.
+- Falta validar el circuito cliente-servidor en Minecraft, con especial atención a consumo, rechazos, reconexión y compatibilidad con otras Parts. La solicitud de orientación requiere una confirmación adicional y `entity_place` activa una vista previa del motor para las colocaciones de jugador. [Diez pruebas](docs/0.9.8-beta.2.1.md) antes de avanzar.
 
 ## Block Orientation Update · 28 de diciembre de 2026
 
@@ -341,9 +344,9 @@ git fetch origin --tags
 git branch -vv
 git log -5 --oneline --decorate
 git rev-list --left-right --count HEAD...origin/beta/0.9.8-smart-building
-git diff --stat v0.9.8-beta.2..HEAD
-gh run view 52349595231
-gh release view v0.9.8-beta.2
+git diff --stat v0.9.8-beta.2.1..HEAD
+gh run view 52367555304
+gh release view v0.9.8-beta.2.1
 ```
 
 En la rama activa, `0 0` indica que ambos extremos coinciden. Para recuperar
@@ -351,7 +354,7 @@ el mod y los cuatro `.schem` de prueba en un directorio nuevo:
 
 ```sh
 dest=$(mktemp -d)
-gh release download v0.9.8-beta.2 --repo Ignncc/FinterLab --dir "$dest"
+gh release download v0.9.8-beta.2.1 --repo Ignncc/FinterLab --dir "$dest"
 sha256sum "$dest"/*
 ```
 
