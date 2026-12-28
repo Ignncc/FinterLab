@@ -1,8 +1,25 @@
-# FinterLab 0.9.8-beta.1.1 — Smart Placement Fix & Inventory Update
+# FinterLab 0.9.8-beta.2 — Block Orientation Update
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, instala solo [finterlab-0.9.8-beta.1.1.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.1.1/finterlab-0.9.8-beta.1.1.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+Con Horizon cerrado, instala solo [finterlab-0.9.8-beta.2.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.2/finterlab-0.9.8-beta.2.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+
+## 0.9.8-beta.2 · Orientación por cara y mirada
+
+Con la guía fijada y **Smart** activo, apunta a la cara de un bloque real junto al destino. El HUD indica el eje, la cara o hacia dónde mirar. **Orientación OK** significa que la interacción prevista encaja con el plano. Pulsa **Usar** una vez. El progreso se confirma al releer el mundo.
+
+| Objetivo | Cómo orientar |
+| --- | --- |
+| Troncos y pilares admitidos | Eje X: cara este u oeste. Y: arriba o abajo. Z: norte o sur. |
+| Hornos y similares | Mira en la dirección opuesta al frente deseado. Para un horno con frente norte, mira al sur. |
+| Barriles, dispensadores y pistones retraídos | Mira en la dirección opuesta, incluida la vertical. Para observadores mira en la misma dirección que `facing`. |
+| Losas simples y escaleras | Inferior: cara superior o lateral. Superior: cara inferior de un apoyo sobre el destino. En escaleras mira hacia `facing`. Para una losa usa otro bloque como apoyo. |
+| Trampillas | En un lateral quedan abajo y orientadas según la cara. En caras verticales de arriba o abajo, mira en dirección opuesta a `facing`. |
+| Puertas, cofres, camas, losas dobles y orientaciones desconocidas | Coloca a mano. Muros, vallas, paneles y esquinas de escalera se conectan por las reglas del juego. |
+
+En **F8 → Plano actual → Ajustes Smart**, **Orientación automática** y **Ayuda visual** empiezan activadas y se guardan por separado. Si desactivas la primera, los bloques direccionales pasan al uso normal con el objeto que tienes en la mano. Elige el material antes de pulsar. Los bloques simples conservan Smart Inventory. Si desactivas solo la ayuda, la comprobación sigue activa.
+
+Horizon envía el centro del apoyo. Apuntar más alto en un lateral no selecciona la mitad superior con Smart. Mantén la dirección estable durante la reposición. Una cara incompatible bloquea el intento antes del intercambio. Para los casos «A mano», desactiva la orientación o Smart. [Plano de orientación](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.2/FinterLab-orientacion.schem) · [Tabla, límites y cuestionario](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.2).
 
 ## 0.9.8-beta.1.1 · Colocación asistida e inventario
 
@@ -12,7 +29,7 @@ Con Horizon cerrado, instala solo [finterlab-0.9.8-beta.1.1.hmod](https://github
 4. El servidor integrado contrasta las dos ranuras y el cursor antes y después del intercambio. Cambiar de objetivo, abrir un menú o cambiar de capa puede cancelar el uso; el intercambio ya ejecutado se conserva. Si el resultado queda incierto, revisa el inventario y vuelve a entrar al mundo. No se repiten intercambios ni colocaciones automáticamente.
 5. Se comprueban hasta ocho destinos distintos en paralelo. El progreso solo cambia al releer el mundo. Una posición pendiente no se vuelve a enviar durante su comprobación (hasta 40 ciclos). Los intercambios se hacen de uno en uno, en un mundo local a solas.
 
-Solo se asisten bloques con correspondencia directa de objeto. Desactiva Smart para variantes de pared, líquidos o piezas de varias partes. En bordes, caras interiores, apoyos reemplazables o con entidad de bloque y fuera del objetivo asistido, **Usar** conserva su comportamiento normal y puede colocar el objeto en mano. La orientación sigue dependiendo del juego. [Límites y pruebas](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.1.1).
+Solo se asisten bloques con correspondencia directa de objeto. Desactiva Smart para variantes de pared, líquidos o piezas de varias partes. En bordes, caras interiores, apoyos reemplazables o con entidad de bloque y fuera del objetivo asistido, **Usar** conserva su comportamiento normal y puede colocar el objeto en mano.
 
 ## Novedades de 0.9.7-beta.2
 

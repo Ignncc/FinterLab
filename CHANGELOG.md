@@ -2,6 +2,13 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.8-beta.2 — Block Orientation Update
+
+- Se compara la cara real y la mirada del jugador con la paleta orientada de la guía. Antes de intercambiar y de usar se comprueban eje, dirección y mitad según la familia. Los casos sin regla segura quedan para colocación manual.
+- Dos ajustes persistentes en F8 → Plano actual → Ajustes Smart: orientación automática y ayuda visual. Indicaciones en español e inglés. Se conservan J, F8, el intercambio verificado y el presupuesto de 192 lecturas.
+- La guía reconoce también discrepancias de `orientation` y `vertical_direction`. Las conexiones de vecinos siguen a cargo del juego.
+- [Tabla de compatibilidad, plano de 16 bloques y pruebas manuales](docs/0.9.8-beta.2.md). Faltantes, consumo, rechazos y reconexión siguen pendientes en Minecraft.
+
 ## 0.9.8-beta.1.1 — Smart Placement Fix & Inventory Update
 
 - J sustituye a K por defecto para evitar el control de shaders de Horizon Extras. Se conservan reasignaciones. Interruptor directo en F8 → Plano actual y ajuste independiente de la tecla.
