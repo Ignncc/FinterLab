@@ -3,6 +3,26 @@
 ## Alcance
 Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/FinterLab`).
 
+## Continuar el desarrollo de FinterLab 0.9.7
+
+GitHub abre `main` de forma predeterminada. Esta rama conserva el mod 0.9.2.
+El código de **0.9.7-beta.2**, sus pruebas y su documentación están en
+[`beta/0.9.7-rendering`](https://github.com/Ignncc/FinterLab/tree/beta/0.9.7-rendering).
+La [prerelease](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.7-beta.2)
+se compiló desde `00e6013`. Quedan pendientes sus 15 comprobaciones en Minecraft.
+
+Para trabajar en esa línea, revisar `git status -sb` y `git branch -vv`.
+Con el árbol limpio, ejecutar `git fetch origin --tags` y
+`git switch beta/0.9.7-rendering`. Comparar con la rama remota antes de
+editar y leer los archivos **de esa rama**:
+
+- [AGENTS.md](https://github.com/Ignncc/FinterLab/blob/beta/0.9.7-rendering/AGENTS.md):
+  arquitectura, restricciones de Horizon, optimizaciones y sistemas que preservar.
+- [DEVELOPMENT_STATUS.md](https://github.com/Ignncc/FinterLab/blob/beta/0.9.7-rendering/DEVELOPMENT_STATUS.md):
+  preparación del SDK, pruebas, compilación, publicación y tareas pendientes.
+
+No mezclar la beta en `main` ni publicar una versión estable al reanudar.
+
 ## Perfil y criterio de ingeniería
 Actuar como un ingeniero sénior especializado en Rust, WebAssembly, gráficos 3D y arquitectura de software. Priorizar la calidad sobre la velocidad.
 
