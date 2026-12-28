@@ -86,6 +86,8 @@ pub struct Geometry<'a> {
 const PREVIEW:u8=0;
 const GUIDE:u8=1;
 const PLACEMENT:u8=2;
+const ERRORS:u8=3;
+const OUTLINE:u8=4;
 impl Geometry<'_> {
     #[cfg(test)]
     pub fn test_mask(&self,p:Pos)->u8 {
@@ -98,7 +100,8 @@ impl Geometry<'_> {
     fn present<const MODE:u8>(&self,i:usize)->bool {
         self.clip.data[i]!=0 && match MODE {
             PLACEMENT=>self.hidden[i/64]&(1<<(i%64))==0,
-            GUIDE=> !self.guide.is_some_and(|v|matches!(v.marks[i],Mark::Done|Mark::Outside)),
+            GUIDE|OUTLINE=> !self.guide.is_some_and(|v|matches!(v.marks[i],Mark::Done|Mark::Outside)),
+            ERRORS=>self.guide.is_some_and(|v|v.marks[i].conflict()),
             _=>true,
         }
     }
@@ -146,6 +149,20 @@ struct Section {
 }
 impl Section {
     fn volume(&self)->usize {self.span.into_iter().map(|v|v as usize).product()}
+    // Outline membership needs a single bit, with no model culling codes.
+    fn set_outline(&mut self,j:usize,present:bool) {
+        if self.visible.is_empty() {
+            if !present {return;}
+            self.visible.resize(self.volume().div_ceil(64),0);
+            self.surfaces=0xff;
+        }
+        let word=&mut self.visible[j/64];
+        let bit=1u64<<(j%64);
+        if (*word&bit!=0)!=present {
+            *word^=bit;
+            if present {self.count+=1;}else{self.count-=1;}
+        }
+    }
     fn set(&mut self,j:usize,code:u8){
         if self.codes.is_empty(){
             let default=if self.interior>0 {INTERIOR}else{SKIP};
@@ -168,6 +185,11 @@ impl Section {
             for z in self.low[2]..self.low[2]+self.span[2] {
                 let first=index(geo.clip.span,[self.low[0],y,z]);
                 for x in 0..self.span[0] {
+                    if MODE==ERRORS || MODE==OUTLINE {
+                        self.set_outline(j,geo.present::<MODE>(first+x as usize));
+                        j+=1;
+                        continue;
+                    }
                     let p=[self.low[0]+x,y,z];
                     let code=geo.code::<MODE>(p,first+x as usize,layer);
                     // A uniform prefix needs no allocation. On the first
@@ -201,6 +223,7 @@ pub struct Camera {
 }
 pub struct Grid {
     layer:Option<i32>, step:Pos, dims:Pos,
+    outline_filter:Option<bool>,
     sections:Vec<Section>, queue:Vec<(usize,usize,u8)>,
     // Exact number of non-air source cells already classified, only for
     // immutable, unpinned previews. Placement validates the entire clip.
@@ -230,11 +253,16 @@ impl Grid {
             if let Some(y)=layer {low[1]=y;}
             Section{low,span,codes:vec![],visible:vec![],count:0,interior:0,surfaces:0,ready:false}
         }).collect();
-        Self{layer,step,dims,sections,queue:vec![],classified:0}
+        Self{layer,step,dims,sections,queue:vec![],classified:0,outline_filter:None}
+    }
+    pub fn outlines(span:Pos,errors_only:bool)->Self {
+        Self{outline_filter:Some(errors_only),..Self::new(span,None,SIDE)}
     }
     pub fn layer(&self)->Option<i32>{self.layer}
     pub fn patch(&mut self,geo:&Geometry,changed:&[Pos]){
-        if geo.hidden.is_empty(){self.patch_cells::<GUIDE>(geo,changed);}
+        if self.outline_filter==Some(true) {self.patch_cells::<ERRORS>(geo,changed);}
+        else if self.outline_filter==Some(false) {self.patch_cells::<OUTLINE>(geo,changed);}
+        else if geo.hidden.is_empty(){self.patch_cells::<GUIDE>(geo,changed);}
         else{self.patch_cells::<PLACEMENT>(geo,changed);}
     }
     fn patch_cells<const MODE:u8>(&mut self,geo:&Geometry,changed:&[Pos]){
@@ -256,12 +284,20 @@ impl Grid {
                 let s=&mut self.sections[index(self.dims,tile)];
                 if !s.ready {continue;}
                 let j=index(s.span,std::array::from_fn(|i|q[i]-s.low[i]));
-                s.set(j,geo.code::<MODE>(q,index(geo.clip.span,q),self.layer.is_some()));
+                let i=index(geo.clip.span,q);
+                if MODE==ERRORS || MODE==OUTLINE {s.set_outline(j,geo.present::<MODE>(i));}
+                else {s.set(j,geo.code::<MODE>(q,i,self.layer.is_some()));}
             }
         }
     }
     pub fn visit(&mut self,geo:&Geometry,map:Mapping,camera:Camera,capacity:usize,
                  mut emit:impl FnMut(Pos,usize,u8))->Stats {
+        self.visit_visible(geo,map,camera,capacity,None,|p,i,m|{emit(p,i,m);true})
+    }
+    // Outlines keep a single bitset across layers. Each horizontal slice is
+    // contiguous in section order; skip whole words outside its Y interval.
+    pub fn visit_visible(&mut self,geo:&Geometry,map:Mapping,camera:Camera,capacity:usize,
+                 y:Option<i32>,mut emit:impl FnMut(Pos,usize,u8)->bool)->Stats {
         let mut stats=Stats::default();
         let delta=crate::scene::minus(camera.min,camera.eye);
         let eye=map.local_eye(camera.eye,camera.min);
@@ -271,6 +307,7 @@ impl Grid {
         let mut deferred=false;
         let immutable=geo.guide.is_none() && geo.hidden.is_empty() && self.layer.is_none();
         for (j,s) in self.sections.iter().enumerate(){
+            if y.is_some_and(|y|y<s.low[1] || y>=s.low[1]+s.span[1]) {continue;}
             if s.ready && s.count==0 {stats.interior+=s.interior;continue;}
             let (min,max)=s.bounds(map,delta);
             stats.interior+=s.interior;
@@ -287,11 +324,14 @@ impl Grid {
             candidates+=if s.ready {s.count}else{s.volume()};
         }
         if candidates>capacity.min(BUILD_CELLS) {self.queue.sort_unstable();}
+        let mut full=false;
         for &(_,j,away) in &self.queue {
             let s=&mut self.sections[j];
             if !s.ready {
                 if work>=BUILD_CELLS {stats.pending+=1;continue;}
-                if immutable {s.build::<PREVIEW>(geo,false);}
+                if self.outline_filter==Some(true) {s.build::<ERRORS>(geo,false);}
+                else if self.outline_filter==Some(false) {s.build::<OUTLINE>(geo,false);}
+                else if immutable {s.build::<PREVIEW>(geo,false);}
                 else if geo.hidden.is_empty(){s.build::<GUIDE>(geo,self.layer.is_some());}
                 else{s.build::<PLACEMENT>(geo,false);}
                 if immutable {self.classified+=s.count+s.interior;}
@@ -301,16 +341,23 @@ impl Grid {
                 if s.count==0 {continue;}
                 if s.surfaces & !away==0 {stats.back+=s.count;continue;}
             }
-            if stats.submitted==capacity {stats.sampled+=s.count;continue;}
+            if full || stats.submitted==capacity {stats.sampled+=s.count;continue;}
             let straddles=camera.solid && away.count_ones()<3;
             let mut seen=0;
-            'words: for (w,&bits) in s.visible.iter().enumerate() {
-                let mut bits=bits;
+            let (lo,hi)=if let Some(y)=y {
+                let area=(s.span[0]*s.span[2]) as usize;
+                let start=(y-s.low[1]) as usize*area;
+                (start,start+area)
+            }else{(0,s.volume())};
+            'words: for w in lo/64..hi.div_ceil(64) {
+                let mut bits=s.visible[w];
+                if w==lo/64 {bits&=u64::MAX<<(lo%64);}
+                if w==hi/64 {bits&=(1u64<<(hi%64))-1;}
                 while bits!=0 {
                     let k=w*64+bits.trailing_zeros() as usize;
                     bits&=bits-1;
                     seen+=1;
-                    let code=s.codes[k];
+                    let code=if self.outline_filter.is_some(){0}else{s.codes[k]};
                     let mut mask=code&63;
                     if code&OPAQUE!=0 {mask|=away;}
                     if mask==63 && code&OPAQUE!=0 {stats.back+=1;continue;}
@@ -326,9 +373,9 @@ impl Grid {
                         }
                         if mask==63 {stats.back+=1;continue;}
                     }
-                    emit(map.point(p),index(geo.clip.span,p),mask);
-                    stats.submitted+=1;
-                    if stats.submitted==capacity {
+                    full=!emit(map.point(p),index(geo.clip.span,p),mask);
+                    if full {stats.sampled+=1;}else{stats.submitted+=1;}
+                    if full || stats.submitted==capacity {
                         stats.sampled+=s.count-seen;
                         break 'words;
                     }

@@ -165,7 +165,7 @@ fn adjacent(pos:Pos,hit:mod_api::BlockHit)->Option<(Pos,u8)> {
     Some((target,face as u8))
 }
 
-fn cell(guide:&Guide,at:Pos)->Option<(usize,&str)> {
+fn visible_index(guide:&Guide,at:Pos)->Option<usize> {
     let clip=&guide.view.clip;
     let mut local=[0;3];
     for a in 0..3 {
@@ -173,7 +173,21 @@ fn cell(guide:&Guide,at:Pos)->Option<(usize,&str)> {
         if !(0..clip.span[a]).contains(&local[a]) {return None;}
     }
     let i=blueprint::index(clip.span,local);
-    if !guide.view.range().contains(&i) || !matches!(guide.view.marks[i],Mark::Missing|Mark::Unknown) {return None;}
+    (guide.view.range().contains(&i) && guide.view.marks[i]!=Mark::Outside).then_some(i)
+}
+
+// Visual targeting never authorizes a use. Recheck both the adjacent cell
+// and the real support, including manual placement and mining.
+pub fn outline_targets(host:&dyn ClientHost,g:&Guide)->[Option<usize>;2] {
+    let Some(CrosshairTarget::Block{pos,hit,..})=host.crosshair_target() else{return [None;2]};
+    let support=[pos.x,pos.y,pos.z];
+    [adjacent(support,hit).and_then(|(p,_)|visible_index(g,p)),visible_index(g,support)]
+}
+
+fn cell(guide:&Guide,at:Pos)->Option<(usize,&str)> {
+    let i=visible_index(guide,at)?;
+    let clip=&guide.view.clip;
+    if !matches!(guide.view.marks[i],Mark::Missing|Mark::Unknown) {return None;}
     Some((i,&clip.palette[usize::from(clip.data[i].checked_sub(1)?)]))
 }
 

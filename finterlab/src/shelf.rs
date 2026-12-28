@@ -110,6 +110,7 @@ impl Sample {
 pub enum Click {
     SmartBuilding, ToggleSmart, SmartSlot(i32), ToggleOrientation, ToggleVisual, ToggleStrict,
     Graphics, RenderMode, Faces, Frustum, Strength(i32), GizmoSize(i32),
+    OutlinePage, Outline(crate::outline::Change),
     Guide, Layer(i32), Navigate(i32), Materials, MatScope(bool), MatPrev, MatNext, MatSearch, MatMissing,
     Close, Files, Active, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
     Filter(Option<Kind>), Sort, Prev, Next, View(i32), Model, Show, Save,
@@ -128,6 +129,8 @@ pub struct Panel {
     pub lang:Language,
     pub graphics:bool,
     pub smart_page:bool,
+    pub outline_page:bool,
+    pub outline_key:Option<String>,
     pub smart:bool,
     pub smart_slot:u8,
     pub auto:bool,
@@ -289,8 +292,9 @@ impl Panel {
             View(step)=>self.angle=(self.angle+step).rem_euclid(8),
             Model=>self.angle=(self.angle+1)%8,
             SmartBuilding=>self.smart_page=self.survival && self.active,
-            Graphics=>{self.graphics=!self.graphics;self.materials=false;self.smart_page=false;}
-            Active|Files=>{self.graphics=false;self.smart_page=false;self.materials=false;self.active=what==Active;self.angle=0;}
+            OutlinePage if self.graphics=>self.outline_page=!self.outline_page,
+            Graphics=>{self.graphics=!self.graphics || self.outline_page;self.outline_page=false;self.materials=false;self.smart_page=false;}
+            Active|Files=>{self.graphics=false;self.outline_page=false;self.smart_page=false;self.materials=false;self.active=what==Active;self.angle=0;}
             Materials=>{self.materials=self.survival && self.progress.is_some();self.mat_offset=0;}
             MatScope(layer)=>{
                 if self.materials && (!layer || self.layer_supplies.is_some()) {
@@ -357,6 +361,7 @@ impl FinterLab {
         ui.key_warning=bindings.warning(ui.lang).map(Arc::from);
         ui.all_layers_key=bindings.all_layers_label(ui.lang).map(Arc::from);
         ui.smart_key=bindings.smart_label(ui.lang);
+        ui.outline_key=bindings.outline_label(ui.lang);
         let in_survival=crate::guide::mode(host)==Some(mod_api::GameMode::Survival);
         let inventory=if in_survival {crate::guide::inventory(host)}else{None};
         let (copy,name,p,serial,oriented)={
@@ -375,7 +380,8 @@ impl FinterLab {
             ui.overlay=state.overlay();
             let oriented=state.guide.as_ref().map(|g|{
                 let label=g.layer_name(ui.lang);
-                ui.progress=Some(format!("{label} · {}/{}",g.total.done,g.total.total));
+                let p=g.current();
+                ui.progress=Some(format!("{label} · {}/{}",p.done,p.total));
                 ui.supplies=Arc::new(g.materials(inventory.as_ref()));
                 ui.unverified=g.total.unknown;
                 ui.layer_supplies=g.view.layer.and_then(|y|{
@@ -407,12 +413,17 @@ impl FinterLab {
     fn run_button(&self,host:&mut dyn ClientHost,ui:&mut Panel,button:Click)->Result<bool,String> {
         use Click::*;
         let confirmed=std::mem::take(&mut ui.confirm);
-        if !matches!(button,Close|RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_)) {
+        if !matches!(button,Close|RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_)|Outline(_)) {
             let state=self.state();
             if state.build.is_some(){return Err(state.busy().into());}
         }
         match button {
             Close=>return Ok(true),
+            Outline(change) if ui.outline_page=>{
+                let result=self.change_outline(host,ui.survival,change);
+                ui.rendering.outline=self.state().rendering.outline;
+                result?;
+            }
             ToggleSmart if ui.active && ui.survival=>{
                 ui.smart=self.toggle_smart(host)?;
                 ui.notice=Some((if ui.smart {ui.lang.text("Colocación asistida activada","Smart Placement on")}

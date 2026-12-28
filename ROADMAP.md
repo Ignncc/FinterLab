@@ -2,7 +2,7 @@
 
 Objetivo: construcción manual asistida en supervivencia. El servidor integrado conserva las operaciones de creativo y su historial. SDK de Horizon fijado en `c666da0`. Una prueba automatizada no valida la escena, la interacción ni la persistencia real del mundo.
 
-**Prioridad actual:** recoger las [10 pruebas de 0.9.8-beta.2.1](docs/0.9.8-beta.2.1.md) antes de iniciar Smart Outline. Rama `beta/0.9.8-smart-building`. La línea 0.9.7 permanece en beta.2 con pruebas manuales pendientes. Registrar los resultados por separado en [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
+**Prioridad actual:** validar [Smart Outline](docs/0.9.8-beta.3.md) con el plano universal en la rama `beta/0.9.8-smart-building`. Beta.4 y la estable requieren autorización. Las pruebas manuales anteriores siguen pendientes; registrar cada versión por separado en [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
 
 ## 0.9.8 · Smart Building
 
@@ -14,7 +14,7 @@ Cada beta requiere compilación WASM y verificador correctos para el mismo commi
 | beta.1.1 · Smart Placement Fix & Inventory | Informe de 20 pruebas: 15 correctas, 0 fallidas, 4 sin probar, 1 omitida. J y F8 funcionan. Pendientes en Minecraft: faltantes, consumo exacto, rechazos y reconexión. |
 | beta.2 · Block Orientation | [Reglas de cara y mirada](docs/0.9.8-beta.2.md). El usuario observó bloqueos incómodos al orientar. |
 | beta.2.1 · Automatic Block Orientation | Propuesta del servidor durante el uso real y política permisiva o estricta. [Validación pendiente](docs/0.9.8-beta.2.1.md). |
-| beta.3 · Smart Outline | Contornos azul, amarillo y rojo por posición, modos combinables con holograma y ajustes en F8. Reutilizar parches locales y capa activa. Avance automático opcional, apagado inicialmente. |
+| beta.3 · Smart Outline | [Implementado](docs/0.9.8-beta.3.md): contornos por estado, tres modos, O y ajustes en F8. Parches locales, progreso y avance de capa opcional. Validación en juego pendiente. |
 | beta.4 · Smart Materials | Totales, colocados, disponibles, faltantes, progreso, pilas y espacios según el límite real del objeto. Conservar iconos, añadir orden y actualizar capa y plano incrementalmente. |
 | beta.5 · Placement Restriction | Restricciones independientes y opcionales por posición, material y capa, aviso de orientación y suspensión configurable. Cancelar solo errores demostrables. |
 | beta.6 · Stability & Optimization | Integración, interfaz, persistencia, regresiones y medición de CPU, GPU y memoria con los planos de referencia. |
@@ -41,9 +41,9 @@ Cada beta requiere compilación WASM y verificador correctos para el mismo commi
 
 ## Comprobaciones en Horizon
 
-Usar el [cuestionario actual](docs/0.9.8-beta.2.1.md). El [banco de CPU](docs/rendering.md) excluye el dibujo dentro del juego.
+Usar solo el [cuestionario actual](docs/0.9.8-beta.3.md) y `FinterLab-Test.schem` para esta beta.
 
-### Regresiones adicionales de versiones anteriores
+### Regresiones adicionales de versiones anteriores (reservadas para auditoría)
 
 El usuario completó las diez pruebas de 0.9.6-beta.3 sin errores. Al tocar controles o recuperación, comprobar también Inicio, el botón Todas las capas y el comando, la reasignación y los conflictos, la reanudación en vista completa y los textos en ambos idiomas.
 

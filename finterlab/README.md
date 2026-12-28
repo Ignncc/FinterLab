@@ -1,8 +1,17 @@
-# FinterLab 0.9.8-beta.2.1 — Automatic Block Orientation
+# FinterLab 0.9.8-beta.3 — Smart Outline Update
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, instala solo [finterlab-0.9.8-beta.2.1.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.2.1/finterlab-0.9.8-beta.2.1.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+Con Horizon cerrado, instala solo [finterlab-0.9.8-beta.3.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.3/finterlab-0.9.8-beta.3.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+
+## Smart Outline
+
+1. Copia [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.3/FinterLab-Test.schem) en `horizon-mod-data/finterlab/`. Abre **F8 → Ver en mundo** en supervivencia local. Ajusta el plano con **V** y **R**. **Enter** fija la guía; en creativo coloca bloques reales.
+2. Pulsa **O** para alternar **Outline**, **Combinado** y **Holograma**. La preferencia se guarda por separado para supervivencia (Outline inicial) y creativo (Holograma inicial). Puedes reasignar O en Controles → FinterLab. En caso de conflicto usa **F8 → Render 3D → Smart Outline**.
+3. Antes de fijar se ve el plano pendiente. Una vez fijado, azul indica pendiente o sin verificar, amarillo orientación incorrecta y rojo material o cantidad incorrectos. El contorno desaparece al verificar el bloque y vuelve al romperlo. El HUD muestra progreso, pendientes y errores de la vista activa. **Inicio** vuelve a todas las capas. El avance opcional solo actúa al completar una capa seleccionada.
+4. En Smart Outline pulsa las muestras para cambiar de color o elige RGB libre en los ajustes de mods de Horizon. Ajusta grosor, opacidad, visión a través de bloques, filtro de errores, resaltado y avance. Restaurar valores recupera también los dos modos iniciales. Sólido/Holograma en Render 3D controla el acabado de los modelos.
+
+Puedes construir a mano o activar Smart con **J**. Apunta a un apoyo real a través de la celda. Los contornos se aproximan con cajas del estado esperado y comparten el presupuesto de líneas de Horizon. [Límites y cinco pruebas](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.3).
 
 ## 0.9.8-beta.2.1 · Orientación automática
 
@@ -39,7 +48,7 @@ Solo se asisten bloques con correspondencia directa de objeto. Desactiva Smart p
 
 ## Novedades de 0.9.7-beta.1
 
-- **F8 → Render 3D** (o **3D** en pantallas pequeñas) guarda el modo, la eliminación de caras internas y el recorte por cámara. Los dos recortes vienen activos. **Sólido** es el modo inicial: los modelos conservan el alfa de sus materiales. **Holograma** permite ajustar la opacidad relativa entre 25 y 150 %. Para ver mejor el mundo detrás del plano, prueba Holograma o una sola capa.
+- **F8 → Render 3D** (o **3D** en pantallas pequeñas) guarda el acabado, la eliminación de caras internas y el recorte por cámara. Los dos recortes vienen activos. **Sólido** conserva el alfa de los materiales. **Holograma** permite ajustar la opacidad relativa entre 25 y 150 % y es el acabado inicial desde 0.9.8-beta.3. Se respetan las preferencias guardadas.
 - En la vista libre, `/flab solid` y `/flab ghost` fuerzan temporalmente el modo sin controles. `/flab all` recupera la preferencia guardada y las flechas. Con una guía fijada usa F8 para cambiar el aspecto sin soltarla.
 - Las secciones visibles se preparan por tandas, primero las cercanas. Al girar la cámara o pulsar **F5**, el recorte sigue la cámara activa. La vista reutiliza las secciones ya preparadas y actualiza los vecinos de los bloques completados o retirados. **Inicio** recupera la vista completa sin perder el progreso.
 - `/flab status` informa de las instancias y lotes enviados a Horizon, los lados enmascarados y las secciones descartadas o pendientes. Son cifras de la vista previa. El motor completa el recorte y decide las llamadas de dibujo de la GPU.

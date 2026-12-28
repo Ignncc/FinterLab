@@ -2,6 +2,12 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.8-beta.3 — Smart Outline Update
+
+- Contornos por estado verificado, plantillas de aristas por paleta y actualización de las secciones afectadas. Outline inicial en supervivencia y Holograma en creativo; Combinado muestra ambos.
+- **O** reasignable y ajustes bilingües persistentes en **F8 → Render 3D → Smart Outline**. Progreso de la capa y avance automático opcional.
+- [Plano universal de 16 bloques](ci/plan/FinterLab-Test.schem) para las siguientes betas. [Límites y cinco preguntas](docs/0.9.8-beta.3.md).
+
 ## 0.9.8-beta.2.1 — Automatic Block Orientation
 
 - El servidor integrado propone eje, dirección y mitad en el uso real del jugador mediante `BlockPart::state_for_placement`. La orientación de la mirada deja de bloquear las familias admitidas.

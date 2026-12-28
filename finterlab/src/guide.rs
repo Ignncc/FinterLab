@@ -90,13 +90,14 @@ impl FinterLab {
 
     pub fn tick_guide(&self,host:&dyn ClientHost) {
         let current=mode(host);
-        let (mut guide,serial,target,spent)={
+        let (mut guide,serial,target,spent,options)={
             let mut st=self.state();
             if let Some(current)=current {st.set_survival(current==GameMode::Survival);}
             if current!=Some(GameMode::Survival){return;}
             let Some(guide)=st.guide.take() else {return};
-            (guide,st.serial,st.smart.targets(),std::mem::take(&mut st.smart.spent))
+            (guide,st.serial,st.smart.targets(),std::mem::take(&mut st.smart.spent),st.rendering.outline)
         };
+        let before=guide.current();
         if let Some(level)=host.client_session().client_level() {
             let mut cache=HashMap::new();
             let mut chunks=HashMap::new();
@@ -110,8 +111,23 @@ impl FinterLab {
                 if matches!(mark,Mark::Wrong|Mark::Reorient){conflicts.push((pos,state));}
                 mark
             };
-            if target[0].is_some() || spent>0 {guide.scan_priority(target.into_iter().flatten(),spent,read);}
+            let aim=if options.mode(true)!=crate::outline::Display::Hologram {
+                crate::smart::outline_targets(host,&guide)
+            }else{[None;2]};
+            let previous=std::mem::replace(&mut guide.last_hit,aim[1]);
+            guide.pointed=None;
+            if target[0].is_some() || spent>0 || aim!=[None;2] || previous.is_some() {
+                let manual=aim.into_iter().chain([previous.filter(|i|!aim.contains(&Some(*i)))])
+                    .flatten().filter(|i|!target.contains(&Some(*i)));
+                guide.scan_priority(target.into_iter().flatten().chain(manual),spent,read);
+            }
             else {guide.scan(read);}
+            if options.focus {
+                guide.pointed=aim.into_iter().flatten().find(|&i|{
+                    let m=guide.view.marks[i];
+                    m.conflict() || (!options.errors && m!=Mark::Done)
+                });
+            }
             if let Some(pos)=guide.hint_position() {
                 if let Some((_,state))=conflicts.iter().find(|(at,_)|*at==pos) {
                     if let Some(Some(name))=cache.get(state){guide.record_found(name);}
@@ -122,7 +138,9 @@ impl FinterLab {
         if st.serial==serial {
             st.smart.tick(&guide);
             if let Some(preview)=&mut st.preview {preview.patch(&guide.view,&guide.changed);}
+            let advance=options.advance && guide.completed_layer(before);
             st.guide=Some(guide);
+            if advance {let _=st.layer(1);}
         }
     }
 }
@@ -173,10 +191,11 @@ impl Hud {
             else if p.wrong>0 {format!(" · {} {}",p.wrong,lang.text("errores","errors"))}
             else if p.unknown>0 {format!(" · {} {}",p.unknown,lang.text("por revisar","unchecked"))}
             else if outside>0 {format!(" · {outside} {}",lang.text("fuera","outside"))}else{String::new()};
-        if report.sampled>0 {warning.push_str(lang.text(" · Vista parcial"," · Partial preview"));}
+        if report.sampled>0 || report.outlines_partial {warning.push_str(lang.text(" · Vista parcial"," · Partial preview"));}
         if report.pending>0 {warning.push_str(lang.text(" · Preparando"," · Preparing"));}
         let prefix=if smart.enabled {"Smart · "}else{""};
-        let short=format!("{prefix}{label} · {}/{}{warning}",p.done,p.total);
+        let pending=p.total-p.done-p.wrong;
+        let short=format!("{prefix}{label} · {}/{} · {pending} {}{warning}",p.done,p.total,lang.text("pend.","left"));
         let title=format!("{} · {short}   |   {} {}/{}",lang.text("Guía","Guide"),lang.text("Plano","Plan"),t.done,t.total);
         let keys=keys.unwrap_or_else(||lang.text("F8 · Materiales","F8 · Materials").into());
         let notice=smart.notice();

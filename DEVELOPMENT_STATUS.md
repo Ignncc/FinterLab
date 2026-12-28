@@ -1,4 +1,10 @@
-# FinterLab · continuidad de 0.9.8-beta.2.1
+# FinterLab · continuidad de 0.9.8-beta.3
+
+## Smart Outline Update · 28 de diciembre de 2026
+
+- Desarrollo autorizado sobre `5a6afdb` de `beta/0.9.8-smart-building`. No se han recibido resultados en Minecraft de beta.2.1. El enlace local del SDK apuntaba a `0342a42`; se ha vuelto a enlazar al árbol ya disponible de `c666da0` antes de compilar.
+- `3b8586b` fija el plano universal Sponge v3 de 16 bloques y reduce Actions a las pruebas del cambio, `universal_plan` y controles obligatorios del paquete. Metodología en [AGENTS.md](AGENTS.md).
+- [Diseño y contratos](wiki.md#smart-outline): plantillas de aristas con colisión del estado esperado, visibilidad por bits, lote compartido y sesgo de profundidad. Se reutilizan el verificador, su presupuesto y la ruta de cambio de capa. [Cinco preguntas y límites](docs/0.9.8-beta.3.md). Pendiente la prueba en juego. No iniciar beta.4 ni publicar una estable sin autorización.
 
 ## Automatic Block Orientation · 28 de diciembre de 2026
 
@@ -344,17 +350,17 @@ git fetch origin --tags
 git branch -vv
 git log -5 --oneline --decorate
 git rev-list --left-right --count HEAD...origin/beta/0.9.8-smart-building
-git diff --stat v0.9.8-beta.2.1..HEAD
+git diff --stat v0.9.8-beta.3..HEAD
 gh run view 52367555304
-gh release view v0.9.8-beta.2.1
+gh release view v0.9.8-beta.3
 ```
 
 En la rama activa, `0 0` indica que ambos extremos coinciden. Para recuperar
-el mod y los cuatro `.schem` de prueba en un directorio nuevo:
+el mod y el `.schem` universal en un directorio nuevo:
 
 ```sh
 dest=$(mktemp -d)
-gh release download v0.9.8-beta.2.1 --repo Ignncc/FinterLab --dir "$dest"
+gh release download v0.9.8-beta.3 --repo Ignncc/FinterLab --dir "$dest"
 sha256sum "$dest"/*
 ```
 
@@ -401,20 +407,14 @@ PY
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo check --locked --manifest-path finterlab/Cargo.toml
-cargo test --locked --manifest-path finterlab/Cargo.toml --lib
-cargo test --locked --manifest-path ci/plan/Cargo.toml
-cargo build --locked --release --manifest-path ci/plan/Cargo.toml
-python3 tools/verify_plans.py
-bench=$(mktemp -d)
-rustc --edition=2024 --cfg test -O tools/render_bench.rs -o "$bench/render_bench"
-"$bench/render_bench"
+cargo test --locked --manifest-path finterlab/Cargo.toml --lib -- outline survival::tests::placement_break_repair_unload_and_recheck shortcuts::tests::native_controls_have_labels smart::tests::ray_must_cross_an_outer_face smart::tests::refusal_timeout_wrong_axis_and_late_correction
+cargo test --locked --manifest-path ci/plan/Cargo.toml universal_plan
 git diff --check
 git diff --cached --check
 ```
 
-El verificador `ci/plan` y el banco funcionan sin SDK. El primero importa,
-simula cambios y reexporta. El segundo mide la CPU de la rejilla; comparar
-en el mismo entorno y con los [mismos escenarios](docs/rendering.md).
+El verificador `ci/plan` importa el plano universal y comprueba el recuento
+y las dos capas sin SDK. Para futuras betas adaptar el filtro de biblioteca.
 Las pruebas en Minecraft requieren el `.hmod` oficial.
 
 ## Publicar una beta
@@ -427,11 +427,10 @@ Las pruebas en Minecraft requieren el `.hmod` oficial.
    `tools/verify_plans.py` o `tools/render_bench.rs`. Cambiar solo documentos
    de la raíz o `docs/` no genera un paquete. Si hace falta una compilación
    manual, usar `gh workflow run wasm.yml --ref "$rama"` y comprobar el SHA.
-3. `build` instala la herramienta fijada, prueba la escena, incluye idiomas,
-   ejecuta `cargo horizon-mod build --wasm`, pruebas de biblioteca,
+3. `build` instala la herramienta fijada, incluye idiomas,
+   ejecuta `cargo horizon-mod build --wasm`, pruebas específicas de biblioteca,
    `cargo horizon-mod check` y [ci/check.py](ci/check.py). `plan-checker`
-   comprueba importación, rendimiento y entradas dañadas; su `.wasm` es
-   independiente. **Detener la publicación si falla cualquiera de los dos.**
+   comprueba `ci/plan/FinterLab-Test.schem`. **Detener la publicación si falla cualquiera de los dos.**
 
 Tras el push, desde el commit candidato y antes de añadir otros commits,
 ejecutar los siguientes bloques en la misma sesión de Bash para conservar
@@ -463,12 +462,12 @@ gh release list --limit 10
 
 Continuar solo si el hash coincide, la versión es una beta nueva y no existe
 la etiqueta ni la publicación. Preparar `docs/<versión>.md` siguiendo el
-[ejemplo de beta.2](docs/0.9.7-beta.2.md). Añadir como argumentos los planos
-públicos de prueba ya verificados si las notas los enlazan. Nunca adjuntar
+[ejemplo de beta.3](docs/0.9.8-beta.3.md). Adjuntar únicamente el plano
+universal junto con el paquete. Nunca adjuntar
 archivos privados. Publicar el `.hmod` intacto, sin recompilarlo.
 
 ```sh
-gh release create "v$version" "$out/$mod" --target "$sha" --prerelease \
+gh release create "v$version" "$out/$mod" ci/plan/FinterLab-Test.schem --target "$sha" --prerelease \
   --latest=false --title "FinterLab $version" --notes-file "docs/$version.md"
 gh release view "v$version" --json isDraft,isPrerelease,assets,url,targetCommitish
 git ls-remote origin "refs/tags/v$version"

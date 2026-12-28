@@ -19,14 +19,28 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 
 ### Smart Building · 28 de diciembre de 2026
 
+- **0.9.8-beta.3 · Smart Outline** autorizada expresamente desde `5a6afdb`.
+  Se mantienen pendientes las pruebas en juego de beta.2.1. Ver
+  [controles, límites y cinco preguntas](docs/0.9.8-beta.3.md).
+  Detenerse tras la prerelease. Beta.4 y la estable requieren autorización.
+- **Metodología permanente para betas** (prevalece sobre referencias históricas):
+  único plano [FinterLab-Test.schem](ci/plan/FinterLab-Test.schem), 16 bloques
+  no vacíos, sin regenerarlo ni añadir otros. Ajustar los filtros del workflow
+  a las pruebas directamente relacionadas con cada cambio, comprobar las
+  transiciones afectadas, `universal_plan`, compilación WASM e integridad del
+  `.hmod` con SDK y `ci/check.py`. Omitir simulaciones de 23, 13.824 y 300.000
+  bloques, benchmarks, comparaciones de FPS, análisis exhaustivos de memoria,
+  auditorías y pruebas de sistemas sin cambios. Reservar las comprobaciones
+  exhaustivas para la auditoría de 0.9.9 y la candidata de 1.0.0. El usuario
+  prueba en Minecraft; máximo cinco preguntas sin mediciones de rendimiento.
+
 - [0.9.8-beta.2.1 · Automatic Block Orientation](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.2.1)
   publicada como prerelease en `245cbe0`. [Actions 52367555304](https://github.com/Ignncc/FinterLab/actions/runs/52367555304)
   correcta (211 biblioteca, 58 escena, 89 verificador; hay casos compartidos).
   Paquete y cuatro planos verificados por descarga pública. El usuario comunicó que los
   bloqueos por mirada o cara en beta.2 impiden usos deseados. No hay recuento
   completo. La corrección usa una Part del servidor integrado y un modo
-  permisivo inicial. **Esperar la validación de las [10 pruebas de
-  beta.2.1](docs/0.9.8-beta.2.1.md) antes de iniciar beta.3**. Sin estable.
+  permisivo inicial. [Validación de beta.2.1](docs/0.9.8-beta.2.1.md) pendiente.
 - [0.9.8-beta.2 · Block Orientation Update](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.2)
   publicada como prerelease en `d8a33cd`. [Actions 52349595231](https://github.com/Ignncc/FinterLab/actions/runs/52349595231)
   correcta (205 biblioteca, 58 escena, 89 verificador; hay casos compartidos).
@@ -82,6 +96,7 @@ Rust 2024, mod WASM con cliente y servidor integrado. Archivos en `finterlab/src
 | Ciclo de vida e interfaz | `lib.rs` conecta los hooks con `State`, comandos `/flab`, HUD y cambios de mundo. `shortcuts.rs` protege la entrada al cerrar menús o chat. `shelf.rs` gestiona biblioteca, miniatura, filtros y acciones; `panel.rs` dibuja F8. `lang.rs` y `assets/finterlab/lang/` cubren español e inglés. |
 | Planos | `format.rs` lee NBT acotado: Litematica multirregión, Sponge v1–3 y Alpha parcial; exporta Sponge v3. `clipboard.rs` captura selecciones y resuelve estados. `blueprint.rs` conserva paleta portátil, celdas en orden X, Z, Y, avisos, entidades y datos admitidos. |
 | Vista y controles | `scene.rs` transforma posiciones, giros y reflejos con `Pose`. `gizmo.rs` y `render.rs` comparten la geometría de dibujo y selección. V mueve, R gira. `sections.rs` calcula superficies; `render.rs` agrupa los modelos y los entrega por vista. |
+| Smart Outline | `outline.rs` reúne opciones, plantillas de aristas de la paleta y lote de líneas. `sections.rs` mantiene la visibilidad por celda. O reasignable, F8 → Render 3D. Solo las marcas de la guía determinan el color y la retirada. |
 | Supervivencia | `guide.rs` lee terreno e inventario. `survival.rs` calcula progreso, capas, conflictos, navegación y materiales. `resume.rs` y `resume_data.rs` guardan la guía comprimida por carpeta del mundo y dimensión. Al reanudar se vuelve a observar el mundo. |
 | Colocación asistida | `smart.rs` vincula la mira del juego con la celda adyacente, elige la ranura e intenta un solo uso voluntario. `Guide::scan_priority` relee hasta ocho destinos distintos. J reasignable, `smart_placement` apagada inicialmente. |
 | Orientación | `orientation.rs` clasifica la paleta transformada. `orient_use.rs` confirma `finterlab:orientation` v1 y propone propiedades mediante `BlockPart::state_for_placement` solo durante el clic real del propietario local. `smart_orientation` y `smart_visual` activadas inicialmente bajo Smart, `smart_strict` apagada. [Contratos y límites](wiki.md#orientación-automática-de-beta21). |
@@ -177,7 +192,7 @@ Actuar como un ingeniero sénior especializado en Rust, WebAssembly, gráficos 3
 2. Solo distribuir el `.hmod` generado por [GitHub Actions](.github/workflows/wasm.yml)
    con `cargo horizon-mod build --wasm`. Exigir éxito de `build` y
    `plan-checker` para el SHA exacto. Verificar el paquete con el SDK y
-   `ci/check.py`. El WASM del verificador es una herramienta de diagnóstico.
+   `ci/check.py`. El verificador usa el plano universal en `plan-checker`.
 3. Para una beta autorizada descargar el artefacto, cotejar el SHA-256 del
    `.hmod` con el registro de Actions y publicar en GitHub Releases como
    prerelease sobre ese commit. Incluir cambios, Nightly, pruebas realizadas,

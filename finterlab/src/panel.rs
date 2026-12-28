@@ -295,11 +295,55 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         }
         if body>=137. {u.label(&format!("{} · {key}",tr("Atajo","Shortcut")),[left,bottom-21.,w-18.,18.],LILAC,false);}
         hint=tr("Manual: usa solo la barra. Atajo en Controles.","Manual: hotbar only. Rebind in Controls.").into();
+    } else if p.outline_page {
+        use crate::outline::Change as C;
+        let v=p.rendering.outline;
+        let step=(body/6.).floor().min(32.);
+        let bh=step-3.;
+        let key=p.outline_key.as_deref().unwrap_or(tr("Sin tecla","Unbound"));
+        u.label(&format!("Smart Outline · {key}"),[left,y+33.,w-110.,17.],LILAC,false);
+        u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),OutlinePage,TILE);
+        let mode=v.mode(p.survival).label(p.lang);
+        let context=if p.survival {tr("Supervivencia","Survival")}else{tr("Creativo","Creative")};
+        u.button([left,top,lw,bh],&format!("{context} · {mode}"),Outline(C::Cycle),PURPLE);
+        for (i,label) in [tr("Pendiente","Pending"),tr("Orientación","Orientation"),tr("Material","Material")].into_iter().enumerate() {
+            let row=top+step*(1+i) as f32;
+            let color=v.colors[i];
+            u.button([left,row,lw,bh],"",Outline(C::Color(i)),TILE);
+            u.fill([left+5.,row+(bh-8.)/2.,8.,8.],color|0xff000000);
+            u.label(label,[left+17.,row,lw-66.,bh],PAPER,false);
+            u.label(&format!("#{color:06X}"),[left+lw-46.,row,44.,bh],MUTED,false);
+        }
+        for (i,(name,value,minus,plus)) in [
+            (tr("Grosor","Width"),format!("{} px",v.width),C::Width(-1),C::Width(1)),
+            (tr("Opacidad","Opacity"),format!("{}%",v.opacity),C::Opacity(-10),C::Opacity(10)),
+        ].into_iter().enumerate(){
+            let row=top+step*(4+i) as f32;
+            u.label(name,[left,row,lw-78.,bh],PAPER,false);
+            u.button([left+lw-76.,row,19.,bh],"-",Outline(minus),TILE);
+            u.label(&value,[left+lw-57.,row,38.,bh],LILAC,true);
+            u.button([left+lw-19.,row,19.,bh],"+",Outline(plus),TILE);
+        }
+        for (i,(name,on,action)) in [
+            (tr("A través de bloques","Through blocks"),v.through,C::Through),
+            (tr("Solo errores","Errors only"),v.errors,C::Errors),
+            (tr("Resaltar objetivo","Highlight target"),v.focus,C::Focus),
+            (tr("Avance automático","Auto-advance"),v.advance,C::Advance),
+        ].into_iter().enumerate(){
+            let row=top+step*i as f32;
+            u.button([rx,row,rw,bh],"",Outline(action),if on {ACTIVE}else{TILE});
+            u.label(name,[rx+5.,row,rw-32.,bh],PAPER,false);
+            u.label(if on {tr("Sí","On")}else{tr("No","Off")},[rx+rw-26.,row,24.,bh],if on {GREEN}else{MUTED},true);
+        }
+        u.button([rx,top+5.*step,rw,bh],tr("Restaurar valores","Reset defaults"),Outline(C::Reset),DARK);
+        hint=tr("Pulsa un color para cambiarlo. RGB libre en Ajustes de mods.",
+                "Click a color to cycle. Custom RGB in mod settings.").into();
     } else if p.graphics {
         let v=p.rendering;
         let toggle=|on|if on {tr("Activado","On")}else{tr("Desactivado","Off")};
         let step=(body/if v.solid {4.}else{5.}).floor().min(34.);
-        u.label(tr("Renderizado del plano","Plan rendering"),[left,y+33.,w-112.,17.],LILAC,false);
+        u.label(tr("Render 3D","Rendering"),[left,y+33.,w-200.,17.],LILAC,false);
+        u.button([right-184.,y+33.,88.,17.],"Smart Outline",OutlinePage,ACTIVE);
         u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Graphics,TILE);
         for (i,(label,value,action)) in [
             (tr("Modo","Render mode"),if v.solid {tr("Sólido","Solid")}else{tr("Holograma","Hologram")},RenderMode),
@@ -429,7 +473,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         }
         hint=if p.focus==Some(Name) {format!("{} {ROOT}{}",tr("Guardar en","Save to"),p.folder)}
              else if p.survival && p.progress.is_some() {
-                 let auto=tr("Error en dorado · /flab error auto vuelve al más cercano.","Gold outline · /flab error auto selects the nearest error.");
+                 let auto=tr("/flab error auto vuelve al más cercano.","/flab error auto selects the nearest error.");
                  if let Some(key)=&p.all_layers_key {
                      format!("{key} · {}    {auto}",tr("Todas las capas","All layers"))
                  }else{auto.into()}
@@ -469,6 +513,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn outline_controls_fit_and_return_to_graphics() {
+        for lang in [Language::Spanish,Language::English] {
+            for size in [[292.,204.],[640.,360.]] {
+                let mut p=Panel::default();
+                p.lang=lang;
+                p.survival=true;
+                let mut d=TestDraw(size,0);
+                p.queue(Graphics);
+                assert!(paint(&mut d,[0.;2],&p,|_,_,_,_|false).0.iter().any(|(_,c)|*c==OutlinePage));
+                p.queue(OutlinePage);
+                p.targets=paint(&mut d,[0.;2],&p,|_,_,_,_|false).0;
+                let controls:Vec<_>=p.targets.iter().filter(|(_,c)|matches!(c,Outline(_))).collect();
+                assert_eq!(controls.len(),13);
+                for &([x,y,w,h],cmd) in controls {
+                    let mut clicked=p.clone();
+                    clicked.click([x+w/2.,y+h/2.]);
+                    assert_eq!(clicked.pending,Some(cmd));
+                }
+                assert!(p.key("key.keyboard.escape") && p.graphics && !p.outline_page);
+            }
+        }
+    }
     #[test]
     fn graphics_tab_has_live_targets_and_only_shows_strength_for_holograms(){
         for lang in [Language::Spanish,Language::English] {

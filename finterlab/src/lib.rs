@@ -16,6 +16,7 @@ mod panel;
 mod survival;
 mod guide;
 mod smart;
+mod outline;
 mod orientation;
 mod orient_use;
 mod inventory;
@@ -549,6 +550,16 @@ impl Hooks for FinterLab {
             if state.survival && matches!(action,shortcuts::Shortcut::Undo|shortcuts::Shortcut::Redo){return;}
             if state.scene.is_some_and(|s|s.dragging()) {return;}
             match action {
+                shortcuts::Shortcut::Outline=>{
+                    let (survival,lang)=(state.survival,state.lang);
+                    drop(state);
+                    let message=match self.change_outline(host,survival,outline::Change::Cycle) {
+                        Ok(v)=>format!("Smart Outline · {}",v.mode(survival).label(lang)),
+                        Err(e)=>e,
+                    };
+                    let _=host.chat_line(line(message));
+                    return;
+                }
                 shortcuts::Shortcut::Smart=>{
                     if state.survival && state.guide.is_some() {
                         drop(state);
@@ -727,7 +738,7 @@ impl Hooks for FinterLab {
         };
         let interactive=mode.axes() && playing;
         // No host calls while the state mutex is held.
-        let (scene,palette,frames,blocked,clip,mut cache,serial,mut scratch,guide,settings,hidden)={
+        let (scene,palette,frames,blocked,clip,mut cache,serial,mut scratch,guide,settings,hidden,survival,target)={
             let mut state=self.state();
             let clip=state.active().cloned();
             let size=state.rendering.gizmo_size;
@@ -744,7 +755,9 @@ impl Hooks for FinterLab {
             }
             let snapshot=*scene;
             if before!=snapshot.pose() {state.invalidate();state.report=Report::default();}
-            let guide=state.guide.as_ref().map(|g|g.render_view(state.rendering.solid));
+            let legacy=state.rendering.outline.mode(state.survival)==outline::Display::Hologram;
+            let guide=state.guide.as_ref().map(|g|g.render_view(legacy && state.rendering.solid));
+            let target=state.guide.as_ref().and_then(|g|g.pointed);
             let hidden=state.build.as_ref().map(|b|b.hidden.clone());
             let mut settings=state.rendering;
             // Always use the optimized visibility path during placement, even
@@ -754,7 +767,7 @@ impl Hooks for FinterLab {
                 settings.faces=true;
                 settings.frustum=true;
             }
-            (snapshot,state.palette,state.report.frames,state.blocked,clip,state.preview.take(),state.serial,std::mem::take(&mut state.scratch),guide,settings,hidden)
+            (snapshot,state.palette,state.report.frames,state.blocked,clip,state.preview.take(),state.serial,std::mem::take(&mut state.scratch),guide,settings,hidden,state.survival,target)
         };
         let source=guide.as_ref().map(|g|g.clip.as_ref()).or(clip.as_deref());
         let view=if let Some(source)=source.filter(|_|mode.models()) {
@@ -767,7 +780,7 @@ impl Hooks for FinterLab {
         let frustum=camera.filter(|c|settings.frustum && c.position==event.view.camera)
             .and_then(|c|sections::Frustum::new(&c.view,&c.projection));
         let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette,blocked,ray.eye,frustum,view,&mut scratch,guide.as_ref(),settings,
-            hidden.as_ref().map_or(&[],|v|v.as_slice()));
+            hidden.as_ref().map_or(&[],|v|v.as_slice()),survival,target);
         next.frames=frames.saturating_add(1);
         let mut state=self.state();
         if state.serial==serial {

@@ -60,7 +60,9 @@ jobs:
         working-directory: finterlab
         run: |
           cargo horizon-mod hooks submit_custom_geometry
-          cargo test --locked --lib -- outline survival::tests::placement_break_repair_unload_and_recheck shortcuts::tests::native_controls_have_labels
+          cargo test --locked --lib -- outline survival::tests::placement_break_repair_unload_and_recheck \
+            shortcuts::tests::native_controls_have_labels smart::tests::ray_must_cross_an_outer_face \
+            smart::tests::refusal_timeout_wrong_axis_and_late_correction
       - name: Check with the Horizon SDK
         working-directory: finterlab
         run: cargo horizon-mod check target/horizon-mod/finterlab.hmod

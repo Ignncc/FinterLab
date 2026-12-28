@@ -180,6 +180,8 @@ pub struct Guide {
     errors:Vec<u64>,
     pub eye:Option<crate::scene::V>,
     pub changed:Vec<Pos>,
+    pub pointed:Option<usize>,
+    pub last_hit:Option<usize>,
 }
 
 pub fn arch(mut pose:Pose)->Result<Blueprint,String> {
@@ -217,7 +219,7 @@ impl Guide {
         errors.try_reserve_exact(words).map_err(|_|blueprint::LIMIT)?;
         errors.resize(words,0);
         let view=View{clip,layer:None,marks:Arc::new(marks),selected:None};
-        Ok(Self{view,min,total,layers,pending,global:0,focus:0,hint:None,found:None,errors,eye:None,changed:vec![]})
+        Ok(Self{view,min,total,layers,pending,global:0,focus:0,hint:None,found:None,errors,eye:None,changed:vec![],pointed:None,last_hit:None})
     }
 
     pub fn current(&self)->Progress {
@@ -236,6 +238,8 @@ impl Guide {
         self.view.layer.map_or_else(||lang.text("Todas","All").into(),|y|format!("Y {}",self.min[1]+y))
     }
     pub fn change(&mut self,dir:i32){
+        self.pointed=None;
+        self.last_hit=None;
         self.view.layer=match (dir.signum(),self.view.layer) {
             (0,_)=>None,
             (1,Some(y))=>self.layers.range(y+1..).next().map(|(&y,_)|y).or(Some(y)),
@@ -247,6 +251,11 @@ impl Guide {
         self.hint=None;
         self.view.selected=None;
         self.found=None;
+    }
+
+    pub fn completed_layer(&self,before:Progress)->bool {
+        self.view.layer.is_some() && before.done<before.total && self.current().done==before.total
+            && self.view.layer!=self.layers.keys().next_back().copied()
     }
 
     pub fn restore_layer(&mut self,layer:Option<i32>){
@@ -352,7 +361,8 @@ impl Guide {
             let p=std::array::from_fn(|a|self.min[a]+rel[a]);
             let new=read(p,&clip.palette[index]);
             if prev!=new {
-                if prev==Mark::Done || new==Mark::Done || prev.conflict()!=new.conflict() {
+                if prev==Mark::Done || new==Mark::Done || prev.conflict()!=new.conflict()
+                    || prev==Mark::Reorient || new==Mark::Reorient {
                     self.changed.push(rel);
                 }
                 self.total.update(prev,new);

@@ -4,8 +4,8 @@ use mod_api::{ClientHost,KeyAction,KeyRegistration,KeyConflictContext,Registrar}
 use crate::{State,scene::Mode,lang::Language,shelf::ID};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Shortcut { Rings, Move, Place, Undo, Redo, AllLayers, Smart }
-const KEYS:[(Shortcut,&str,&str);7]=[
+pub enum Shortcut { Rings, Move, Place, Undo, Redo, AllLayers, Smart, Outline }
+const KEYS:[(Shortcut,&str,&str);8]=[
     (Shortcut::Rings,"rings","key.keyboard.r"),
     (Shortcut::Move,"move","key.keyboard.v"),
     (Shortcut::Place,"place","key.keyboard.enter"),
@@ -13,9 +13,11 @@ const KEYS:[(Shortcut,&str,&str);7]=[
     (Shortcut::Redo,"redo","key.keyboard.y"),
     (Shortcut::AllLayers,"all_layers","key.keyboard.home"),
     (Shortcut::Smart,"smart","key.keyboard.j"),
+    (Shortcut::Outline,"outline","key.keyboard.o"),
 ];
 const ALL:usize=Shortcut::AllLayers as usize;
 const SMART:usize=Shortcut::Smart as usize;
+const OUTLINE:usize=Shortcut::Outline as usize;
 fn default_mods(action:Shortcut)->u32 {
     if matches!(action,Shortcut::Undo|Shortcut::Redo){2}else{0}
 }
@@ -38,13 +40,13 @@ impl Bindings {
             .map(|(key,mods)|(key,mods.bits)).unwrap_or_else(||(default.into(),default_mods(action))));
         let mut bindings=Self{keys,external:[false;KEYS.len()]};
         // Only refresh on control reactivation or when opening F8, never per tick.
-        if [ALL,SMART].iter().any(|&i|bindings.keys[i].0!="key.keyboard.unknown") {
+        if [ALL,SMART,OUTLINE].iter().any(|&i|bindings.keys[i].0!="key.keyboard.unknown") {
             bindings.check_external(&host.all_keybinds());
         }
         bindings
     }
     fn check_external(&mut self,registered:&[mod_api::RegisteredKeyBind]){
-        for i in [ALL,SMART] {
+        for i in [ALL,SMART,OUTLINE] {
             let (key,bits)=&self.keys[i];
             // Extras tests the physical shader key even with modifiers held.
             self.external[i]=registered.iter().any(|b|b.owner!=ID && b.key==*key &&
@@ -66,7 +68,7 @@ impl Bindings {
                 found=Some(KEYS[i].0);
             }
         }
-        found.filter(|&action|!matches!(action,Shortcut::AllLayers|Shortcut::Smart) ||
+        found.filter(|&action|!matches!(action,Shortcut::AllLayers|Shortcut::Smart|Shortcut::Outline) ||
             !(self.external[action as usize] || Self::reserved(key,bits)))
     }
 
@@ -92,6 +94,10 @@ impl Bindings {
                 return Some(lang.text("La colocación asistida requiere una tecla del teclado.",
                     "Smart Placement needs a keyboard key.").into());
             }
+            if i==OUTLINE && key.starts_with("key.mouse.") {
+                return Some(lang.text("Smart Outline requiere una tecla del teclado.",
+                    "Smart Outline needs a keyboard key.").into());
+            }
             if key=="key.keyboard.f8" && *bits==0 {
                 return Some(lang.text("F8 abre la biblioteca · Cambia el atajo en Controles",
                     "F8 opens the library · Change the key in Controls").into());
@@ -112,6 +118,10 @@ impl Bindings {
     pub fn smart_label(&self,lang:Language)->Option<String>{
         let (key,bits)=&self.keys[SMART];
         (self.resolve(key,*bits)==Some(Shortcut::Smart)).then(||self.label(SMART,lang))
+    }
+    pub fn outline_label(&self,lang:Language)->Option<String>{
+        let (key,bits)=&self.keys[OUTLINE];
+        (self.resolve(key,*bits)==Some(Shortcut::Outline)).then(||self.label(OUTLINE,lang))
     }
     fn hints(&self,lang:Language,survival:bool)->String {
         self.warning(lang).unwrap_or_else(||{
@@ -182,7 +192,7 @@ impl State {
             Shortcut::Rings=>Mode::Rings(None),
             Shortcut::Move=>Mode::All,
             Shortcut::Place=>return mode.models(),
-            Shortcut::Undo|Shortcut::Redo|Shortcut::Smart=>return false,
+            Shortcut::Undo|Shortcut::Redo|Shortcut::Smart|Shortcut::Outline=>return false,
         };
         if mode!=target {
             scene.release();
@@ -212,6 +222,21 @@ mod tests {
         s.report.frames=10;
         s.report.copies=s.expected();
         s
+    }
+    #[test]
+    fn outline_key_can_be_rebound_and_yields_to_conflicts() {
+        let mut k=keys().bindings.unwrap();
+        assert_eq!(k.resolve("key.keyboard.o",0),Some(Shortcut::Outline));
+        let mut other=mod_api::RegisteredKeyBind::default();
+        other.key="key.keyboard.o".into();
+        other.context=KeyConflictContext::InGame;
+        k.check_external(&[other]);
+        assert_eq!(k.outline_label(Language::Spanish),None);
+        k.keys[OUTLINE]=("key.keyboard.page.up".into(),0);
+        k.check_external(&[]);
+        assert_eq!(k.resolve("key.keyboard.page.up",0),None);
+        k.keys[OUTLINE]=("key.keyboard.o".into(),2);
+        assert_eq!(k.outline_label(Language::English).as_deref(),Some("Ctrl+O"));
     }
     #[test]
     fn default_shortcuts_only_fire_on_fresh_unmodified_gameplay_presses() {

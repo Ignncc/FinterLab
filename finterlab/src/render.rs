@@ -3,6 +3,7 @@ use mod_api::{
     ModelInstance, ModelRef, WorldDepth, WorldDrawContext, WorldLine, WorldQuad, WorldText,
 };
 use crate::survival::{View,Mark};
+use crate::outline::{self,Display};
 use crate::sections::{Camera,Frustum,Geometry,Grid,Mapping,Shape,SIDE};
 use crate::blueprint::Blueprint;
 use crate::gizmo::{self,RADIUS,SEGMENTS};
@@ -36,15 +37,17 @@ impl Opacity {
 pub struct Settings {
     pub solid:bool, pub faces:bool, pub frustum:bool, pub opacity:Opacity,
     pub gizmo_size:u32,
+    pub outline:outline::Options,
 }
 impl Default for Settings {
-    fn default()->Self {Self{solid:true,faces:true,frustum:true,opacity:Opacity::default(),gizmo_size:100}}
+    fn default()->Self {Self{solid:false,faces:true,frustum:true,opacity:Opacity::default(),gizmo_size:100,outline:Default::default()}}
 }
 impl Settings {
     pub fn register(r:&mut dyn mod_api::Registrar) {
         use mod_api::SettingSpec;
+        outline::Options::register(r);
         for spec in [
-            SettingSpec::choice("render_mode","setting.finterlab.mode",["setting.finterlab.solid","setting.finterlab.hologram"],0),
+            SettingSpec::choice("render_mode","setting.finterlab.mode",["setting.finterlab.solid","setting.finterlab.hologram"],1),
             SettingSpec::toggle("face_culling","setting.finterlab.faces",true),
             SettingSpec::toggle("frustum_culling","setting.finterlab.frustum",true),
             SettingSpec::range("ghost_strength","setting.finterlab.ghost_strength",25.,150.,5.,100.),
@@ -54,7 +57,8 @@ impl Settings {
     }
     pub fn read(host:&dyn mod_api::ClientHost)->Self {
         Self{
-            solid:host.setting_choice("render_mode")!=Some(1),
+            outline:outline::Options::read(host),
+            solid:host.setting_choice("render_mode")==Some(0),
             faces:host.setting_bool("face_culling").unwrap_or(true),
             frustum:host.setting_bool("frustum_culling").unwrap_or(true),
             opacity:Opacity::from_setting(host.setting_f64("ghost_strength")),
@@ -90,6 +94,7 @@ pub struct Report {
     pub text_error: bool,
     pub no_camera: bool,
     pub conflicts_hidden: usize,
+    pub outlines_partial:bool,
     pub excluded:usize,
     pub culled_sections:usize,
     pub pending:usize,
@@ -127,6 +132,7 @@ impl Report {
             self.sampled,lang.text("fuera de muestra","outside sample")));}
         if self.approximate>0 {s.push_str(&format!(" · {} {}",self.approximate,lang.text("aproximados solo en pantalla","approximate previews")));}
         if self.conflicts_hidden>0 {s.push_str(&format!(" · {} {}",self.conflicts_hidden,lang.text("conflictos lejanos sin marcar","distant conflicts hidden")));}
+        if self.outlines_partial {s.push_str(lang.text(" · contornos parciales"," · partial outlines"));}
         if self.incompatible {s.push_str(lang.text(" · vista incompleta"," · incomplete preview"));}
         if self.lines_error {s.push_str(lang.text(" · error de bordes"," · edge error"));}
         if self.faces_error {s.push_str(lang.text(" · error de caras"," · face error"));}
@@ -147,6 +153,7 @@ const EDGE_LAYER:f64=3./4096.;
 fn towards_camera(p:V,eye:V,amount:f64)->V {
     std::array::from_fn(|i|p[i]+(eye[i]-p[i])*amount)
 }
+pub(crate) fn bias_edge(p:V,eye:V)->V {towards_camera(p,eye,EDGE_LAYER)}
 
 fn offset_model(copy:&mut ModelInstance,eye:V) {
     copy.origin=towards_camera(copy.origin,eye,GHOST_LAYER);
@@ -309,6 +316,7 @@ struct Style { primary:Part, details:Vec<Part>, approximate:bool }
 #[derive(Clone,Copy,PartialEq)]
 struct FrameKey {
     camera:Camera, layer:Option<i32>, remaining:usize, lines:usize, opacity:Opacity, placing:bool,
+    errors_only:bool,
 }
 
 #[derive(Default)]
@@ -349,12 +357,14 @@ pub struct Prepared {
     models:Vec<ModelRef>,
     frame:Frame,
     actors:Vec<(V,Option<usize>)>,
+    outline:outline::Cache,
+    errors_only:bool,
 }
 
 impl Prepared {
     fn new(pose:crate::scene::Pose,pinned:bool,faces:bool)->Self {
         Self{pose,error:None,map:Mapping::new(pose,pinned),faces,shapes:vec![],styles:vec![],
-            grid:None,slice:None,models:vec![],frame:Frame::default(),actors:vec![]}
+            grid:None,slice:None,models:vec![],frame:Frame::default(),actors:vec![],outline:Default::default(),errors_only:false}
     }
     pub fn set_faces(&mut self,faces:bool){
         if self.faces!=faces {
@@ -368,7 +378,9 @@ impl Prepared {
         self.pose.turn==p.turn && self.pose.mirrored==p.mirrored && self.pose.span==p.span
     }
     pub fn patch(&mut self,guide:&View,changed:&[Pos]){
-        if changed.is_empty() || self.error.is_some(){return;}
+        if changed.is_empty(){return;}
+        self.outline.patch(guide,changed);
+        if self.error.is_some(){return;}
         self.frame.last=None;
         let geo=Geometry{clip:&guide.clip,shapes:&self.shapes,guide:Some(guide),hidden:&[],faces:self.faces};
         for g in [&mut self.grid,&mut self.slice].into_iter().flatten(){g.patch(&geo,changed);}
@@ -569,6 +581,9 @@ pub fn prepare(host:&dyn mod_api::ClientHost,clip:&Blueprint,pose:crate::scene::
         let glass=name=="minecraft:glass" || name=="minecraft:tinted_glass" || name.ends_with("_stained_glass");
         out.shapes.push(if proxy {Shape::Other}else if glass {Shape::Glass}
             else if state.and_then(|s|facts.is_solid_render(s))==Some(true) {Shape::Full}else{Shape::Other});
+        out.outline.shape(if out.shapes.last()==Some(&Shape::Other) {
+            state.and_then(|s|facts.collision(s))
+        }else{None});
     }
     out.frame.batches.resize_with(out.models.len(),Vec::new);
     if !pinned {
@@ -659,11 +674,12 @@ pub struct Scratch {
 }
 
 fn blueprint(draw:&mut dyn WorldDrawContext,view:&mut Prepared,clip:&Blueprint,camera:Camera,r:&mut Report,
-             scratch:&mut Scratch,guide:Option<&View>,opacity:Opacity,hidden:&[u64]) {
+             scratch:&mut Scratch,guide:Option<&View>,opacity:Opacity,hidden:&[u64],display:Display) {
     if view.error.is_some(){r.incompatible=true;return;}
     let usage=draw.usage();
     stage_frame(view,clip,camera,r,&mut scratch.picks,guide,opacity,usage,hidden);
-    view.frame.conflicts.draw(&mut scratch.lines);
+    if display==Display::Hologram {view.frame.conflicts.draw(&mut scratch.lines);}
+    else {r.conflicts_hidden=0;}
     // Even identical frames must be submitted again: Horizon owns the
     // transient draw list and resets it for each view.
     for &i in &view.frame.active {
@@ -680,16 +696,23 @@ fn stage_frame(view:&mut Prepared,clip:&Blueprint,camera:Camera,r:&mut Report,
     let lines=(usage.line_capacity.saturating_sub(usage.lines) as usize)
         .saturating_sub(if guide.is_some(){12}else{0});
     let placing=!hidden.is_empty();
-    let key=FrameKey{camera,layer,remaining,lines,opacity,placing};
+    let key=FrameKey{camera,layer,remaining,lines,opacity,placing,errors_only:view.errors_only};
     let frame=&mut view.frame;
     if let Some((old,report))=frame.last && old==key {*r=report;return;}
     frame.reset();
-    let slot=if layer.is_some(){&mut view.slice}else{&mut view.grid};
-    if slot.as_ref().is_some_and(|grid|grid.layer()!=layer){*slot=None;}
-    let grid=slot.get_or_insert_with(||Grid::new(clip.span,layer,SIDE));
     let geo=Geometry{clip,shapes:&view.shapes,guide,hidden,faces:view.faces};
     picks.clear();
-    let stats=grid.visit(&geo,view.map,camera,remaining,|p,i,mask|picks.push((p,i,mask)));
+    let stats=if view.errors_only {
+        // Share the filtered outline membership. A hidden pending neighbour
+        // must not punch a hole in a visible error model.
+        view.outline.errors(clip.span).visit_visible(&geo,view.map,camera,remaining,layer,
+            |p,i,_|{picks.push((p,i,0));true})
+    }else{
+        let slot=if layer.is_some(){&mut view.slice}else{&mut view.grid};
+        if slot.as_ref().is_some_and(|grid|grid.layer()!=layer){*slot=None;}
+        let grid=slot.get_or_insert_with(||Grid::new(clip.span,layer,SIDE));
+        grid.visit(&geo,view.map,camera,remaining,|p,i,mask|picks.push((p,i,mask)))
+    };
     r.pending=stats.pending;
     r.excluded=stats.outside+stats.back;
     r.culled_sections=stats.culled;
@@ -863,30 +886,34 @@ fn entity_marker(p:V,face:Option<usize>,lines:&mut Vec<WorldLine>) {
 
 pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>,
                   eye:V,frustum:Option<Frustum>,mut view:Option<(&mut Prepared,&Blueprint)>, scratch:&mut Scratch,
-                  guide:Option<&View>,settings:Settings,hidden:&[u64])->Report {
+                  guide:Option<&View>,settings:Settings,hidden:&[u64],survival:bool,target:Option<usize>)->Report {
     let mut report=Report::default();
     scratch.lines.clear();
     scratch.quads.clear();
     let placing=!hidden.is_empty();
+    let display=if placing || view.is_none() {Display::Hologram}else{settings.outline.mode(survival)};
     let solid=!placing && settings.solid_for(mode,guide.is_some());
-    if mode.models() {
+    if mode.models() && display!=Display::Outline {
         if let Some((v,clip))=view.as_mut() {
             let camera=Camera{eye,min:scene.min,frustum,solid:solid || placing};
-            blueprint(draw,v,clip,camera,&mut report,scratch,guide,settings.opacity,hidden);
+            v.errors_only=display==Display::Combined && settings.outline.errors && guide.is_some();
+            blueprint(draw,v,clip,camera,&mut report,scratch,guide,settings.opacity,hidden,display);
         }else {arch(draw,scene,palette,solid,eye,&mut report,settings,&mut scratch.demo);}
     }
     let (lines,quads)=(&mut scratch.lines,&mut scratch.quads);
-    if let Some((view,_))=view {
+    if display!=Display::Outline && let Some((view,_))=view.as_ref() {
         for &(point,face) in &view.actors {
             let p:V=std::array::from_fn(|i|scene.min[i]+point[i]);
             entity_marker(p,face,lines);
         }
     }
-    if mode.faces() && (mode==Mode::Faces || !solid) { surfaces(scene,quads); }
-    if mode.edges() { borders(scene,lines); }
+    if display!=Display::Outline {
+        if mode.faces() && (mode==Mode::Faces || !solid) { surfaces(scene,quads); }
+        if mode.edges() { borders(scene,lines); }
+    }
     offset_selection(lines,quads,eye);
     if let Some(pos)=blocked {obstruction(pos,lines);}
-    if let Some(g)=guide {
+    if display==Display::Hologram && let Some(g)=guide {
         if let Some(i)=g.selected {
             let local=crate::blueprint::local(g.clip.span,i);
             let start=lines.len();
@@ -901,6 +928,24 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
         if let Mode::Rings(only)=mode {rings(scene,only,lines);}
         else {arrows(scene,lines,quads);}
     }
+    // Reserve the foreground controls first, submit them last. Smart outlines
+    // are already biased toward the camera and share a single draw call.
+    if display!=Display::Hologram && let Some((v,clip))=view {
+        let usage=draw.usage();
+        let free=(usage.line_capacity.saturating_sub(usage.lines) as usize).saturating_sub(lines.len());
+        let camera=Camera{eye,min:scene.min,frustum,solid:false};
+        let (edges,stats)=v.outline.stage(clip,v.map,camera,guide,settings.outline,target,free);
+        if display==Display::Outline {
+            report.copies=stats.submitted;
+            report.sampled=stats.sampled;
+            report.excluded=stats.outside;
+            report.culled_sections=stats.culled;
+            report.pending=stats.pending;
+        }else {report.outlines_partial=stats.sampled>0 || stats.pending>0;}
+        if !edges.is_empty() {
+            if draw.lines(edges).is_ok(){report.lines=edges.len();}else{report.lines_error=true;}
+        }
+    }
     if !quads.is_empty() {
         if draw.quads(quads).is_ok() {report.quads=quads.len();}
         else {report.faces_error=true;}
@@ -914,7 +959,7 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
             lines.drain(..lines.len()-free);
             report.lines_error=true;
         }
-        if draw.lines(lines).is_ok() {report.lines=lines.len();}
+        if draw.lines(lines).is_ok() {report.lines+=lines.len();}
         else {report.lines_error=true;}
     }
     if handles {
@@ -1545,8 +1590,31 @@ mod tests {
     }
 
     #[test]
-    fn solid_default_respects_material_alpha_and_does_not_fade_conflicts(){
+    fn outline_combined_errors_share_layer_and_reopen_after_correction() {
+        use crate::survival::Guide;
+        let clip=std::sync::Arc::new(Blueprint::new([2,2,1],vec!["minecraft:stone".into()],vec![1;4]).unwrap());
+        let mut g=Guide::new(clip.clone(),[0;3],(0,2)).unwrap();
+        let mut view=staged_stone(&clip,true);
+        let cam=Camera{eye:[0.,2.,6.],min:[0.;3],frustum:None,solid:true};
+        g.change(1);
+        g.scan(|p,_|if p[0]==0 {Mark::Wrong}else{Mark::Missing});
+        view.errors_only=true;
+        let options=outline::Options{errors:true,..Default::default()};
+        for mark in [Mark::Wrong,Mark::Done,Mark::Reorient] {
+            g.scan(|p,_|if p[0]==0 {mark}else{Mark::Missing});
+            view.patch(&g.view,&g.changed);
+            let r=frame(&mut view,&clip,Some(&g.view),cam,64);
+            let (edges,_)=view.outline.stage(&clip,view.map,cam,Some(&g.view),options,None,64);
+            let expected=usize::from(mark!=Mark::Done);
+            assert_eq!((r.copies,edges.len()),(expected,12*expected));
+        }
+    }
+
+    #[test]
+    fn outline_hologram_default_keeps_explicit_solid_material_alpha(){
         let mut settings=Settings::default();
+        assert!(!settings.solid);
+        settings.solid=true;
         assert!(settings.solid && settings.faces && settings.frustum);
         for mode in [Mode::All,Mode::Solid,Mode::Rings(None)] {assert!(settings.solid_for(mode,false));}
         assert!(!settings.solid_for(Mode::Ghost,false));
