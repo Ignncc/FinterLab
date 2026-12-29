@@ -2,23 +2,36 @@
 //! rectangles as mouse targets so resizing and text truncation never move a hit.
 use mod_api::{DrawContext,SceneView};
 use crate::lang::Language;
-use crate::shelf::{inside,Click,Kind,Panel,Rect,Sample,ROOT};
+use crate::shelf::{inside,Page,Click,Kind,Panel,Rect,Sample,ROOT};
 use Click::*;
 
-const PAPER:u32=0xfff6f4ff;
-const MUTED:u32=0xffabb1cb;
-const LILAC:u32=0xffc8aaff;
-const GREEN:u32=0xff83e1c7;
-const GOLD:u32=0xffffc48d;
-const BG:u32=0xff141725;
-const TILE:u32=0xff24283d;
-const DARK:u32=0xff0f1220;
-const PURPLE:u32=0xff8b5ae2;
-const HOVER:u32=0xff3b3a5d;
-const ACTIVE:u32=0xff46386b;
+pub const PAPER:u32=0xffe8ecf2;
+pub const MUTED:u32=0xffb0bdce;
+pub const LILAC:u32=0xffa78bfa;
+pub const GREEN:u32=0xff6ee7a9;
+pub const GOLD:u32=0xfff5c66a;
+pub const RED:u32=0xfffb8291;
+pub const BG:u32=0xff141820;
+pub const TILE:u32=0xff20252e;
+pub const EDGE:u32=0xff414858;
+const DARK:u32=0xff0c1017;
+const PURPLE:u32=0xff6545ae;
+const HOVER:u32=0xff394153;
+const ACTIVE:u32=0xff392f54;
+
+pub fn bar(d:&mut dyn DrawContext,[x,y,w,h]:Rect,progress:f32,tint:u32) {
+    let step=w/20.;
+    for i in 0..20 {
+        let mut r=[x+step*i as f32,y,step*0.88,h];
+        d.fill(r,EDGE);
+        r[2]*=(progress*20.-i as f32).clamp(0.,1.);
+        if r[2]>0. {d.fill(r,tint);}
+    }
+}
 
 struct Ui<'a> {
     d:&'a mut dyn DrawContext,
+    scale:f32,
     lang:Language,
     mouse:[f32;2],
     targets:Vec<(Rect,Click)>,
@@ -37,9 +50,9 @@ fn camera([w,h,d]:[i32;3],step:i32,[_,_,width,height]:Rect)->SceneView {
 }
 
 impl Ui<'_> {
-    fn fill(&mut self,r:Rect,color:u32){self.d.fill(r,color);}
+    fn fill(&mut self,r:Rect,color:u32){self.d.fill(r.map(|v|v*self.scale),color);}
     fn text(&mut self,v:&str,x:f32,y:f32,tint:u32) {
-        self.d.text(v,[x.floor(),y.floor()],tint,false);
+        self.d.text_scaled(v,[(x*self.scale).floor(),(y*self.scale).floor()],tint,false,self.scale);
     }
     fn label(&mut self,s:&str,r:Rect,tint:u32,center:bool) {
         let [x,y,w,h]=r;
@@ -59,15 +72,17 @@ impl Ui<'_> {
     }
     fn cube(&mut self,x:f32,y:f32,r:f32) {
         let m=y+r*0.5;
-        self.d.quad([[x-r,m],[x,y],[x+r,m],[x,y+r]],0xffdfcaff);
-        self.d.quad([[x-r,m],[x,y+r],[x,y+r*2.],[x-r,m+r]],0xffa87bff);
-        self.d.quad([[x,y+r],[x+r,m],[x+r,m+r],[x,y+r*2.]],0xff7752d8);
+        self.d.quad([[x-r,m],[x,y],[x+r,m],[x,y+r]].map(|a|a.map(|v|v*self.scale)),0xffdfcaff);
+        self.d.quad([[x-r,m],[x,y+r],[x,y+r*2.],[x-r,m+r]].map(|a|a.map(|v|v*self.scale)),0xffa87bff);
+        self.d.quad([[x,y+r],[x+r,m],[x+r,m+r],[x,y+r*2.]].map(|a|a.map(|v|v*self.scale)),0xff7752d8);
     }
     fn button(&mut self,r:Rect,name:&str,cmd:Click,color:u32) {
         let hover=inside(r,self.mouse);
         let [x,y,w,h]=r;
         let fill=if hover {if color==PURPLE {0xffa176f9}else{HOVER}}else{color};
-        self.fill(r,fill);
+        self.fill(r,DARK);
+        self.fill([x+1.,y+1.,w-2.,h-2.],if hover || color==ACTIVE {LILAC}else{EDGE});
+        self.fill([x+2.,y+2.,w-3.,h-3.],fill);
         if color==ACTIVE {self.fill([x,y+h-2.,w,2.],LILAC);}
         self.label(name,[x+2.,y,w-4.,h],if color==ACTIVE {LILAC}else{PAPER},true);
         self.targets.push((r,cmd));
@@ -91,17 +106,19 @@ impl Ui<'_> {
         let [x,y,w,h]=r;
         self.label(&file.name,[x+4.,y,w-8.,16.],PAPER,true);
         let area=[x,y+17.,w,h-35.];
-        self.d.fill_gradient(area,0xff222642,0xff30274b);
+        self.fill(area,TILE);
         let [ax,ay,aw,ah]=area;
         let mut dx=12.;
         while dx<aw {self.fill([ax+dx,ay,1.,ah],0x0ac1b3ff);dx+=12.;}
         let mut dy=12.;
         while dy<ah {self.fill([ax,ay+dy,aw,1.],0x0ac1b3ff);dy+=12.;}
-        let model=[ax+15.,ay+1.,aw-30.,ah-2.];
+        let model=[ax+16.,ay+1.,aw-32.,ah-2.];
         let clip=&file.clip;
         // Unlike fill and hit testing, draw_scene accepts opposite corners.
         let bounds=[model[0],model[1],model[0]+model[2],model[1]+model[3]];
-        let view=camera(clip.span,angle,model);
+        let bounds=bounds.map(|v|v*self.scale);
+        let mut view=camera(clip.span,angle,model);
+        view.scale*=self.scale;
         let drawn=file.chests.draw(self.d,bounds,&file.model,view);
         if !drawn && self.d.draw_scene(bounds,&file.model,view).is_err() {
             self.label(self.lang.text("Sin miniatura","No preview"),model,MUTED,true);
@@ -117,7 +134,7 @@ impl Ui<'_> {
         self.label(&format!("{a}×{b}×{c}  ·  {count}"),[x,y+h-17.,w,17.],LILAC,true);
     }
     fn placeholder(&mut self,[x,y,w,h]:Rect,headline:&str,hint:&str) {
-        self.d.fill_gradient([x,y,w,h],0xff202438,0xff191c2e);
+        self.fill([x,y,w,h],TILE);
         let mid=y+h/2.;
         self.cube(x+w/2.,mid-25.,10.);
         self.label(headline,[x+2.,mid,w-4.,14.],PAPER,true);
@@ -171,7 +188,7 @@ impl Ui<'_> {
             self.fill(slot,0xff3a415e);
             self.fill([slot[0]+1.,slot[1]+1.,slot[2]-2.,slot[3]-2.],DARK);
             // Native inventory model, including non-block ingredients.
-            if !icon(&m.id,self.d,[slot[0],slot[1]],19.) {
+            if !icon(&m.id,self.d,[slot[0]*self.scale,slot[1]*self.scale],19.*self.scale) {
                 self.label("?",slot,MUTED,true);
             }
             let title=p.icons.name(&m.id);
@@ -185,7 +202,7 @@ impl Ui<'_> {
                 let width=self.d.text_width(&text);
                 if width>step-2. {
                     let scale=(step-2.)/width;
-                    self.d.text_scaled(&text,[left+1.,top+20.-scale*4.],color,false,scale);
+                    self.d.text_scaled(&text,[left+1.,top+20.-scale*4.].map(|v|v*self.scale),color,false,scale*self.scale);
                 }else {
                     self.label(&text,[left,top+13.,step,14.],color,true);
                 }
@@ -263,34 +280,49 @@ impl Ui<'_> {
 
 pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
              mut icon:impl FnMut(&str,&mut dyn DrawContext,[f32;2],f32)->bool)->(Vec<(Rect,Click)>,usize,usize) {
-    let [sw,sh]=d.size();
+    let scale=1.0_f32.min(d.size()[0]/416.).min(d.size()[1]/256.);
+    if !scale.is_finite() || scale<=0. {return (vec![],1,0);}
+    let [sw,sh]=d.size().map(|v|(v/scale).round());
+    let mouse=mouse.map(|v|v/scale);
     let tr=|es,en|p.lang.text(es,en);
-    let mut u=Ui{d,mouse,lang:p.lang,targets:Vec::new()};
-    u.fill([0.,0.,sw,sh],0x75050915);
-    if sw<292. || sh<204. {
-        u.label(tr("Reduce la escala de la interfaz.","Reduce the GUI scale."),[0.,sh/2.-13.,sw,14.],PAPER,true);
-        u.label(tr("Esc para salir","Esc to exit"),[0.,sh/2.+3.,sw,14.],LILAC,true);
-        return (vec![],1,0);
-    }
-    let w=(sw-12.).min(504.).floor();
-    let h=(sh-12.).min(322.).floor();
-    let x=((sw-w)/2.).floor();
+    let mut u=Ui{d,scale,mouse,lang:p.lang,targets:Vec::with_capacity(32)};
+    let screen=u.d.size();
+    u.d.fill([0.,0.,screen[0],screen[1]],0x9006090f);
+    let full=(sw-12.).min(636.);
+    let h=(sh-12.).min(368.);
+    let start=((sw-full)/2.).floor();
     let y=((sh-h)/2.).floor();
+    let nav=96.;
+    let x=start+nav;
+    let w=full-nav;
     let right=x+w;
-    u.fill([x-2.,y-2.,w+4.,h+5.],0x8a070916);
-    u.fill([x,y,w,h],BG);
-    u.d.fill_gradient([x,y,w,29.],0xff30284b,0xff24223a);
-    u.fill([x,y,w,1.],0xffa583f1);
-    u.cube(x+14.,y+7.,7.);
-    u.text("FinterLab",x+27.,y+11.,PAPER);
-    if w>=420. {u.text(env!("CARGO_PKG_VERSION"),x+83.,y+11.,MUTED);}
-    let gw=if w>=345. {72.}else{22.};
-    u.button([right-183.-gw,y+6.,gw,18.],if gw>22. {tr("Render 3D","Rendering")}else{"3D"},
-        Graphics,if p.graphics{ACTIVE}else{TILE});
-    u.button([right-180.,y+6.,74.,18.],tr("Biblioteca","Library"),Files,if p.active || p.graphics{TILE}else{ACTIVE});
-    u.button([right-103.,y+6.,73.,18.],tr("Plano actual","Active plan"),Active,if p.active && !p.graphics{ACTIVE}else{TILE});
-    u.button([right-24.,y+6.,18.,18.],"×",Close,TILE);
-
+    u.fill([start-2.,y-2.,full+4.,h+4.],DARK);
+    u.fill([start-1.,y-1.,full+2.,h+2.],EDGE);
+    u.fill([start,y,full,h],BG);
+    u.fill([start,y,nav,h],TILE);
+    u.fill([start,y,full,27.],TILE);
+    u.fill([start,y,nav,2.],LILAC);
+    u.cube(start+14.,y+7.,7.);
+    u.text("FinterLab",start+27.,y+10.,PAPER);
+    u.text(p.page.label(p.lang),x+9.,y+10.,LILAC);
+    u.label(if p.survival {tr("Supervivencia","Survival")}else{tr("Creativo","Creative")},[right-118.,y+4.,88.,19.],MUTED,true);
+    u.button([right-23.,y+4.,19.,19.],"×",Close,TILE);
+    let step=((h-49.)/8.).floor().min(32.);
+    for (i,page) in Page::NAV.into_iter().enumerate() {
+        let top=y+30.+i as f32*step;
+        let selected=page==p.page || page==Page::Guide && matches!(p.page,Page::Rendering|Page::Outline);
+        let r=[start+3.,top,nav-6.,step-2.];
+        u.button(r,"",Tab(page),if selected{ACTIVE}else{TILE});
+        let tint=if selected{LILAC}else{PAPER};
+        u.label(page.label(p.lang),[start+17.,top,nav-22.,step-2.],tint,false);
+        // Original 5x5 glyphs, one horizontal run per stroke.
+        let glyph=[ [14,10,31,17,31],[12,31,17,17,31],[4,14,31,14,4],[31,14,4,4,4],
+                    [31,21,31,21,31],[31,17,31,4,14],[31,17,21,17,31],[10,31,14,31,10] ][i];
+        for (row,bits) in glyph.into_iter().enumerate(){
+            for col in 0..5 {if bits&(1<<col)!=0 {u.fill([start+8.+col as f32,top+step/2.-3.+row as f32,1.,1.],tint);}}
+        }
+    }
+    u.label(env!("CARGO_PKG_VERSION"),[start+3.,y+h-19.,nav-6.,18.],MUTED,true);
     let mut rows=p.rows;
     let mut offset=p.offset;
     let left=x+9.;
@@ -301,9 +333,9 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     let rw=right-9.-rx;
     let bottom=top+body;
     let hint;
-    if p.smart_page {
+    if p.page==Page::Building && p.survival && !p.confirm {
         u.label(tr("Construcción asistida","Smart Building"),[left,y+33.,w-112.,17.],LILAC,false);
-        u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Active,TILE);
+        u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Tab(Page::Project),TILE);
         u.label(tr("Colocación asistida","Smart Placement"),[left,top,w-126.,20.],PAPER,false);
         u.button([right-111.,top,102.,20.],if p.smart {tr("Activada","On")}else{tr("Desactivada","Off")},
             ToggleSmart,if p.smart {ACTIVE}else{TILE});
@@ -334,14 +366,14 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         }
         if body>=137. {u.label(&format!("{} · {key}",tr("Atajo","Shortcut")),[left,bottom-21.,w-18.,18.],LILAC,false);}
         hint=tr("Manual: usa solo la barra. Atajo en Controles.","Manual: hotbar only. Rebind in Controls.").into();
-    } else if p.outline_page {
+    } else if p.page==Page::Outline {
         use crate::outline::Change as C;
         let v=p.rendering.outline;
         let step=(body/6.).floor().min(32.);
         let bh=step-3.;
         let key=p.outline_key.as_deref().unwrap_or(tr("Sin tecla","Unbound"));
         u.label(&format!("Smart Outline · {key}"),[left,y+33.,w-110.,17.],LILAC,false);
-        u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),OutlinePage,TILE);
+        u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Tab(Page::Guide),TILE);
         let mode=v.mode(p.survival).label(p.lang);
         let context=if p.survival {tr("Supervivencia","Survival")}else{tr("Creativo","Creative")};
         u.button([left,top,lw,bh],&format!("{context} · {mode}"),Outline(C::Cycle),PURPLE);
@@ -377,13 +409,13 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         u.button([rx,top+5.*step,rw,bh],tr("Restaurar valores","Reset defaults"),Outline(C::Reset),DARK);
         hint=tr("Pulsa un color para cambiarlo. RGB libre en Ajustes de mods.",
                 "Click a color to cycle. Custom RGB in mod settings.").into();
-    } else if p.graphics {
+    } else if p.page==Page::Rendering {
         let v=p.rendering;
         let toggle=|on|if on {tr("Activado","On")}else{tr("Desactivado","Off")};
         let step=(body/if v.solid {4.}else{5.}).floor().min(34.);
         u.label(tr("Render 3D","Rendering"),[left,y+33.,w-200.,17.],LILAC,false);
-        u.button([right-184.,y+33.,88.,17.],"Smart Outline",OutlinePage,ACTIVE);
-        u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Graphics,TILE);
+        u.button([right-184.,y+33.,88.,17.],"Smart Outline",Tab(Page::Outline),ACTIVE);
+        u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Tab(Page::Guide),TILE);
         for (i,(label,value,action)) in [
             (tr("Modo","Render mode"),if v.solid {tr("Sólido","Solid")}else{tr("Holograma","Hologram")},RenderMode),
             (tr("Ocultar caras internas","Face culling"),toggle(v.faces),Faces),
@@ -405,16 +437,16 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
             u.button([right-32.,row,23.,step-4.],"+",more,TILE);
         }
         hint=tr("Solo cambia la vista. El mundo se conserva.","Preview only. World blocks stay unchanged.").into();
-    } else if p.materials {
+    } else if p.page==Page::Materials {
         u.button([left,y+33.,40.,17.],"TSV",MatExport,TILE);
         if let Some(layer)=&p.layer_supplies {
             if w>=350. {u.label(tr("Materiales","Materials"),[left+46.,y+33.,w-256.,17.],LILAC,false);}
             u.button([right-197.,y+33.,54.,17.],tr("Plano","Plan"),MatScope(false),if p.mat_layer{TILE}else{ACTIVE});
             u.button([right-139.,y+33.,70.,17.],&format!("Y {}",layer.y),MatScope(true),if p.mat_layer{ACTIVE}else{TILE});
-            u.button([right-65.,y+33.,56.,17.],tr("Volver","Back"),Active,TILE);
+            u.button([right-65.,y+33.,56.,17.],tr("Volver","Back"),Tab(Page::Project),TILE);
         } else {
             u.label(tr("Materiales del plano","Plan materials"),[left+46.,y+33.,w-148.,17.],LILAC,false);
-            u.button([right-91.,y+33.,82.,17.],tr("Volver","Back"),Active,TILE);
+            u.button([right-91.,y+33.,82.,17.],tr("Volver","Back"),Tab(Page::Project),TILE);
         }
         rows=u.materials(p,[left,top,w-18.,body],&mut icon);
         let (_,unknown)=p.material_rows();
@@ -434,7 +466,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         u.button([x+w/2.-102.,mid+28.,99.,21.],tr("Cancelar","Cancel"),Cancel,TILE);
         u.button([x+w/2.+3.,mid+28.,99.,21.],tr("Confirmar","Confirm"),Confirm,PURPLE);
         hint=tr("Esc para cancelar","Esc to cancel").to_string();
-    } else if !p.active {
+    } else if p.page==Page::Builds {
         let back=if p.folder.is_empty(){0.}else{22.};
         if back>0. {u.button([left,y+33.,19.,17.],"<",Parent,TILE);}
         let folder=if p.folder.is_empty(){tr("Mis planos","My plans")}else{p.folder.rsplit('/').next().unwrap_or(&p.folder)};
@@ -453,24 +485,25 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
             tr("Orden: A–Z, mayor tamaño, menor tamaño o tipo.","Sort: A–Z, largest, smallest or type.").into()
         }else{format!("{ROOT}{}",p.folder)};
     } else {
+        u.button([left,top,lw,19.],tr("Renderizado","Rendering"),Tab(Page::Rendering),TILE);
         let location=if let Some(s)=&p.progress {s.clone()}else if let Some(pose)=p.live {
             let [a,b,c]=pose.min;format!("{}  {a}  {b}  {c}",tr("Origen","Origin"))
         } else {tr("Portapapeles","Clipboard").to_string()};
         u.label(&location,[left,y+33.,w-if p.survival {183.}else{143.},17.],MUTED,false);
         if p.survival {
-            u.button([right-168.,y+33.,84.,17.],tr("Ajustes Smart","Smart Building"),SmartBuilding,TILE);
-            if p.progress.is_some(){u.button([right-81.,y+33.,72.,17.],tr("Materiales","Materials"),Materials,PURPLE);}
+            u.button([right-168.,y+33.,84.,17.],tr("Ajustes Smart","Smart Building"),Tab(Page::Building),TILE);
+            if p.progress.is_some(){u.button([right-81.,y+33.,72.,17.],tr("Materiales","Materials"),Tab(Page::Materials),PURPLE);}
             else {u.label(tr("Supervivencia","Survival"),[right-81.,y+33.,72.,17.],GREEN,true);}
         } else {
             u.button([right-128.,y+33.,58.,17.],tr("Deshacer","Undo"),Undo,TILE);
             u.button([right-67.,y+33.,58.,17.],tr("Rehacer","Redo"),Redo,TILE);
         }
         if let Some(sample)=&p.current {
-            u.sample([left,top,lw,body-23.],sample,p.angle);
+            u.sample([left,top+21.,lw,body-44.],sample,p.angle);
             u.field([left,bottom-19.,lw-52.,19.],&p.filename,tr("Nombre...","Name..."),Name,p.focus);
             u.button([left+lw-50.,bottom-19.,50.,19.],tr("Guardar","Save"),Save,TILE);
         } else {
-            u.placeholder([left,top,lw,body],tr("Sin copia activa","Empty clipboard"),tr("Usa /flab copy","Use /flab copy"));
+            u.placeholder([left,top+21.,lw,body-21.],tr("Sin copia activa","Empty clipboard"),tr("Usa /flab copy","Use /flab copy"));
         }
         if p.live.is_some() {
             let bw=((rw-4.)/2.).floor();
@@ -510,7 +543,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         } else if p.current.is_some() {
             u.button([rx,top,rw,21.],tr("Volver a mostrar","Show again"),Paste,PURPLE);
         } else {
-            u.button([rx,top,rw,21.],tr("Buscar un plano","Find a plan"),Files,PURPLE);
+            u.button([rx,top,rw,21.],tr("Buscar un plano","Find a plan"),Tab(Page::Builds),PURPLE);
         }
         hint=if p.focus==Some(Name) {format!("{} {ROOT}{}",tr("Guardar en","Save to"),p.folder)}
              else if p.survival && p.progress.is_some() {
@@ -525,9 +558,10 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     }
     u.fill([x,y+h-19.,w,19.],0xff101320);
     let (msg,tint)=if let Some((s,err))=&p.notice {(s.as_str(),if *err{GOLD}else{GREEN})}
-        else if let Some(s)=p.key_warning.as_deref().filter(|_|!p.confirm && !p.materials && !p.graphics && p.focus.is_none()) {(s,GOLD)}
+        else if let Some(s)=p.key_warning.as_deref().filter(|_|!p.confirm && !matches!(p.page,Page::Materials|Page::Rendering) && p.focus.is_none()) {(s,GOLD)}
         else{(hint.as_str(),MUTED)};
     u.label(msg,[left,y+h-19.,w-18.,19.],tint,false);
+    for (r,_) in &mut u.targets {*r=r.map(|v|v*scale);}
     (u.targets,rows,offset)
 }
 
@@ -546,6 +580,7 @@ mod tests {
         fn quad(&mut self,_:[[f32;2];4],_:u32){}
         fn text_width(&self,v:&str)->f32 {v.chars().count() as f32*6.}
         fn text(&mut self,_:&str,[x,y]:[f32;2],_:u32,_:bool) {assert!(x>=0. && y>=0. && y+8.<=self.0[1]);}
+        fn text_scaled(&mut self,v:&str,at:[f32;2],c:u32,b:bool,_:f32){self.text(v,at,c,b);}
         fn draw_scene(&mut self,[x,y,r,b]:Rect,_:&mod_api::Scene,v:SceneView)->Result<(),mod_api::SceneError>{
             self.fill([x,y,r-x,b-y],0);
             assert!(v.scale.is_finite() && v.scale>0.);
@@ -562,9 +597,9 @@ mod tests {
                 p.lang=lang;
                 p.survival=true;
                 let mut d=TestDraw(size,0);
-                p.queue(Graphics);
-                assert!(paint(&mut d,[0.;2],&p,|_,_,_,_|false).0.iter().any(|(_,c)|*c==OutlinePage));
-                p.queue(OutlinePage);
+                p.queue(Tab(Page::Rendering));
+                assert!(paint(&mut d,[0.;2],&p,|_,_,_,_|false).0.iter().any(|(_,c)|*c==Tab(Page::Outline)));
+                p.queue(Tab(Page::Outline));
                 p.targets=paint(&mut d,[0.;2],&p,|_,_,_,_|false).0;
                 let controls:Vec<_>=p.targets.iter().filter(|(_,c)|matches!(c,Outline(_))).collect();
                 assert_eq!(controls.len(),13);
@@ -573,7 +608,7 @@ mod tests {
                     clicked.click([x+w/2.,y+h/2.]);
                     assert_eq!(clicked.pending,Some(cmd));
                 }
-                assert!(p.key("key.keyboard.escape") && p.graphics && !p.outline_page);
+                assert!(p.key("key.keyboard.escape") && p.page==Page::Guide);
             }
         }
     }
@@ -583,12 +618,12 @@ mod tests {
             for size in [[292.,204.],[320.,240.],[640.,360.]] {
                 let mut ui=Panel::default();
                 ui.lang=lang;
-                ui.active=true;
+                ui.page=Page::Guide;
                 let mut d=TestDraw(size,0);
                 ui.targets=paint(&mut d,[0.;2],&ui,|_,_,_,_|false).0;
-                let &([x,y,w,h],_)=ui.targets.iter().find(|(_,c)|*c==Graphics).unwrap();
+                let &([x,y,w,h],_)=ui.targets.iter().find(|(_,c)|*c==Tab(Page::Rendering)).unwrap();
                 ui.click([x+w/2.,y+h/2.]);
-                assert!(ui.graphics);
+                assert_eq!(ui.page,Page::Rendering);
                 for solid in [true,false] {
                     ui.rendering.solid=solid;
                     ui.targets=paint(&mut d,[0.;2],&ui,|_,_,_,_|false).0;
@@ -603,14 +638,14 @@ mod tests {
                     assert!(!ui.targets.iter().any(|(_,c)|matches!(c,Place|Confirm|Undo|Redo|Show)));
                 }
                 ui.key("key.keyboard.escape");
-                assert!(!ui.graphics && ui.active);
+                assert_eq!(ui.page,Page::Guide);
             }
         }
     }
     #[test]
     fn survival_shows_read_only_tools_and_pages_at_small_gui_scales() {
         let mut p=Panel::default();
-        p.active=true;
+        p.page=Page::Project;
         p.survival=true;
         p.live=crate::scene::Pose::new([0;3],0,false);
         let mut d=TestDraw([292.,204.],0);
@@ -621,21 +656,21 @@ mod tests {
         p.supplies=Arc::new(vec![crate::survival::Material{
             id:"minecraft:dark_oak_planks".into(),total:65,placed:0,need:65,have:Some(10)};30]);
         let (buttons,_,_)=paint(&mut d,[0.;2],&p,|_,_,_,_|false);
-        assert!(buttons.iter().any(|(_,c)|*c==Materials));
-        p.queue(Materials);
+        assert!(buttons.iter().any(|(_,c)|*c==Tab(Page::Materials)));
+        p.queue(Tab(Page::Materials));
         let (buttons,rows,_)=paint(&mut d,[0.;2],&p,|_,_,_,_|false);
         p.rows=rows;
         assert!(buttons.iter().any(|(_,c)|*c==MatNext));
         assert!(p.key("key.keyboard.page.down"));
         assert_eq!(p.mat_offset,rows);
         assert!(p.key("key.keyboard.escape"));
-        assert!(!p.materials && p.active);
+        assert!(p.page==Page::Project);
     }
 
     #[test]
     fn material_icons_use_the_visible_page_and_leave_space_for_counts() {
         let mut p=Panel::default();
-        p.active=true;p.materials=true;p.survival=true;
+        p.page=Page::Project;p.page=Page::Materials;p.survival=true;
         p.supplies=Arc::new((0..38).map(|i|crate::survival::Material{
             id:format!("minecraft:material_{i}"),total:64,placed:0,need:64,have:Some(0)
         }).collect());
@@ -651,7 +686,7 @@ mod tests {
             let next=buttons.iter().find(|(_,c)|*c==MatNext).unwrap().0;
             for (i,(id,[x,y],s)) in calls.iter().enumerate() {
                 assert_eq!(id,&format!("minecraft:material_{i}"));
-                assert_eq!(*s,19.);
+                assert!(*s>0. && *s<=19.);
                 assert!(*x>=0. && *y>=0. && *x+s<=size[0] && *y+s<=next[1]);
                 if i>0 {assert!(*y>=calls[i-1].1[1]+16.);}
             }
@@ -666,7 +701,7 @@ mod tests {
     #[test]
     fn material_scope_has_independent_icons_counts_and_pagination() {
         let mut p=Panel::default();
-        p.survival=true;p.active=true;p.materials=true;
+        p.survival=true;p.page=Page::Project;p.page=Page::Materials;
         let stone=crate::survival::Material{id:"minecraft:stone".into(),total:8,placed:0,need:8,have:None};
         p.supplies=Arc::new(vec![stone;38]);
         p.unverified=19;
@@ -708,7 +743,7 @@ mod tests {
           for size in [[292.,204.],[320.,240.],[427.,240.],[480.,270.],[640.,360.],[960.,540.]] {
             let mut d=TestDraw(size,0);
             for (active,confirm,expected) in [(false,false,Show),(true,false,Place),(true,true,Confirm),(true,false,Navigate(1))] {
-                p.active=active;p.confirm=confirm;
+                p.page=if active {Page::Project}else{Page::Builds};p.confirm=confirm;
                 p.survival=expected==Navigate(1);
                 p.all_layers_key=Some("Ctrl+Home".into());
                 p.progress=p.survival.then(||"Todas · 0/2".into());
@@ -717,9 +752,9 @@ mod tests {
                 if !active {assert!(targets.iter().any(|(_,click)|*click==Sort));}
                 if p.survival {
                     let mut smart=p.clone();
-                    assert!(targets.iter().any(|(_,c)|*c==SmartBuilding));
+                    assert!(targets.iter().any(|(_,c)|*c==Tab(Page::Building)));
                     assert!(targets.iter().any(|(_,c)|*c==ToggleSmart));
-                    smart.queue(SmartBuilding);
+                    smart.queue(Tab(Page::Building));
                     let (options,_,_)=paint(&mut d,[0.;2],&smart,|_,_,_,_|false);
                     for action in [ToggleSmart,SmartSlot(-1),SmartSlot(1),ToggleOrientation,ToggleVisual,ToggleStrict] {
                         let &([x,y,w,h],_)=options.iter().find(|(_,c)|*c==action).unwrap();
@@ -728,7 +763,7 @@ mod tests {
                         clicked.click([x+w/2.,y+h/2.]);
                         assert_eq!(clicked.pending,Some(action));
                     }
-                    assert!(smart.key("key.keyboard.escape") && !smart.smart_page);
+                    assert!(smart.key("key.keyboard.escape") && smart.page==Page::Project);
                     assert!(targets.iter().any(|(_,c)|*c==Navigate(-1)));
                     let &([x,y,w,h],_)=targets.iter().find(|(_,c)|*c==Layer(0)).unwrap();
                     let mut clicked=p.clone();
@@ -737,7 +772,7 @@ mod tests {
                     assert_eq!(clicked.pending,Some(Layer(0)));
                     assert!(!targets.iter().any(|(_,c)|matches!(c,Place|Confirm|Undo|Redo)));
                 }else{
-                    assert!(!targets.iter().any(|(_,c)|*c==SmartBuilding));
+                    assert!(!targets.iter().any(|(_,c)|*c==ToggleSmart));
                     assert!(!targets.iter().any(|(_,c)|*c==Layer(0)));
                 }
                 if confirm {assert!(targets.iter().all(|(_,c)|matches!(c,Confirm|Cancel|Close)));}

@@ -250,9 +250,8 @@ impl FinterLab {
             let mut st = self.state();
             let exchanging = st.smart.exchanging();
             let uncertain = st.smart.inventory_uncertain();
-            let Some(g) = st.guide.as_mut() else { ui.materials = false; ui.progress = None; return };
+            let Some(g) = st.guide.as_mut() else { ui.progress = None; return };
             if ui.current.as_ref().is_some_and(|s| !Arc::ptr_eq(&s.clip, &g.view.clip)) {
-                ui.materials = false;
                 ui.progress = None;
                 ui.notice = Some((ui.lang.text("La guía cambió. Vuelve a abrir F8.", "Guide changed. Reopen F8.").into(), true));
                 return;

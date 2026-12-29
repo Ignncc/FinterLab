@@ -667,13 +667,13 @@ impl Hooks for FinterLab {
         if host.mod_screen()!=Some(shelf::ID){return Flow::Continue;}
         if let Some(p)=self.desk().panel.as_mut() {
             use shelf::Click::*;
-            if p.graphics || p.smart_page {return Flow::Cancel;}
+            if p.confirm {return Flow::Cancel;}
             let dy=event.scroll[1];
             let over_model=p.targets.iter().any(|(r,c)|*c==Model && shelf::inside(*r,event.screen.mouse));
             if dy!=0. {
-                if p.materials {p.queue(if dy<0. {MatNext}else{MatPrev});}
+                if p.page==shelf::Page::Materials {p.queue(if dy<0. {MatNext}else{MatPrev});}
                 else if over_model {p.queue(View(if dy>0. {1}else{-1}));}
-                else if !p.active {p.queue(if dy<0. {Next}else{Prev});}
+                else if p.page==shelf::Page::Builds {p.queue(if dy<0. {Next}else{Prev});}
             }
         }
         Flow::Cancel

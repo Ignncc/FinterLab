@@ -112,14 +112,30 @@ impl Sample {
     }
 }
 
+#[derive(Default,Debug,Copy,Clone,PartialEq,Eq)]
+pub enum Page { #[default] Project, Builds, Guide, Building, Materials, Hud, Controls, Settings, Rendering, Outline }
+impl Page {
+    pub const NAV:[Self;8]=[Self::Project,Self::Builds,Self::Guide,Self::Building,Self::Materials,Self::Hud,Self::Controls,Self::Settings];
+    pub fn label(self,l:Language)->&'static str {
+        match self {
+            Self::Project=>l.text("Proyecto","Project"), Self::Builds=>"Builds",
+            Self::Guide=>l.text("Guía y capas","Guide & layers"),Self::Building=>l.text("Construcción","Building"),
+            Self::Materials=>l.text("Materiales","Materials"),Self::Hud=>"HUD",
+            Self::Controls=>l.text("Controles","Controls"),Self::Settings=>l.text("Ajustes","Settings"),
+            Self::Rendering=>l.text("Renderizado","Rendering"),Self::Outline=>"Smart Outline",
+        }
+    }
+}
+
 #[derive(Debug,Copy,Clone,PartialEq,Eq)]
 pub enum Click {
-    SmartBuilding, ToggleSmart, SmartSlot(i32), ToggleOrientation, ToggleVisual, ToggleStrict,
-    Graphics, RenderMode, Faces, Frustum, Strength(i32), GizmoSize(i32),
-    OutlinePage, Outline(crate::outline::Change),
-    Guide, Layer(i32), Navigate(i32), Materials, MatScope(bool), MatPrev, MatNext, MatSearch,
+    Tab(Page),
+    ToggleSmart, SmartSlot(i32), ToggleOrientation, ToggleVisual, ToggleStrict,
+    RenderMode, Faces, Frustum, Strength(i32), GizmoSize(i32),
+    Outline(crate::outline::Change),
+    Guide, Layer(i32), Navigate(i32), MatScope(bool), MatPrev, MatNext, MatSearch,
     MatFilter, MatSort, MatStacks, MatExport, MatReset,
-    Close, Files, Active, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
+    Close, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
     Filter(Option<Kind>), Sort, Prev, Next, View(i32), Model, Show, Save,
     Move, Rings, Rotate, Flip, Overlay, Check, Place, Cancel, Confirm, Hide, Paste, Undo, Redo,
 }
@@ -134,9 +150,7 @@ pub struct LayerSupplies {
 #[derive(Default,Clone)]
 pub struct Panel {
     pub lang:Language,
-    pub graphics:bool,
-    pub smart_page:bool,
-    pub outline_page:bool,
+    pub page:Page,
     pub outline_key:Option<String>,
     pub smart:bool,
     pub smart_slot:u8,
@@ -146,7 +160,6 @@ pub struct Panel {
     pub smart_key:Option<String>,
     pub rendering:crate::render::Settings,
     pub survival:bool,
-    pub materials:bool,
     pub mat_layer:bool,
     pub layer_supplies:Option<LayerSupplies>,
     pub supplies:Arc<Vec<crate::survival::Material>>,
@@ -167,7 +180,6 @@ pub struct Panel {
     pub order:Order,
     indices:Arc<Vec<usize>>,
     pub folder:String,
-    pub active:bool,
     pub query:String,
     pub filename:String,
     pub filter:Option<Kind>,
@@ -253,7 +265,7 @@ impl Panel {
     pub fn push(&mut self,c:Option<char>) {
         use Click::*;
         let field=match self.focus {Some(Search)=>&mut self.query,Some(Name)=>&mut self.filename,
-            Some(MatSearch) if self.materials=>&mut self.mat_query,_=>return};
+            Some(MatSearch) if self.page==Page::Materials=>&mut self.mat_query,_=>return};
         match c {
             None=>{field.pop();}
             Some(c) if !c.is_control() && c!='§' && field.chars().count()<48=>field.push(c),
@@ -295,13 +307,13 @@ impl Panel {
             Prev|Next=>self.page(what==Next),
             View(step)=>self.angle=(self.angle+step).rem_euclid(8),
             Model=>self.angle=(self.angle+1)%8,
-            SmartBuilding=>self.smart_page=self.survival && self.active,
-            OutlinePage if self.graphics=>self.outline_page=!self.outline_page,
-            Graphics=>{self.graphics=!self.graphics || self.outline_page;self.outline_page=false;self.materials=false;self.smart_page=false;}
-            Active|Files=>{self.graphics=false;self.outline_page=false;self.smart_page=false;self.materials=false;self.active=what==Active;self.angle=0;}
-            Materials=>{self.materials=self.survival && self.progress.is_some();self.mat_offset=0;self.mat_tick=0;}
+            Tab(page)=>{
+                self.page=page;
+                self.angle=0;
+                if page==Page::Materials {self.mat_offset=0;self.mat_tick=0;}
+            }
             MatScope(layer)=>{
-                if self.materials && (!layer || self.layer_supplies.is_some()) {
+                if self.page==Page::Materials && (!layer || self.layer_supplies.is_some()) {
                     self.mat_layer=layer;
                     self.filter_materials();
                     self.mat_save=1;
@@ -313,7 +325,7 @@ impl Panel {
                 if next<self.material_count(){self.mat_offset=next;}
             }
             Place if self.survival=>{},
-            Place=>self.confirm=self.active && self.live.is_some(),
+            Place=>self.confirm=self.live.is_some(),
             Cancel=>self.confirm=false,
             Confirm if !self.confirm=>{},
             _=>self.pending=Some(what),
@@ -329,29 +341,29 @@ impl Panel {
     pub fn key(&mut self,key:&str)->bool {
         use Click::*;
         match key {
-            "key.keyboard.escape" if self.graphics=>self.queue(Graphics),
-            _ if self.graphics=>{},
-            "key.keyboard.escape" if self.smart_page=>self.queue(Active),
-            _ if self.smart_page=>{},
-            "key.keyboard.escape" if self.materials=>self.queue(Active),
-            "key.keyboard.tab" if self.materials=>self.queue(MatSearch),
-            "key.keyboard.backspace" if self.materials=>self.push(None),
-            "key.keyboard.page.down"|"key.keyboard.right" if self.materials=>self.queue(MatNext),
-            "key.keyboard.page.up"|"key.keyboard.left" if self.materials=>self.queue(MatPrev),
-            _ if self.materials=>{},
             "key.keyboard.escape" if self.confirm=>self.queue(Cancel),
+            _ if self.confirm=>{},
+            "key.keyboard.escape" if self.page!=Page::Project=>self.queue(Tab(match self.page {
+                Page::Rendering|Page::Outline=>Page::Guide,_=>Page::Project,
+            })),
             "key.keyboard.escape"=>return false,
+            "key.keyboard.tab" if self.page==Page::Materials=>self.queue(MatSearch),
+            "key.keyboard.backspace" if self.page==Page::Materials=>self.push(None),
+            "key.keyboard.page.down"|"key.keyboard.right" if self.page==Page::Materials=>self.queue(MatNext),
+            "key.keyboard.page.up"|"key.keyboard.left" if self.page==Page::Materials=>self.queue(MatPrev),
+            _ if self.page==Page::Materials=>{},
+            _ if !matches!(self.page,Page::Project|Page::Builds)=>{},
             "key.keyboard.backspace"=>self.push(None),
             "key.keyboard.enter"|"key.keyboard.keypad.enter" if !self.confirm=>{
                 if self.focus==Some(Name){self.queue(Save);}
-                else if !self.active {
+                else if self.page==Page::Builds {
                     if self.selected.is_some(){self.queue(Show);}
                     else if let Some(&i)=self.matches().get(self.offset){self.queue(Select(i));}
                 }
             }
-            "key.keyboard.page.down" if !self.active=>self.queue(Next),
-            "key.keyboard.page.up" if !self.active=>self.queue(Prev),
-            "key.keyboard.tab"=>self.queue(if self.active {Name}else{Search}),
+            "key.keyboard.page.down" if self.page==Page::Builds=>self.queue(Next),
+            "key.keyboard.page.up" if self.page==Page::Builds=>self.queue(Prev),
+            "key.keyboard.tab"=>self.queue(if self.page==Page::Project {Name}else{Search}),
             "key.keyboard.left"=>self.queue(View(-1)),
             "key.keyboard.right"=>self.queue(View(1)),
             _=>{}
@@ -417,18 +429,18 @@ impl FinterLab {
         }
         match button {
             Close=>return Ok(true),
-            MatExport if ui.materials=>ui.export_materials(host)?,
-            Outline(change) if ui.outline_page=>{
+            MatExport if ui.page==Page::Materials=>ui.export_materials(host)?,
+            Outline(change) if ui.page==Page::Outline=>{
                 let result=self.change_outline(host,ui.survival,change);
                 ui.rendering.outline=self.state().rendering.outline;
                 result?;
             }
-            ToggleSmart if ui.active && ui.survival=>{
+            ToggleSmart if ui.survival=>{
                 ui.smart=self.toggle_smart(host)?;
                 ui.notice=Some((if ui.smart {ui.lang.text("Colocación asistida activada","Smart Placement on")}
                     else {ui.lang.text("Colocación asistida desactivada","Smart Placement off")}.into(),false));
             }
-            ToggleOrientation|ToggleVisual|ToggleStrict if ui.smart_page && ui.survival=>{
+            ToggleOrientation|ToggleVisual|ToggleStrict if ui.page==Page::Building && ui.survival=>{
                 let setting=|ui:&Panel|match button {
                     ToggleOrientation=>(crate::smart::AUTO,ui.auto),
                     ToggleStrict=>(crate::smart::STRICT,ui.strict),
@@ -447,14 +459,14 @@ impl FinterLab {
                 }
                 ui.notice=None;
             }
-            SmartSlot(delta) if ui.smart_page && ui.survival=>{
+            SmartSlot(delta) if ui.page==Page::Building && ui.survival=>{
                 let slot=(i32::from(self.state().smart.slot)+delta).clamp(0,9) as u8;
                 host.set_setting(ID,crate::smart::SLOT,&slot.to_string());
                 self.read_smart(host);
                 ui.smart_slot=self.state().smart.slot;
                 if ui.smart_slot!=slot {return Err(ui.lang.text("No se pudo guardar el ajuste.","Could not save setting.").into());}
             }
-            RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_) if ui.graphics=>{
+            RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_) if ui.page==Page::Rendering=>{
                 let current=ui.rendering;
                 let (key,value)=match button {
                     RenderMode=>("render_mode",u8::from(current.solid).to_string()),
@@ -517,7 +529,7 @@ impl FinterLab {
                 ui.filename.clear();
                 ui.query.clear();ui.filter=None;
                 ui.scan(host,ui.folder.clone())?;
-                ui.active=false;
+                ui.page=Page::Builds;
                 ui.notice=Some((format!("{} · {}",ui.lang.text("Guardado","Saved"),dest.as_str()),false));
             }
             Overlay=>{
@@ -549,7 +561,7 @@ impl FinterLab {
                 return Ok(true);
             }
             Confirm|Check|Undo|Redo=>{
-                if button==Confirm && (!confirmed || !ui.active || ui.live.is_none()) {return Ok(false);}
+                if button==Confirm && (!confirmed || ui.live.is_none()) {return Ok(false);}
                 if matches!(button,Check|Confirm) && self.state().serial!=ui.serial {
                     return Err(ui.lang.text("El plano cambió. Revisa la vista previa.","The plan changed. Check the preview.").into());
                 }
@@ -592,14 +604,13 @@ impl FinterLab {
                 ui.notice=Some((lang.diagnostic(e),true));
             }
             if let Err(e)=self.snapshot(host,&mut ui){ui.notice=Some((lang.diagnostic(e),true));}
-            ui.active=ui.live.is_some() && (ui.current.is_some() || ui.survival);
             let mut d=self.desk();d.open=0;d.panel=Some(ui);
             return;
         }
         let closed=host.mod_screen()!=Some(ID);
         let mut ui={
             let mut d=self.desk();
-            if !closed && d.panel.as_ref().is_some_and(|p|!p.materials && p.mat_save==0 && p.pending.is_none()){return;}
+            if !closed && d.panel.as_ref().is_some_and(|p|p.page!=Page::Materials && p.mat_save==0 && p.pending.is_none()){return;}
             let Some(ui)=d.panel.take() else{return};
             ui
         };
@@ -608,7 +619,7 @@ impl FinterLab {
             if closed || ui.pending.is_some() || ui.mat_save==0 {ui.save_preferences(host);}
         }
         if closed {return;}
-        if ui.materials {self.refresh_materials(host,&mut ui);}
+        if ui.page==Page::Materials {self.refresh_materials(host,&mut ui);}
         if let Some(button)=ui.pending.take() {
             match self.run_button(host,&mut ui,button) {
                 Ok(true)=>{host.mod_screen_close(ID);return;}
@@ -671,7 +682,7 @@ mod tests {
         host.enabled.set(true);
         host.slot.set(3);
         assert!(app.read_smart(&host));
-        let mut ui=Panel{survival:true,active:true,smart_page:true,auto:true,visual:true,..Default::default()};
+        let mut ui=Panel{survival:true,page:Page::Building,auto:true,visual:true,..Default::default()};
         assert!(app.state().smart.auto);
         assert!(app.state().smart.visual);
         assert!(!app.state().smart.strict);
@@ -698,12 +709,12 @@ mod tests {
         let mut host=Prefs::default();
         host.slot.set(9);
         assert!(!app.read_smart(&host));
-        let mut ui=Panel{active:true,survival:true,key_warning:Some("K conflict".into()),..Default::default()};
+        let mut ui=Panel{survival:true,key_warning:Some("K conflict".into()),..Default::default()};
         ui.queue(Click::ToggleSmart);
         let click=ui.pending.take().unwrap();
         assert!(!app.run_button(&mut host,&mut ui,click).unwrap());
         assert!(ui.smart && app.state().smart.enabled);
-        ui.queue(Click::SmartBuilding);
+        ui.queue(Click::Tab(Page::Building));
         app.run_button(&mut host,&mut ui,Click::SmartSlot(-1)).unwrap();
         assert_eq!(ui.smart_slot,8);
         let restored=FinterLab::default();
@@ -720,7 +731,7 @@ mod tests {
     #[test]
     fn material_search_is_cached_separate_from_files_and_resets_paging(){
         use Click::*;
-        let mut p=Panel{survival:true,materials:true,query:"casa".into(),mat_offset:50,..Default::default()};
+        let mut p=Panel{survival:true,page:Page::Materials,query:"casa".into(),mat_offset:50,..Default::default()};
         p.supplies=Arc::new([("oak_log",Some(2)),("dark_oak_log",Some(0)),("glass",None)].map(|(name,have)|
             crate::survival::Material{id:format!("minecraft:{name}"),total:2,placed:0,need:2,have}).to_vec());
         p.queue(MatSearch);
@@ -750,6 +761,7 @@ mod tests {
     #[test]
     fn search_filters_paging_and_unicode_edits_preserve_entry_identity() {
         let mut p=Panel::default();
+        p.page=Page::Builds;
         p.rows=2;
         p.entries=Arc::new(["Río","Casa.SCHEM","Bote.schem","Casa Azul.litematic","CASA 2.schem"]
             .into_iter().map(|name|Entry{name:name.to_owned(),kind:Kind::of(name).unwrap_or(Kind::Folder),bytes:0}).collect());
@@ -778,6 +790,7 @@ mod tests {
     #[test]
     fn ordering_is_stable_across_search_pages_and_clicks(){
         let mut p=Panel::default();
+        p.page=Page::Builds;
         p.entries=Arc::new([("Carpeta",0),("A.litematic",17),("B.schem",5),("C.schem",17)]
             .map(|(name,bytes)|Entry{name:name.into(),bytes,kind:Kind::of(name).unwrap_or(Kind::Folder)}).to_vec());
         p.filter_files();
@@ -804,7 +817,7 @@ mod tests {
     fn explicit_second_click_is_needed_and_escape_cancels() {
         let mut p=Panel::default();
         p.queue(Click::Confirm);assert!(p.pending.is_none());
-        p.active=true;p.live=Pose::new([1,2,3],0,false);
+        p.page=Page::Building;p.live=Pose::new([1,2,3],0,false);
         p.queue(Click::Place);
         assert!(p.confirm && p.pending.is_none());
         p.key("key.keyboard.enter");
