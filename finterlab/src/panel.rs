@@ -710,8 +710,9 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
              else {tr("< y > giran la miniatura. Girar 90° cambia el plano.","< and > rotate the preview. Turn 90° changes the plan.").into()};
     }
     u.fill([x,y+h-19.,w,19.],0xff101320);
-    let (msg,tint)=if p.capture.is_some(){(tr("Pulsa la nueva combinación · Esc cancela","Press a new combination · Esc cancels"),LILAC)}else if let Some((s,err))=&p.notice {(s.as_str(),if *err{GOLD}else{GREEN})}
-        else if let Some(s)=p.key_warning.as_deref().filter(|_|p.confirm.is_none() && !matches!(p.page,Page::Materials|Page::Rendering) && p.focus.is_none()) {(s,GOLD)}
+    for &(r,c) in &u.targets {if p.blocked(c) {u.d.fill(r.map(|v|v*scale),0x99141820);}}
+    let (msg,tint)=if p.capture.is_some(){(tr("Pulsa la nueva combinación · Esc cancela","Press a new combination · Esc cancels"),LILAC)}else if let Some((s,err))=p.notice.as_ref().filter(|(_,err)|*err || p.prefs.notices) {(s.as_str(),if *err{GOLD}else{GREEN})}
+        else if let Some(s)=p.key_warning.as_deref().filter(|_|p.prefs.notices && p.confirm.is_none() && !matches!(p.page,Page::Materials|Page::Rendering) && p.focus.is_none()) {(s,GOLD)}
         else{(hint.as_str(),MUTED)};
     u.label(msg,[left,y+h-19.,w-18.,19.],tint,false);
     for (r,_) in &mut u.targets {*r=r.map(|v|v*scale);}

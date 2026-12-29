@@ -215,6 +215,7 @@ pub struct Panel {
     pub notice:Option<(String,bool)>,
     pub key_warning:Option<Arc<str>>,
     pub targets:Vec<(Rect,Click)>,
+    pub hover:Option<crate::tips::Hover>,
     pub pending:Option<Click>,
 }
 
@@ -336,9 +337,15 @@ impl Panel {
         self.notice=None;
     }
 
+    pub fn blocked(&self,c:Click)->bool {
+        use Click::*;
+        self.busy && matches!(c,Place|Check|Undo|Redo|Move|Rings|Flip|Rotate|Paste|Overlay|Hide|Show|Save|Confirm)
+    }
+
     pub fn queue(&mut self,what:Click) {
         use Click::*;
-        if self.pending.is_some(){return;}
+        if self.pending.is_some() || self.blocked(what){return;}
+        self.hover=None;
         if self.confirm.is_some() && !matches!(what,Cancel|Confirm|Close){return;}
         self.notice=None;
         self.capture=None;

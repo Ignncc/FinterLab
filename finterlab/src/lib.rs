@@ -15,6 +15,7 @@ mod shelf;
 mod shortcuts;
 mod panel;
 mod interface;
+mod tips;
 mod survival;
 mod supplies;
 mod guide;
@@ -673,7 +674,10 @@ impl Hooks for FinterLab {
         let (targets,rows,offset)=panel::paint(&mut *event.draw,event.screen.mouse,&panel,|id,draw,at,size|{
             panel.icons.draw(host,id,draw,at,size)
         });
+        let hover=tips::draw(event.draw,&panel,&targets,event.screen.mouse,host.millis());
         if let Some(p)=self.desk().panel.as_mut() {
+            p.hover=hover;
+            p.busy=panel.busy;
             p.targets=targets;
             p.rows=rows;
             p.offset=offset;
