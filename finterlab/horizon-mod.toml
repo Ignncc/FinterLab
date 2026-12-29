@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.9.8-beta.3.2"
-description = "Guía bilingüe con Smart Outline, capas, orientación automática y reposición verificada."
+version = "0.9.8-beta.4"
+description = "Guía bilingüe con Smart Materials, Smart Outline, capas, orientación y reposición verificada."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

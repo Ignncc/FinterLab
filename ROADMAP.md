@@ -2,7 +2,7 @@
 
 Objetivo: construcción manual asistida en supervivencia. El servidor integrado conserva las operaciones de creativo y su historial. SDK de Horizon fijado en `c666da0`. Una prueba automatizada no valida la escena, la interacción ni la persistencia real del mundo.
 
-**Prioridad actual:** validar [Special Blocks Fix](docs/0.9.8-beta.3.2.md) con el plano universal en la rama `beta/0.9.8-smart-building`. Beta.4 y la estable requieren autorización. Registrar los resultados por versión en [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
+**Prioridad actual:** validar [Smart Materials](docs/0.9.8-beta.4.md) con el plano universal en la rama `beta/0.9.8-smart-building`. Beta.5 y la estable requieren autorización. Registrar los resultados por versión en [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
 
 ## 0.9.8 · Smart Building
 
@@ -16,8 +16,8 @@ Cada beta requiere compilación WASM y verificador correctos para el mismo commi
 | beta.2.1 · Automatic Block Orientation | Propuesta del servidor durante el uso real y política permisiva o estricta. [Validación pendiente](docs/0.9.8-beta.2.1.md). |
 | beta.3 · Smart Outline | [Implementado](docs/0.9.8-beta.3.md): contornos por estado, tres modos, O y ajustes en F8. Parches locales, progreso y avance de capa opcional. Validación en juego pendiente. |
 | beta.3.1 · Smart Outline Improvements | [Combinado inicial en supervivencia](docs/0.9.8-beta.3.1.md). El usuario confirma Smart Outline y comunica problemas con cofre y atril. |
-| beta.3.2 · Special Blocks Fix | [Vista previa y orientación del atril y cofre individual](docs/0.9.8-beta.3.2.md). Pendiente de validación en Minecraft. |
-| beta.4 · Smart Materials | Totales, colocados, disponibles, faltantes, progreso, pilas y espacios según el límite real del objeto. Conservar iconos, añadir orden y actualizar capa y plano incrementalmente. |
+| beta.3.2 · Special Blocks Fix | [Vista previa y orientación del atril y cofre individual](docs/0.9.8-beta.3.2.md). Validada manualmente por el usuario. |
+| beta.4 · Smart Materials | [Materiales por objeto](docs/0.9.8-beta.4.md), progreso, pilas, inventario, iconos, filtros, orden y TSV. Pendiente de validación en Minecraft. |
 | beta.5 · Placement Restriction | Restricciones independientes y opcionales por posición, material y capa, aviso de orientación y suspensión configurable. Cancelar solo errores demostrables. |
 | beta.6 · Stability & Optimization | Integración, interfaz, persistencia, regresiones y medición de CPU, GPU y memoria con los planos de referencia. |
 | 0.9.8 · Smart Building | Solo después de las validaciones y autorización explícita del usuario. |
@@ -43,7 +43,7 @@ Cada beta requiere compilación WASM y verificador correctos para el mismo commi
 
 ## Comprobaciones en Horizon
 
-Usar solo el [cuestionario actual](docs/0.9.8-beta.3.2.md) y `FinterLab-Test.schem` para esta beta.
+Usar solo el [cuestionario actual](docs/0.9.8-beta.4.md) y `FinterLab-Test.schem` para esta beta.
 
 ### Regresiones adicionales de versiones anteriores (reservadas para auditoría)
 

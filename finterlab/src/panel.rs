@@ -125,45 +125,81 @@ impl Ui<'_> {
     }
     fn materials(&mut self,p:&Panel,[x,y,w,h]:Rect,
                  icon:&mut impl FnMut(&str,&mut dyn DrawContext,[f32;2],f32)->bool)->usize {
-        const ROW:f32=21.;
+        use crate::supplies::{Filter,Order};
+        const ROW:f32=32.;
         let (supplies,_)=p.material_rows();
         let tr=|es,en|p.lang.text(es,en);
-        self.field([x,y,w-92.,17.],&p.mat_query,tr("Buscar material...","Find material..."),MatSearch,p.focus);
-        self.button([x+w-89.,y,89.,17.],tr("Solo faltantes","Missing only"),MatMissing,if p.mat_missing{ACTIVE}else{TILE});
+        let extra=if p.mat_query.is_empty(){0.}else{17.};
+        self.field([x,y,w-182.-extra,17.],&p.mat_query,tr("Buscar...","Search..."),MatSearch,p.focus);
+        if extra>0. {self.button([x+w-199.,y,16.,17.],"×",MatReset,TILE);}
+        let filter=match p.mat_filter {
+            Filter::All=>tr("Todos","All"),Filter::Missing=>tr("Faltantes","Missing"),
+            Filter::Pending=>tr("Pendientes","Pending"),
+        };
+        let order=match p.mat_sort {
+            Order::Missing=>tr("↓ Falta","↓ Missing"),Order::Name=>"A–Z",Order::Total=>"↓ Total",
+        };
+        self.button([x+w-179.,y,67.,17.],filter,MatFilter,if p.mat_filter==Filter::All{TILE}else{ACTIVE});
+        self.button([x+w-109.,y,57.,17.],order,MatSort,TILE);
+        self.button([x+w-49.,y,49.,17.],if p.mat_stacks {"Stacks"}else{tr("Unid.","Units")},
+            MatStacks,if p.mat_stacks{ACTIVE}else{TILE});
         let (y,h)=(y+20.,h-20.);
         let rows=(((h-40.)/ROW).floor() as usize).max(1);
         let total=p.material_count();
         let offset=p.mat_offset.min(total.saturating_sub(1));
-        let step=(w*0.18).clamp(46.,77.);
-        let name_width=w-3.*step;
+        let step=(w-26.)/5.;
         self.fill([x,y,w,16.],ACTIVE);
-        self.label("Material",[x+5.,y,name_width-7.,16.],PAPER,false);
-        for (i,title) in [tr("Por usar","Need"),tr("Llevas","Have"),tr("Faltan","Missing")].into_iter().enumerate(){
-            self.label(title,[x+name_width+i as f32*step,y,step,16.],PAPER,true);
+        for (i,title) in ["Total",tr("Puesto","Placed"),tr("Pend.","Pending"),tr("Llevas","Have"),tr("Falta","Missing")].into_iter().enumerate(){
+            self.label(title,[x+26.+i as f32*step,y,step,16.],PAPER,true);
         }
+        let mut detail=None;
         for (i,j) in (offset..total).take(rows).enumerate() {
             let m=&supplies[p.mat_indices.as_ref().map_or(j,|v|v[j])];
             let top=y+18.+i as f32*ROW;
-            let tint=match m.missing() {Some(0)=>GREEN,Some(_)=>GOLD,None=>MUTED};
+            let (tint,status)=if m.pending()==0 {(LILAC,tr("Completo","Complete"))}
+                else if p.icons.manual(&m.id) {(MUTED,tr("Sin objeto","No item"))}
+                else if m.need==0 {(GREEN,tr("Corregir","Adjust"))}
+                else {match m.missing() {
+                    Some(0)=>(GREEN,tr("Suficiente","Enough")),
+                    Some(_) if m.have==Some(0)=>(0xffff777e,tr("Sin stock","None")),
+                    Some(_)=>(0xffffdc64,tr("Parcial","Partial")),
+                    None=>(MUTED,"–"),
+                }};
             self.fill([x,top,w,ROW-1.],if i%2==0 {TILE}else{0xff1e2236});
             self.fill([x,top,2.,ROW-1.],tint);
-            let slot=[x+4.,top+1.,19.,19.];
+            let slot=[x+4.,top+5.,19.,19.];
             self.fill(slot,0xff3a415e);
             self.fill([slot[0]+1.,slot[1]+1.,slot[2]-2.,slot[3]-2.],DARK);
             // Native inventory model, including non-block ingredients.
             if !icon(&m.id,self.d,[slot[0],slot[1]],19.) {
                 self.label("?",slot,MUTED,true);
             }
-            let title=m.id.trim_start_matches("minecraft:").replace('_'," ");
-            self.label(&title,[x+27.,top,name_width-29.,ROW-1.],PAPER,false);
-            for (col,n) in [Some(m.need),m.have,m.missing()].into_iter().enumerate() {
-                let text=n.map_or_else(||"–".into(),|v|v.to_string());
-                self.label(&text,[x+name_width+col as f32*step,top,step,ROW-1.],if col==2 {tint}else{LILAC},true);
+            let title=p.icons.name(&m.id);
+            self.label(title,[x+28.,top,w-106.,14.],PAPER,false);
+            self.label(status,[x+w-76.,top,74.,14.],tint,true);
+            let values=[Some(m.total),Some(m.placed),Some(m.pending()),m.have,m.missing()];
+            for (col,n) in values.into_iter().enumerate() {
+                let text=p.quantity(&m.id,n);
+                let left=x+26.+col as f32*step;
+                let color=if col==4 {tint}else{LILAC};
+                let width=self.d.text_width(&text);
+                if width>step-2. {
+                    let scale=(step-2.)/width;
+                    self.d.text_scaled(&text,[left+1.,top+20.-scale*4.],color,false,scale);
+                }else {
+                    self.label(&text,[left,top+13.,step,14.],color,true);
+                }
+            }
+            self.fill([x+27.,top+28.,w-30.,2.],DARK);
+            if m.placed>0 {self.fill([x+27.,top+28.,(w-30.)*m.placed as f32/m.total as f32,2.],tint);}
+            if inside([x,top,w,ROW],self.mouse) {
+                let size=p.icons.limit(&m.id).map_or_else(||"–".into(),|n|n.to_string());
+                detail=Some(format!("1S = {size} · {title}"));
             }
         }
         if total==0 {
             let text=if supplies.is_empty() {tr("Sin materiales adicionales","No additional materials")}
-                else if p.mat_missing && supplies.first().is_some_and(|r|r.have.is_none()) {tr("Inventario no disponible","Inventory unavailable")}
+                else if p.mat_filter==Filter::Missing && p.bag.is_none() {tr("Inventario no disponible","Inventory unavailable")}
                 else {tr("Sin coincidencias","No matches")};
             self.label(text,[x,y+18.,w,h-40.],MUTED,true);
         }
@@ -172,7 +208,8 @@ impl Ui<'_> {
         if offset+rows<total{self.button([x+w-24.,by,24.,17.],">",MatNext,TILE);}
         let end=(offset+rows).min(total);
         let start=(offset+1).min(end);
-        self.label(&format!("{start}–{end} {} {total}",tr("de","of")),[x+24.,by,w-48.,17.],MUTED,true);
+        let page=detail.unwrap_or_else(||format!("{start}–{end} {} {total}",tr("de","of")));
+        self.label(&page,[x+24.,by,w-48.,17.],MUTED,true);
         rows
     }
     fn listing(&mut self,p:&Panel,[x,y,w,h]:Rect)->(usize,usize) {
@@ -369,19 +406,21 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         }
         hint=tr("Solo cambia la vista. El mundo se conserva.","Preview only. World blocks stay unchanged.").into();
     } else if p.materials {
+        u.button([left,y+33.,40.,17.],"TSV",MatExport,TILE);
         if let Some(layer)=&p.layer_supplies {
-            u.label(tr("Materiales","Materials"),[left,y+33.,w-210.,17.],LILAC,false);
+            if w>=350. {u.label(tr("Materiales","Materials"),[left+46.,y+33.,w-256.,17.],LILAC,false);}
             u.button([right-197.,y+33.,54.,17.],tr("Plano","Plan"),MatScope(false),if p.mat_layer{TILE}else{ACTIVE});
             u.button([right-139.,y+33.,70.,17.],&format!("Y {}",layer.y),MatScope(true),if p.mat_layer{ACTIVE}else{TILE});
             u.button([right-65.,y+33.,56.,17.],tr("Volver","Back"),Active,TILE);
         } else {
-            u.label(tr("Materiales del plano","Plan materials"),[left,y+33.,w-102.,17.],LILAC,false);
+            u.label(tr("Materiales del plano","Plan materials"),[left+46.,y+33.,w-148.,17.],LILAC,false);
             u.button([right-91.,y+33.,82.,17.],tr("Volver","Back"),Active,TILE);
         }
         rows=u.materials(p,[left,top,w-18.,body],&mut icon);
         let (_,unknown)=p.material_rows();
         hint=if unknown>0 {format!("{unknown} {}",tr("bloques sin verificar. Acércate al plano.","unchecked blocks. Move closer to the plan."))}
-            else {tr("Estimación · Inventario principal al abrir F8.","Estimate · Main inventory when F8 opened.").into()};
+            else if p.bag.is_none() {tr("Inventario no disponible","Inventory unavailable").into()}
+            else {tr("S = stack · TSV exporta la lista filtrada.","S = stack · TSV exports the filtered list.").into()};
     } else if p.confirm {
         u.targets.retain(|&(_,a)|a==Close);
         let mid=y+(h+24.)*0.5;
@@ -580,7 +619,7 @@ mod tests {
         assert!(!buttons.iter().any(|(_,c)|matches!(c,Place|Confirm|Undo|Redo|Overlay)));
         p.progress=Some("Y 12".into());
         p.supplies=Arc::new(vec![crate::survival::Material{
-            id:"minecraft:dark_oak_planks".into(),need:65,have:Some(10)};30]);
+            id:"minecraft:dark_oak_planks".into(),total:65,placed:0,need:65,have:Some(10)};30]);
         let (buttons,_,_)=paint(&mut d,[0.;2],&p,|_,_,_,_|false);
         assert!(buttons.iter().any(|(_,c)|*c==Materials));
         p.queue(Materials);
@@ -598,7 +637,7 @@ mod tests {
         let mut p=Panel::default();
         p.active=true;p.materials=true;p.survival=true;
         p.supplies=Arc::new((0..38).map(|i|crate::survival::Material{
-            id:format!("minecraft:material_{i}"),need:64,have:Some(0)
+            id:format!("minecraft:material_{i}"),total:64,placed:0,need:64,have:Some(0)
         }).collect());
         for size in [[292.,204.],[320.,240.],[640.,360.],[960.,540.]] {
             let mut d=TestDraw(size,0);
@@ -628,11 +667,11 @@ mod tests {
     fn material_scope_has_independent_icons_counts_and_pagination() {
         let mut p=Panel::default();
         p.survival=true;p.active=true;p.materials=true;
-        let stone=crate::survival::Material{id:"minecraft:stone".into(),need:8,have:None};
+        let stone=crate::survival::Material{id:"minecraft:stone".into(),total:8,placed:0,need:8,have:None};
         p.supplies=Arc::new(vec![stone;38]);
         p.unverified=19;
         p.layer_supplies=Some(crate::shelf::LayerSupplies{y:-55,unverified:1,
-            rows:Arc::new(vec![crate::survival::Material{id:"minecraft:glass".into(),need:1,have:Some(2)}])});
+            rows:Arc::new(vec![crate::survival::Material{id:"minecraft:glass".into(),total:1,placed:0,need:1,have:Some(2)}])});
         for size in [[292.,204.],[320.,240.],[640.,360.]] {
             let mut d=TestDraw(size,0);
             let (buttons,rows,_)=paint(&mut d,[0.;2],&p,|id,_,_,_|id=="minecraft:stone");

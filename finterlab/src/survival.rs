@@ -22,17 +22,9 @@ impl Mark {
     fn actionable(self)->bool {self==Self::Missing || self.conflict()}
 }
 
-// One counter pair per palette entry. Partial double slabs and planted pots
-// each need one more item, even though their positions are still incorrect.
-#[derive(Default,Clone,Copy)]
-struct Pending { full:usize, partial:usize }
-impl Pending {
-    fn update(&mut self,old:Mark,new:Mark) {
-        let full=|m|usize::from(matches!(m,Mark::Missing|Mark::Wrong|Mark::Unknown));
-        self.full=self.full-full(old)+full(new);
-        self.partial=self.partial-old.partial()+new.partial();
-    }
-}
+#[path="materials.rs"]
+mod materials;
+pub use materials::{Material,Ledger};
 
 #[derive(Default,Clone,Copy,Debug,PartialEq,Eq)]
 pub struct Progress {
@@ -47,15 +39,6 @@ impl Progress {
         }
     }
 }
-
-#[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Material {
-    pub id:String, pub need:usize, pub have:Option<usize>,
-}
-impl Material {
-    pub fn missing(&self)->Option<usize>{self.have.map(|n|self.need.saturating_sub(n))}
-}
-pub type Inventory=BTreeMap<String,usize>;
 
 fn base(s:&str)->&str {s.split('[').next().unwrap_or(s)}
 pub(crate) fn prop<'a>(s:&'a str,key:&str)->Option<&'a str> {
@@ -172,7 +155,7 @@ pub struct Guide {
     pub min:Pos,
     pub total:Progress,
     layers:BTreeMap<i32,Progress>,
-    pending:Vec<Pending>,
+    pub stock:Ledger,
     global:usize,
     focus:usize,
     hint:Option<usize>,
@@ -195,7 +178,7 @@ pub fn arch(mut pose:Pose)->Result<Blueprint,String> {
 impl Guide {
     pub fn new(clip:Arc<Blueprint>,min:Pos,(floor,height):(i32,i32))->Result<Self,String>{
         let mut layers=BTreeMap::<i32,Progress>::new();
-        let mut pending=vec![Pending::default();clip.palette.len()];
+        let mut counts=vec![0;clip.palette.len()];
         let mut total=Progress::default();
         let mut marks=Vec::new();
         marks.try_reserve_exact(clip.data.len()).map_err(|_|blueprint::LIMIT)?;
@@ -209,7 +192,7 @@ impl Guide {
             layer.total+=1;
             layer.unknown+=1;
             total.total+=1;
-            pending[id as usize-1].full+=1;
+            counts[id as usize-1]+=1;
             marks[i]=Mark::Unknown;
         }
         total.unknown=total.total;
@@ -218,8 +201,9 @@ impl Guide {
         let words=marks.len().div_ceil(64);
         errors.try_reserve_exact(words).map_err(|_|blueprint::LIMIT)?;
         errors.resize(words,0);
+        let stock=Ledger::new(&clip.palette,&counts);
         let view=View{clip,layer:None,marks:Arc::new(marks),selected:None};
-        Ok(Self{view,min,total,layers,pending,global:0,focus:0,hint:None,found:None,errors,eye:None,changed:vec![],pointed:None,last_hit:None})
+        Ok(Self{view,min,total,layers,stock,global:0,focus:0,hint:None,found:None,errors,eye:None,changed:vec![],pointed:None,last_hit:None})
     }
 
     pub fn current(&self)->Progress {
@@ -368,7 +352,7 @@ impl Guide {
                 }
                 self.total.update(prev,new);
                 self.layers.get_mut(&rel[1]).unwrap().update(prev,new);
-                self.pending[index].update(prev,new);
+                self.stock.observe(clip,marks,i,rel,index,new);
                 marks[i]=new;
                 if new.conflict()!=prev.conflict() {
                     self.errors[i/64]^=1u64<<(i%64);
@@ -389,46 +373,6 @@ impl Guide {
             if self.view.selected.is_none() && self.hint.is_none_or(|n|prefer(i,n,marks)){self.hint=Some(i);}
         }
         (reads,cursor)
-    }
-
-    pub fn materials(&self,inventory:Option<&Inventory>)->Vec<Material>{
-        self.rows(&self.pending,inventory)
-    }
-
-    // Snapshot just the visible slice when F8 opens. No extra level reads,
-    // no persistent allocation proportional to layers × palette.
-    pub fn layer_materials(&self,inventory:Option<&Inventory>)->Option<Vec<Material>> {
-        self.view.layer?;
-        let mut pending=vec![Pending::default();self.pending.len()];
-        for i in self.view.range() {
-            let mark=self.view.marks[i];
-            if mark==Mark::Outside {continue;}
-            pending[self.view.clip.data[i] as usize-1].update(Mark::Outside,mark);
-        }
-        Some(self.rows(&pending,inventory))
-    }
-
-    fn rows(&self,pending:&[Pending],inventory:Option<&Inventory>)->Vec<Material>{
-        let mut amounts=BTreeMap::<String,usize>::new();
-        for (name,n) in self.view.clip.palette.iter().zip(pending) {
-            if n.full==0 && n.partial==0 {continue;}
-            if let Some(plant)=base(name).strip_prefix("minecraft:potted_") {
-                let item=match plant {
-                    "azalea_bush"=>"azalea","flowering_azalea_bush"=>"flowering_azalea",_=>plant,
-                };
-                if n.full>0 {*amounts.entry("minecraft:flower_pot".into()).or_default()+=n.full;}
-                *amounts.entry(format!("minecraft:{item}")).or_default()+=n.full+n.partial;
-            } else {
-                let (id,units)=requirement(name);
-                if units!=0 {*amounts.entry(id).or_default()+=units*n.full+n.partial;}
-            }
-        }
-        let mut rows:Vec<_>=amounts.into_iter().map(|(id,need)|{
-            let have=inventory.map(|bag|bag.get(&id).copied().unwrap_or(0));
-            Material{id,need,have}
-        }).collect();
-        rows.sort_by_key(|r|std::cmp::Reverse((r.missing().unwrap_or(r.need),r.need)));
-        rows
     }
 
     pub fn hint_position(&self)->Option<Pos>{
@@ -542,10 +486,10 @@ mod tests {
             "minecraft:red_candle[candles=3]".into()],vec![1,2]).unwrap();
         let mut g=Guide::new(Arc::new(clip),[0;3],(0,1)).unwrap();
         g.scan(|p,s|compare(s,if p[0]==0 {"minecraft:snow[layers=1]"}else{"minecraft:red_candle[candles=2]"}));
-        assert_eq!(g.materials(None).iter().map(|r|r.need).collect::<Vec<_>>(),[7,1]);
+        assert_eq!(g.stock.all.iter().map(|r|r.need).collect::<Vec<_>>(),[7,1]);
         assert_eq!(g.total.wrong,2);
         g.scan(|p,s|compare(s,if p[0]==0 {s}else{"minecraft:red_candle[candles=4]"}));
-        assert!(g.materials(None).is_empty());
+        assert!(g.stock.all.iter().all(|m|m.need==0));
         assert!(g.hint(Spanish).contains("Reduce"));
         assert!(g.hint(English).contains("Reduce red candle to 3"));
         let log=Blueprint::new([1;3],vec!["minecraft:oak_log[axis=x]".into()],vec![1]).unwrap();
@@ -567,13 +511,13 @@ mod tests {
         assert_eq!(g.current().wrong,1);
         g.scan(|_,_|Mark::Done);
         assert_eq!(g.total.done,3);
-        assert!(g.materials(None).is_empty());
+        assert!(g.stock.all.iter().all(|m|m.pending()==0));
         g.scan(|_,_|Mark::Unknown);
         assert_eq!(g.total.unknown,3);
         assert_eq!(g.total.done,0);
         g.scan(|_,_|Mark::Missing);
         assert_eq!(g.total.unknown,0);
-        assert_eq!(g.materials(None)[0].need,2);
+        assert_eq!(g.stock.all.iter().map(|m|m.need).max(),Some(2));
     }
 
     #[test]
@@ -611,13 +555,9 @@ mod tests {
     }
 
     #[test]
-    fn counts_items_once_and_sorts_shortages() {
-        let g=guide();
-        let bag=Inventory::from([("minecraft:stone".into(),12),("minecraft:oak_slab".into(),1)]);
-        let rows=g.materials(Some(&bag));
-        assert_eq!(rows[0].id,"minecraft:oak_slab");
-        assert_eq!(rows[0].missing(),Some(1));
-        assert_eq!(rows[1].missing(),Some(0));
+    fn smart_materials_counts_items_once() {
+        assert_eq!(requirement("minecraft:oak_door[half=lower]").1,1);
+        assert_eq!(requirement("minecraft:red_bed[part=foot]").1,1);
         assert_eq!(requirement("minecraft:oak_door[half=upper]").1,0);
         assert_eq!(requirement("minecraft:red_bed[part=head]").1,0);
         assert_eq!(requirement("minecraft:redstone_wire[power=4]"),("minecraft:redstone".into(),1));
@@ -652,30 +592,31 @@ mod tests {
             "minecraft:oak_log[axis=x]".into(),"minecraft:potted_azalea_bush".into()
         ],vec![1,2,3,1,4,0]).unwrap();
         let mut g=Guide::new(Arc::new(bp),[0,64,0],(-64,384)).unwrap();
-        let bag=Inventory::from([("minecraft:oak_slab".into(),1)]);
-        let needs=|rows:Vec<Material>|rows.into_iter().map(|m|(m.id,m.need)).collect::<Inventory>();
-        assert!(g.layer_materials(None).is_none());
-        assert_eq!(needs(g.materials(None))["minecraft:flower_pot"],2);
+        let needs=|rows:&[Material]|rows.iter().map(|m|(m.id.clone(),m.need)).collect::<BTreeMap<_,_>>();
+        assert!(g.stock.layer.is_none());
+        assert_eq!(needs(&g.stock.all)["minecraft:flower_pot"],2);
         g.change(1);
         g.scan(|[x,y,_],s|if y==65 {Mark::Missing} else {compare(s,[
             "minecraft:oak_slab[type=top]","minecraft:flower_pot","minecraft:oak_log[axis=z]"
         ][x as usize])});
         assert_eq!(g.current().wrong,3);
-        let layer=g.layer_materials(Some(&bag)).unwrap();
-        assert_eq!(layer.len(),2);
-        assert_eq!(layer[0].id,"minecraft:poppy");
-        assert_eq!(layer[1].missing(),Some(0));
-        let all=needs(g.materials(None));
+        g.stock.select_layer(&g.view);
+        let layer=needs(&g.stock.layer.as_ref().unwrap().1);
+        assert_eq!(layer.values().filter(|&&n|n>0).count(),2);
+        assert_eq!(layer["minecraft:poppy"],1);
+        assert_eq!(layer["minecraft:oak_slab"],1);
+        let all=needs(&g.stock.all);
         assert_eq!(all["minecraft:oak_slab"],3);
         assert_eq!(all["minecraft:flower_pot"],1);
         assert_eq!(all["minecraft:azalea"],1);
-        assert!(!all.contains_key("minecraft:oak_log"));
+        assert_eq!(all["minecraft:oak_log"],0);
         g.change(1);
-        assert_eq!(needs(g.layer_materials(None).unwrap())["minecraft:oak_slab"],2);
+        g.stock.select_layer(&g.view);
+        assert_eq!(needs(&g.stock.layer.as_ref().unwrap().1)["minecraft:oak_slab"],2);
         g.scan(|_,_|Mark::Done);
-        assert!(g.materials(None).is_empty());
+        assert!(g.stock.all.iter().all(|m|m.pending()==0));
         g.scan(|_,_|Mark::Unknown);
-        assert_eq!(needs(g.materials(None))["minecraft:oak_slab"],4);
+        assert_eq!(needs(&g.stock.all)["minecraft:oak_slab"],4);
         assert_eq!(g.total.unknown,5);
     }
 
@@ -691,7 +632,7 @@ mod tests {
             ("minecraft:oak_slab[type=bottom]",1,1),(slab,0,0),("minecraft:air",2,0)] {
             g.scan(|_,expected|if expected==slab {compare(expected,actual)}else{Mark::Done});
             assert_eq!(g.total.wrong,wrong);
-            assert_eq!(g.materials(None).first().map_or(0,|m|m.need),need);
+            assert_eq!(g.stock.all.iter().map(|m|m.need).sum::<usize>(),need);
         }
     }
 

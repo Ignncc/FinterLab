@@ -2,6 +2,12 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.8-beta.4 — Smart Materials Update
+
+- Materiales en F8: total, colocado, pendiente, disponible y faltante por objeto, progreso, límites de pila del registro, nombres localizados e iconos del paquete.
+- Actualización incremental desde el verificador y lectura de las 36 ranuras al consultar la lista. La reposición conserva el último recuento hasta que termine el intercambio.
+- Filtros, orden, búsqueda y alcance persistentes; exportación TSV. [Casos especiales y cinco preguntas](docs/0.9.8-beta.4.md).
+
 ## 0.9.8-beta.3.2 — Special Blocks Fix
 
 - F8 y holograma: cofre cerrado con textura del paquete y modelo de bloque del atril.

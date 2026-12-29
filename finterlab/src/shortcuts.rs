@@ -344,7 +344,7 @@ mod tests {
         let clip=Blueprint::new([2,2,1],vec!["minecraft:stone".into()],vec![1;4]).unwrap();
         let mut g=Guide::new(std::sync::Arc::new(clip),[0,64,0],(-64,384)).unwrap();
         g.scan(|p,_|match p { [0,64,0]=>Mark::Done,[1,64,0]=>Mark::Wrong,_=>Mark::Missing });
-        let before=(g.total,g.materials(None),g.view.marks.clone());
+        let before=(g.total,g.stock.all.clone(),g.view.marks.clone());
         s.guide=Some(g);
         s.layer(1).unwrap();
         s.navigate(1).unwrap();
@@ -352,7 +352,7 @@ mod tests {
         assert!(!s.shortcut(action));
         let g=s.guide.as_ref().unwrap();
         assert!(g.view.layer.is_none() && g.view.selected.is_none());
-        assert_eq!((g.current(),g.materials(None),g.view.marks.clone()),before);
+        assert_eq!((g.current(),g.stock.all.clone(),g.view.marks.clone()),before);
         assert!(s.navigate(1).is_ok());
         assert!(s.prepare(Operation::Place).is_err());
     }

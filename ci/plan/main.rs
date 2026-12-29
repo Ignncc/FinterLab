@@ -110,7 +110,7 @@ fn main()->Result<(),String>{
             }
             assert_eq!(g.total.unknown,0);
             if mark==survival::Mark::Missing {assert_eq!(g.total.done,0);}
-            else {assert_eq!(g.total.done,copy.count);assert!(g.materials(None).is_empty());}
+            else {assert_eq!(g.total.done,copy.count);assert!(g.stock.all.iter().all(|m|m.pending()==0));}
         }
         eprintln!("survival={}/{}",g.total.done,g.total.total);
     }

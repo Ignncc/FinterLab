@@ -117,7 +117,8 @@ pub enum Click {
     SmartBuilding, ToggleSmart, SmartSlot(i32), ToggleOrientation, ToggleVisual, ToggleStrict,
     Graphics, RenderMode, Faces, Frustum, Strength(i32), GizmoSize(i32),
     OutlinePage, Outline(crate::outline::Change),
-    Guide, Layer(i32), Navigate(i32), Materials, MatScope(bool), MatPrev, MatNext, MatSearch, MatMissing,
+    Guide, Layer(i32), Navigate(i32), Materials, MatScope(bool), MatPrev, MatNext, MatSearch,
+    MatFilter, MatSort, MatStacks, MatExport, MatReset,
     Close, Files, Active, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
     Filter(Option<Kind>), Sort, Prev, Next, View(i32), Model, Show, Save,
     Move, Rings, Rotate, Flip, Overlay, Check, Place, Cancel, Confirm, Hide, Paste, Undo, Redo,
@@ -149,12 +150,17 @@ pub struct Panel {
     pub mat_layer:bool,
     pub layer_supplies:Option<LayerSupplies>,
     pub supplies:Arc<Vec<crate::survival::Material>>,
-    pub icons:Arc<std::collections::HashMap<String,Option<mod_api::ItemKey>>>,
+    pub icons:Arc<crate::supplies::Catalog>,
     pub progress:Option<String>,
     pub unverified:usize,
     pub mat_offset:usize,
     pub mat_query:String,
-    pub mat_missing:bool,
+    pub mat_filter:crate::supplies::Filter,
+    pub mat_sort:crate::supplies::Order,
+    pub mat_stacks:bool,
+    pub mat_save:u8,
+    pub mat_tick:u8,
+    pub bag:Option<Arc<std::collections::BTreeMap<usize,usize>>>,
     pub mat_indices:Option<Arc<Vec<usize>>>,
     pub entries:Arc<Vec<Entry>>,
     pub order:Order,
@@ -198,18 +204,6 @@ impl Panel {
     pub fn material_count(&self)->usize {
         self.mat_indices.as_ref().map_or_else(||self.material_rows().0.len(),|v|v.len())
     }
-    // Rebuild on input/scope changes, never per frame or per world tick.
-    fn filter_materials(&mut self) {
-        self.mat_offset=0;
-        let needle=self.mat_query.trim().to_lowercase().replace(' ',"_");
-        self.mat_indices=if needle.is_empty() && !self.mat_missing {None}else{
-            Some(Arc::new(self.material_rows().0.iter().enumerate().filter_map(|(i,m)|{
-                let shortage=!self.mat_missing || m.missing().is_some_and(|n|n>0);
-                (shortage && m.id.contains(&needle)).then_some(i)
-            }).collect()))
-        };
-    }
-
     pub fn matches(&self)->&[usize] {&self.indices}
     // Directory entries already have a stable alphabetical order. Sort a
     // filtered index only on input, leaving file identities and ties intact.
@@ -265,7 +259,7 @@ impl Panel {
             _=>return,
         }
         if self.focus==Some(Search){self.filter_files();}
-        if self.focus==Some(MatSearch){self.filter_materials();}
+        if self.focus==Some(MatSearch){self.filter_materials();self.mat_save=8;}
         self.targets.clear();
         self.notice=None;
     }
@@ -279,7 +273,10 @@ impl Panel {
         self.targets.clear();
         match what {
             Search|Name|MatSearch=>self.focus=Some(what),
-            MatMissing=>{self.mat_missing=!self.mat_missing;self.filter_materials();}
+            MatFilter=>{self.mat_filter=self.mat_filter.next();self.filter_materials();self.mat_save=1;}
+            MatSort=>{self.mat_sort=self.mat_sort.next();self.filter_materials();self.mat_save=1;}
+            MatStacks=>{self.mat_stacks=!self.mat_stacks;self.mat_save=1;}
+            MatReset=>{self.mat_query.clear();self.filter_materials();self.mat_save=1;}
             Filter(k)=>{self.filter=k;self.filter_files();}
             Sort=>{
                 let selected=self.selected.take();
@@ -301,11 +298,12 @@ impl Panel {
             OutlinePage if self.graphics=>self.outline_page=!self.outline_page,
             Graphics=>{self.graphics=!self.graphics || self.outline_page;self.outline_page=false;self.materials=false;self.smart_page=false;}
             Active|Files=>{self.graphics=false;self.outline_page=false;self.smart_page=false;self.materials=false;self.active=what==Active;self.angle=0;}
-            Materials=>{self.materials=self.survival && self.progress.is_some();self.mat_offset=0;}
+            Materials=>{self.materials=self.survival && self.progress.is_some();self.mat_offset=0;self.mat_tick=0;}
             MatScope(layer)=>{
                 if self.materials && (!layer || self.layer_supplies.is_some()) {
                     self.mat_layer=layer;
                     self.filter_materials();
+                    self.mat_save=1;
                 }
             }
             MatPrev=>self.mat_offset=self.mat_offset.saturating_sub(self.rows.max(1)),
@@ -369,7 +367,7 @@ impl FinterLab {
         ui.smart_key=bindings.smart_label(ui.lang);
         ui.outline_key=bindings.outline_label(ui.lang);
         let in_survival=crate::guide::mode(host)==Some(mod_api::GameMode::Survival);
-        let inventory=if in_survival {crate::guide::inventory(host)}else{None};
+        if in_survival {ui.load_preferences(host);}
         let (copy,name,p,serial,oriented)={
             let mut state=self.state();
             state.lang=ui.lang;
@@ -388,13 +386,6 @@ impl FinterLab {
                 let label=g.layer_name(ui.lang);
                 let p=g.current();
                 ui.progress=Some(format!("{label} · {}/{}",p.done,p.total));
-                ui.supplies=Arc::new(g.materials(inventory.as_ref()));
-                ui.unverified=g.total.unknown;
-                ui.layer_supplies=g.view.layer.and_then(|y|{
-                    Some(LayerSupplies{y:g.min[1]+y,rows:Arc::new(g.layer_materials(inventory.as_ref())?),
-                        unverified:g.current().unknown})
-                });
-                ui.mat_layer=ui.layer_supplies.is_some();
                 g.view.clip.clone()
             });
             let active=state.mode.is_some() && state.mode!=Some(Mode::Selection);
@@ -425,6 +416,7 @@ impl FinterLab {
         }
         match button {
             Close=>return Ok(true),
+            MatExport if ui.materials=>ui.export_materials(host)?,
             Outline(change) if ui.outline_page=>{
                 let result=self.change_outline(host,ui.survival,change);
                 ui.rendering.outline=self.state().rendering.outline;
@@ -603,17 +595,25 @@ impl FinterLab {
             let mut d=self.desk();d.open=0;d.panel=Some(ui);
             return;
         }
-        if host.mod_screen()!=Some(ID) {self.desk().panel=None;return;}
+        let closed=host.mod_screen()!=Some(ID);
         let mut ui={
             let mut d=self.desk();
-            if d.panel.as_ref().and_then(|p|p.pending).is_none(){return;}
-            d.panel.take().unwrap()
+            if !closed && d.panel.as_ref().is_some_and(|p|!p.materials && p.mat_save==0 && p.pending.is_none()){return;}
+            let Some(ui)=d.panel.take() else{return};
+            ui
         };
-        let button=ui.pending.take().unwrap();
-        match self.run_button(host,&mut ui,button) {
-            Ok(true)=>{host.mod_screen_close(ID);return;}
-            Ok(false)=>{},
-            Err(e)=>ui.notice=Some((ui.lang.diagnostic(e),true)),
+        if ui.mat_save>0 {
+            ui.mat_save-=1;
+            if closed || ui.pending.is_some() || ui.mat_save==0 {ui.save_preferences(host);}
+        }
+        if closed {return;}
+        if ui.materials {self.refresh_materials(host,&mut ui);}
+        if let Some(button)=ui.pending.take() {
+            match self.run_button(host,&mut ui,button) {
+                Ok(true)=>{host.mod_screen_close(ID);return;}
+                Ok(false)=>{},
+                Err(e)=>ui.notice=Some((ui.lang.diagnostic(e),true)),
+            }
         }
         let mut d=self.desk();d.folder=ui.folder.clone();d.panel=Some(ui);
     }
@@ -721,12 +721,12 @@ mod tests {
         use Click::*;
         let mut p=Panel{survival:true,materials:true,query:"casa".into(),mat_offset:50,..Default::default()};
         p.supplies=Arc::new([("oak_log",Some(2)),("dark_oak_log",Some(0)),("glass",None)].map(|(name,have)|
-            crate::survival::Material{id:format!("minecraft:{name}"),need:2,have}).to_vec());
+            crate::survival::Material{id:format!("minecraft:{name}"),total:2,placed:0,need:2,have}).to_vec());
         p.queue(MatSearch);
         for c in "OAK LOG".chars(){p.push(Some(c));}
         assert_eq!(p.mat_offset,0);
         assert_eq!(p.material_count(),2);
-        p.queue(MatMissing);
+        p.queue(MatFilter);
         assert_eq!(p.mat_indices.as_ref().unwrap().as_slice(),[1]);
         p.queue(MatNext);
         assert_eq!(p.mat_offset,0);

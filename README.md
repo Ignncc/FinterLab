@@ -1,19 +1,32 @@
-# FinterLab 0.9.8-beta.3.2 — Special Blocks Fix
+# FinterLab 0.9.8-beta.4 — Smart Materials Update
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, instala solo [finterlab-0.9.8-beta.3.2.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.3.2/finterlab-0.9.8-beta.3.2.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+Con Horizon cerrado, instala solo [finterlab-0.9.8-beta.4.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.4/finterlab-0.9.8-beta.4.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+
+## Smart Materials
+
+Con la guía fijada en supervivencia, abre **F8 → Plano actual → Materiales**. Cada fila muestra el icono del paquete activo, el nombre, la barra de construcción y cinco cantidades en unidades de objeto:
+
+| Total | Puesto | Pend. | Llevas | Falta |
+| --- | --- | --- | --- | --- |
+| Requisito del plano o capa | Instalado correctamente | Trabajo pendiente, incluidas correcciones | Barra y mochila (36 ranuras) | Por conseguir tras descontar piezas reutilizables e inventario |
+
+- Verde: suficiente. Amarillo: parcial. Rojo: sin existencias. Lila: completo. **Corregir** indica que hay trabajo pendiente con las piezas ya presentes. Gris y guiones indican datos no disponibles o bloques sin objeto conocido de supervivencia.
+- El botón **Unid. / Stacks** cambia las cinco columnas. Pasa el ratón sobre una fila para ver el tamaño de pila. Si admite 64, `2S+22` equivale a 150. Los objetos no apilables o sin límite conocido se muestran en unidades.
+- Busca por nombre traducido o identificador. Pulsa **Todos** para recorrer **Faltantes** y **Pendientes** (oculta completados); cambia el orden entre faltante, nombre y total. **Plano / Y** cambia el alcance si hay capa activa. Se guardan estas opciones y la consulta en `horizon-mod-data/finterlab/materials-v1.json`. Pulsa **×** junto a la búsqueda para limpiarla.
+- **TSV** guarda todas las páginas filtradas en `horizon-mod-data/finterlab/FinterLab-materials.tsv`, en unidades y con el límite de pila. Cada exportación sustituye la anterior. El SDK WASM no tiene acceso al portapapeles del sistema.
 
 **Cofre y atril.** F8 y el holograma muestran el cofre cerrado con tapa y cierre. La geometría es estática y usa la textura normal del paquete cuando está disponible. El atril usa el modelo de bloque de Horizon. Los cofres dobles se representan por separado. La guía no reproduce libros, contenidos ni animaciones.
 
 ## Smart Outline
 
-1. Copia [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.3.2/FinterLab-Test.schem) en `horizon-mod-data/finterlab/`. Abre **F8 → Ver en mundo** en supervivencia local. Ajusta el plano con **V** y **R**. **Enter** fija la guía; en creativo coloca bloques reales.
+1. Copia [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.4/FinterLab-Test.schem) en `horizon-mod-data/finterlab/`. Abre **F8 → Ver en mundo** en supervivencia local. Ajusta el plano con **V** y **R**. **Enter** fija la guía; en creativo coloca bloques reales.
 2. Pulsa **O** para alternar **Combinado**, **Holograma** y **Outline**. Sin elección guardada, supervivencia empieza en Combinado y creativo en Holograma. Se conservan los ajustes de beta.3. Puedes reasignar O en Controles → FinterLab o cambiar la vista en **F8 → Render 3D → Smart Outline**.
 3. En Combinado ves las texturas del holograma y los contornos a la vez. Con la guía fijada, azul indica pendiente o sin verificar, amarillo orientación incorrecta y rojo material o cantidad incorrectos. Al verificar el bloque correcto desaparecen tanto el holograma como el contorno. Ambos vuelven al detectar que falta, salvo si activaste «Solo errores». El HUD muestra progreso, pendientes y errores de la vista activa. **Inicio** vuelve a todas las capas. El avance opcional solo actúa al completar una capa seleccionada.
 4. En Smart Outline pulsa las muestras para cambiar de color o elige RGB libre en los ajustes de mods de Horizon. Ajusta grosor, opacidad, visión a través de bloques, filtro de errores, resaltado y avance. Restaurar valores recupera también los dos modos iniciales. Sólido/Holograma en Render 3D controla el acabado de los modelos.
 
-Puedes construir a mano o activar Smart con **J**. Apunta a un apoyo real a través de la celda. Los contornos se aproximan con cajas del estado esperado y comparten el presupuesto de líneas de Horizon. [Notas y prueba en Minecraft](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.3.2).
+Puedes construir a mano o activar Smart con **J**. Apunta a un apoyo real a través de la celda. Los contornos se aproximan con cajas del estado esperado y comparten el presupuesto de líneas de Horizon. [Notas y prueba en Minecraft](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.4).
 
 ## Orientación automática
 
@@ -94,7 +107,7 @@ Solo se asisten bloques con correspondencia directa de objeto. Desactiva Smart p
 - El holograma libre utiliza modelos de puertas según mitad, bisagra, apertura y dirección. Oculta las caras internas entre vidrios idénticos. Con la guía fijada conserva las caras para que sigan visibles cuando desaparezca un vecino ya construido.
 - El indicador de cuadros y marcos es un cuadrado con una línea hacia el frente. Indica orientación y centro, sin representar el tamaño real de cada cuadro ni el objeto. Si otros mods agotan las líneas, el dibujo prioriza los controles.
 - En supervivencia el aviso de error muestra el material o la orientación encontrados junto a los esperados. La guía descuenta cantidades parciales de nieve, velas, pepinos de mar, pétalos y hojarasca. Si sobran unidades en esa posición pide reducir la cantidad.
-- **F8 → Plano actual → Materiales**: busca por identificador, por ejemplo `oak log`. **Solo faltantes** muestra lo que falta conseguir según el inventario al abrir F8. El filtro se conserva al alternar entre plano y capa.
+- **F8 → Plano actual → Materiales**: busca por identificador, por ejemplo `oak log`. **Faltantes** muestra lo que falta conseguir. El filtro se conserva al alternar entre plano y capa.
 
 ## Compatibilidad de 0.9.3-beta.1
 
@@ -123,7 +136,7 @@ Solo se asisten bloques con correspondencia directa de objeto. Desactiva Smart p
 3. Pulsa **Enter** o **F8 → Plano actual → Fijar guía**. Empiezas con todas las capas visibles dentro de la altura del mundo. Construye a mano o activa la colocación asistida con **J**. La guía lee el mundo y el inventario para comprobar tu progreso.
 4. Un bloque correcto desaparece de la guía. Si lo rompes, vuelve a aparecer. Busca las esquinas rojas en los conflictos. En sólido, el error de la barra superior se señala con un contorno dorado visible incluso a través del plano y del terreno. En holograma, los conflictos conservan una opacidad alta y el terreno puede taparlos. La barra prioriza los errores cercanos a la cámara en la vista activa. Si no hay errores señala un bloque pendiente. «Reorienta» indica cómo debe quedar la pieza y «Completa» indica una losa doble a medio colocar. El juego actualiza por tandas la capa visible y el resto del plano.
 5. **Re Pág** o **Enter** empieza en la capa inferior y luego sube por capas. **Av Pág** desde la vista completa empieza en la superior y luego baja. **Inicio** vuelve a todas las capas. F8 permite las tres acciones. También puedes usar `/flab guide`, `/flab layer up`, `/flab layer down`, `/flab layer all` y `/flab status`.
-6. Abre **F8 → Plano actual → Materiales** para ver el icono del inventario de cada objeto, cuánto queda por colocar, cuánto llevas en el inventario principal y cuánto te falta conseguir. Si estás mirando una capa, la lista arranca en esa altura. Alterna entre **Y** y **Plano** para cambiar el recuento sin mover el holograma. La rueda cambia de página. Un signo de interrogación indica un objeto sin icono disponible. Cierra y vuelve a abrir F8 para actualizar la lista.
+6. Abre **F8 → Plano actual → Materiales**. Alterna entre **Y** y **Plano** sin mover el holograma. La rueda cambia de página. Un signo de interrogación indica que falta el icono. La lista se actualiza al entrar y mientras está abierta. La guía sigue leyendo el mundo por tandas.
 7. **V** o **R** libera el plano para ajustarlo. Pulsa **Enter** para volver a verificar el lugar. **Ocultar** o `/flab clear` retira la guía. Si cambias de modo con la guía fijada, se oculta por seguridad. La guía fijada se guarda automáticamente por carpeta del mundo y dimensión. Al volver a supervivencia recupera su posición, giro, reflejo y capa, y vuelve a leer el terreno. /flab resume permite recuperar manualmente la guía. Ocultar o liberar el plano en supervivencia elimina ese punto de reanudación. Cambiar a creativo conserva la última guía guardada sin habilitar colocación automática.
 
 El recuento de **Plano** incluye todas las capas. Ambos recuentos excluyen el aire y las posiciones fuera de altura. Las zonas sin cargar quedan por verificar y se incluyen en el cálculo de materiales hasta poder revisarlas. La lista es una estimación. Agrupa variantes, losas dobles, camas, puertas y algunos objetos como el polvo de redstone. Si ya hay una losa del mismo material en el lugar de una doble, solo pide una más. Una maceta con planta cuenta como maceta y planta por separado. Si la maceta ya está, solo falta la planta. La lista supone que puedes reutilizar una pieza mal orientada. Los bloques que se rompen sin devolver el objeto, los líquidos y algunos bloques especiales pueden requerir cantidades distintas. El guion indica que el inventario no está disponible.

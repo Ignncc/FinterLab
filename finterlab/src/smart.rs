@@ -81,6 +81,7 @@ struct Cue {
 }
 
 impl Assist {
+    pub fn exchanging(&self)->bool {self.exchange.is_some()}
     // None means inspect a new press. Held use may only follow vanilla presses.
     fn intercept(&mut self,attempt:InteractionAttempt,armed:bool)->Option<bool>{
         if !self.enabled {return Some(false);}
@@ -923,7 +924,7 @@ mod tests {
             assert_eq!(g.total.done,0);
             assert_eq!(!a.pending.is_empty(),tick+1<WAIT);
         }
-        assert_eq!(g.materials(None)[0].need,1);
+        assert_eq!(g.stock.all.iter().map(|m|m.need).sum::<usize>(),1);
         a.queued(0);
         g.scan_priority(a.targets().into_iter().flatten(),0,|_,s|compare(s,"minecraft:oak_log[axis=y]"));
         a.tick(&g);

@@ -2,7 +2,16 @@
 
 **29 de diciembre de 2026** · 0.9.8-beta.3.2 · Horizon `c666da0` · Rust → WASM → `.hmod` · [Estado de las betas](ROADMAP.md)
 
-En un mundo local de supervivencia, el jugador construye a mano. Abre la biblioteca con **F8** y elige **Ver en mundo**. Usa **V** para mover el plano, **R** para girarlo y **Enter** para fijar la guía. Después, usa **Enter** o **Re Pág** para subir una capa y **Av Pág** para bajar. **F8 → Plano actual → Materiales** compara el trabajo pendiente con el inventario al abrir el menú.
+En un mundo local de supervivencia, el jugador construye a mano. Abre la biblioteca con **F8** y elige **Ver en mundo**. Usa **V** para mover el plano, **R** para girarlo y **Enter** para fijar la guía. Después, usa **Enter** o **Re Pág** para subir una capa y **Av Pág** para bajar. **F8 → Plano actual → Materiales** compara el trabajo pendiente con el inventario mientras consultas la lista.
+
+## Smart Materials
+
+- [Ledger](finterlab/src/materials.rs) recibe la paleta ya transformada y las frecuencias válidas de `Guide::new`. Cada cambio de marca en `Guide::walk` resta la contribución anterior y suma la observada. El inventario y los intentos de colocación nunca escriben marcas. No hay lecturas de terreno adicionales. Una capa se inicializa desde sus marcas al consultarla y después recibe los mismos cambios por índice de ingrediente. Solo se conserva una capa además del total.
+- `pendiente = total − colocado`; `falta = max(0, necesidad de objetos − inventario)`. Una pieza reutilizable mal orientada o en exceso queda pendiente sin exigir otra. Una losa doble cuesta dos unidades; una mitad correcta aporta una. Maceta y planta tienen filas independientes. Una cama o puerta se asigna a los pies o la base. Si ambas partes están en el plano y dentro de altura, solo se completa al verificar las dos. Una cabecera o mitad superior aislada no genera otro objeto. Un cofre doble cuesta dos cofres. Las propiedades transitorias siguen las reglas de `compare`.
+- [Adaptador](finterlab/src/supplies.rs): [local_inventory](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/host/players.rs) devuelve la copia local de barra y mochila. Se sustituye la instantánea al entrar, cada cuatro ciclos con la lista visible y al exportar. Durante Smart Inventory se aplaza la lectura hasta terminar el intercambio. Se comparan los totales por clave; cambiar de ranura conserva la suma. Un guion indica dato desconocido. El cálculo por identidad incluye variantes con componentes aunque Smart pueda protegerlas. No abre contenedores ni cuenta mano secundaria, equipo, cursor o cuadrícula.
+- [max_stack_size](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/host/items.rs#L8-L13) da el máximo predeterminado del registro por objeto. Puede diferir de una pila personalizada. `translate` consulta las claves `item` y `block`; en ausencia de traducción se usa el identificador legible. `DrawContext::item_stack` dibuja solo las filas visibles. La caché guarda el objeto, nombre, límite y, si el dibujo falla, la escena alternativa (incluido el cofre de beta.3.2). Se libera al cerrar F8 o recargar recursos. El SDK requiere reenviar el dibujo de cada icono visible por fotograma.
+- El registro no certifica la obtención en supervivencia. Sin objeto registrado o para exclusiones conocidas como bedrock, barreras y generadores, se conserva el progreso y se omite la compra. Las transformaciones, fluidos, botín, componentes especiales y bloques añadidos por mods pueden necesitar ajustes manuales.
+- El [portapapeles](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/host/client_input.rs#L142-L157) está excluido en WASM. **TSV** exporta todas las filas filtradas y ordenadas, con cantidades unitarias y límite por objeto. Ruta y controles en [README](README.md#smart-materials).
 
 En creativo, **Enter coloca bloques reales**. El servidor solo permite editar al dueño si está solo y en creativo. FinterEdit es otro proyecto.
 
@@ -94,8 +103,8 @@ Con el mismo comprobador, `python3 tools/guide_sample.py > FinterLab-prueba-23.s
 | Tarea | Punto de entrada | Qué comprobar |
 | --- | --- | --- |
 | Progreso y errores | [survival.rs](finterlab/src/survival.rs) · `compare`, `Guide::scan`, `hint` | Solo se cuentan bloques del plano dentro de altura. Una zona sin cargar queda por verificar. |
-| Mundo e inventario | [guide.rs](finterlab/src/guide.rs) · `start_guide`, `tick_guide`, `inventory` | Todas las capas al fijar la guía. Si se elige una capa, esa capa tiene prioridad. El límite es de 192 lecturas por ciclo, hasta 96 en la primera pasada de la capa. |
-| Materiales y menú | [survival.rs](finterlab/src/survival.rs) · `requirement`, `materials` → [shelf.rs](finterlab/src/shelf.rs) · `snapshot` → [panel.rs](finterlab/src/panel.rs) | La vista Y filtra la capa elegida y Plano suma todas. Ambas incluyen las posiciones sin verificar. Un inventario desconocido se muestra con un guion. |
+| Mundo | [guide.rs](finterlab/src/guide.rs) · `start_guide`, `tick_guide` | Todas las capas al fijar la guía. Si se elige una capa, esa capa tiene prioridad. El límite es de 192 lecturas por ciclo, hasta 96 en la primera pasada de la capa. |
+| Materiales e inventario | [materials.rs](finterlab/src/materials.rs) · `Ledger` → [supplies.rs](finterlab/src/supplies.rs) · `refresh_materials` → [panel.rs](finterlab/src/panel.rs) | La vista Y filtra la capa elegida y Plano suma todas. Ambas incluyen las posiciones sin verificar. Un inventario desconocido se muestra con un guion. |
 | Holograma y giro | [scene.rs](finterlab/src/scene.rs) · `Pose`, [clipboard.rs](finterlab/src/clipboard.rs) · `oriented`, [render.rs](finterlab/src/render.rs) · `prepare`, `stage_frame` | Dibujar y comparar la misma orientación. Los aciertos desaparecen y los errores aparecen en rojo. |
 | Superficies y capas | [sections.rs](finterlab/src/sections.rs) · `Grid`, [guide.rs](finterlab/src/guide.rs) · `layer` | Al completar o retirar un bloque, comprobar la cara del vecino en el límite entre secciones. Inicio vuelve a todas las capas sin borrar el progreso. |
 | Recuperación | [resume.rs](finterlab/src/resume.rs), [resume_data.rs](finterlab/src/resume_data.rs) · `WorldKey`, `Snapshot` | Comprobar la carpeta y dimensión, el giro, los avisos y la lectura de guías antiguas. |
@@ -135,7 +144,7 @@ La máscara tendría que girar y reflejarse junto al plano y guardarse con una n
 
 Litematica [separa totales, faltantes, errores y existencias][cantidades] y [convierte una maceta con planta en dos objetos][maceta]. En 0.8.2, `Pending` separa posiciones completas y parciales. `Guide::rows` agrupa los ingredientes y descuenta la losa o maceta ya colocada. Una pieza que solo hay que reorientar cuenta como error y se considera reutilizable.
 
-Al abrir F8, `layer_materials` recorre las marcas de la capa elegida en memoria. El botón de alcance alterna entre ese recuento y el global sin volver a leer el mundo. Desde 0.9.4 las cantidades parciales de nieve, velas, pepinos de mar, pétalos y hojarasca se descuentan por unidad.
+Hasta beta.3.2, `layer_materials` recorría las marcas al abrir F8. [Smart Materials](#smart-materials) conserva el descuento por unidad de nieve, velas, pepinos de mar, pétalos y hojarasca de 0.9.4.
 
 ## Compatibilidad 0.9.2
 
