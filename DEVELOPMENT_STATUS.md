@@ -2,6 +2,9 @@
 
 ## 0.9.8 estable · Smart Building Update · 29 de diciembre de 2026
 
+- [Release estable y Latest `v0.9.8`](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8) en `4db4dd232a8b9aa1fbe204ed02f18b4aa14c3c4c`. [Actions 52557124944](https://github.com/Ignncc/FinterLab/actions/runs/52557124944) correcta para ese SHA: `build` (14 pruebas, WASM de 18.102.685 bytes, comprobación del SDK y `ci/check.py`) y `plan-checker` (`universal_plan`). Etiqueta y notas verificadas. La rama `main` y las etiquetas anteriores se conservan.
+- [finterlab-0.9.8.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8/finterlab-0.9.8.hmod) de 4.508.588 bytes, SHA-256 `d246999f8b61bf431fcaade8c942f4840bb3056422deceb0a8d3a2963f31a8fb` cotejado con Actions y GitHub Releases. [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8/FinterLab-Test.schem) de 514 bytes, SHA-256 `4307461637e01b9d417f2717bf2bee66262545164fb12be623fc5593cc41095d`. Las dos descargas y los tutoriales públicos coinciden byte a byte con los originales.
+- Se verificaron el SHA-512 del módulo, ambos manifiestos y README. Frente al `.hmod` de beta.5.1 coinciden los 27 fuentes Rust, los recursos y `uses.json`. El `Cargo.lock` del paquete difiere del del repositorio en ambas versiones. La comparación paquete con paquete y repositorio con repositorio confirma que solo cambia la versión de `mod-finterlab` en ambos archivos de dependencias.
 - El usuario confirmó que `v0.9.8-beta.5.1` funciona correctamente en Minecraft y autorizó publicar **0.9.8 estable**. Confirmación global, sin desglose por caso. Las pruebas manuales corresponden a la beta validada. Placement Restriction queda descartado. No se inicia 0.9.9.
 - Rama `beta/0.9.8-smart-building` sincronizada en `190d231`. Solo cambiaron dos documentos desde `c3dae4d`, la beta validada. Para la estable se actualizan versión, ambos README, notas, documentación de usuario y hoja de ruta. Se conservan las fuentes, recursos, dependencias, SDK `c666da0`, API 0.2, configuración, permisos, workflow y plano universal.
 - Codespaces: `cargo check --locked --tests`, 34 pruebas dirigidas de Smart Building y colocación creativa y `universal_plan` correctas. El filtro de Actions mantiene las 14 pruebas de la última beta, incluidas en las 34. Sin nuevas simulaciones grandes ni benchmarks.
@@ -402,9 +405,9 @@ git fetch origin --tags
 git branch -vv
 git log -5 --oneline --decorate
 git rev-list --left-right --count HEAD...origin/beta/0.9.8-smart-building
-git diff --stat v0.9.8-beta.5.1..HEAD
-gh run view 52553232061
-gh release view v0.9.8-beta.5.1
+git diff --stat v0.9.8..HEAD
+gh run view 52557124944
+gh release view v0.9.8
 ```
 
 En la rama activa, `0 0` indica que ambos extremos coinciden. Para recuperar
@@ -412,7 +415,7 @@ el mod y el `.schem` universal en un directorio nuevo:
 
 ```sh
 dest=$(mktemp -d)
-gh release download v0.9.8-beta.5.1 --repo Ignncc/FinterLab --dir "$dest"
+gh release download v0.9.8 --repo Ignncc/FinterLab --dir "$dest"
 sha256sum "$dest"/*
 ```
 

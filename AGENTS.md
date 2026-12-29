@@ -19,15 +19,23 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 
 ### Smart Building · 29 de diciembre de 2026
 
+- [0.9.8 · Smart Building Update](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8)
+  publicada como **estable y Latest** por autorización expresa, etiqueta
+  `v0.9.8` en `4db4dd2`. [Actions 52557124944](https://github.com/Ignncc/FinterLab/actions/runs/52557124944)
+  correcta (14 pruebas dirigidas, `universal_plan`, WASM, SDK y `ci/check.py`).
+  En Codespaces: 34 pruebas dirigidas y `universal_plan`. Paquete y plano
+  verificados por descarga pública. [Tutorial ES](docs/tutorial-es.md) ·
+  [Tutorial EN](docs/tutorial-en.md). Mismo código y recursos que beta.5.1.
+  Placement Restriction descartado. No iniciar 0.9.9 ni publicar otra versión
+  sin autorización.
 - [0.9.8-beta.5.1 · Structure Placement Fix](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.5.1)
   publicada como prerelease en `c3dae4d`. [Actions 52553232061](https://github.com/Ignncc/FinterLab/actions/runs/52553232061)
   correcta (14 pruebas dirigidas y `universal_plan`). Ambas descargas verificadas.
   [Colocación en creativo](docs/rendering.md#colocación-en-creativo-en-beta51):
   estantería cincelada vacía, exclusiones por estado, rechazo sin cambios
   verificado, historial compacto y reintentos de respuesta acotados.
-  [Cinco comprobaciones](docs/0.9.8-beta.5.1.md) pendientes en Minecraft,
-  incluido el plano original del usuario. Esperar resultados y autorización
-  antes de continuar. Sin estable ni 0.9.9.
+  [Validación manual](docs/0.9.8-beta.5.1.md) confirmada por el usuario
+  en Minecraft sin desglose por caso. Base de la estable 0.9.8.
 - [0.9.8-beta.5 · Stability & Optimization](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.5)
   publicada como prerelease en `3f0b872`. [Actions 52546677330](https://github.com/Ignncc/FinterLab/actions/runs/52546677330)
   correcta (16 pruebas dirigidas y `universal_plan`). Ambos adjuntos verificados
@@ -109,7 +117,7 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 - Ver [contratos del SDK](wiki.md#colocación-asistida),
   [orden de las betas](ROADMAP.md) y [registro](DEVELOPMENT_STATUS.md).
   Cada beta requiere pruebas, prerelease con `.hmod`, cuestionario en Markdown
-  y resultados antes de seguir. Ninguna estable está autorizada.
+  y resultados antes de seguir. La autorización recibida cubre solo 0.9.8.
 
 ### Referencia 0.9.7
 
