@@ -2,6 +2,7 @@
 
 ## Special Blocks Fix · 29 de diciembre de 2026
 
+- [Prerelease `v0.9.8-beta.3.2`](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.3.2) en `5f683f1989de5e7d9606c3587a42b821262ea78d`. [Actions 52417941996](https://github.com/Ignncc/FinterLab/actions/runs/52417941996) correcta para ese commit: `build` (4 pruebas específicas, WASM, SDK `c666da0`, `ci/check.py`) y `plan-checker` (`universal_plan`). [Paquete](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.3.2/finterlab-0.9.8-beta.3.2.hmod) de 4.443.803 bytes, SHA-256 `c6d3dbdf023264b97f980c39f2416171814ca201c5da0b293800a95a8866c306` cotejado con Actions. WASM de 17.957.708 bytes, SHA-512 y modelo incluidos verificados. Etiqueta y notas comprobadas. Ambas descargas públicas coinciden byte a byte con el artefacto y el plano original.
 - El usuario confirma Smart Outline en beta.3.1 e informa de problemas con el cofre y el atril. Actualización autorizada desde `248f185`. El cofre estaba excluido expresamente y el atril caía en la regla manual por `facing`. En permisiva eso dejaba el clic al juego sin selección de material. No había modelos independientes registrados para ambos y F8 carecía de geometría para la entidad del cofre.
 - El atril usa el modelo del paquete; el cofre, una representación cerrada con las mismas caras en F8 y holograma. Solo se propone `facing`. Comprobar ambos laterales del cofre individual antes de intercambiar, al confirmar y en la Part del servidor. Ante posible unión inicial se conserva la elección permisiva/estricta; ante cambios posteriores, cancelar. Las lecturas laterales cuentan en el presupuesto de la guía.
 - Codespaces: cuatro pruebas específicas y `universal_plan` correctas, únicamente con el plano existente de 16 bloques. [Prueba manual pendiente](docs/0.9.8-beta.3.2.md): aspecto y orientación en el juego, conexiones, intercambio y consumo reales. Esperar autorización antes de beta.4.
@@ -364,9 +365,9 @@ git fetch origin --tags
 git branch -vv
 git log -5 --oneline --decorate
 git rev-list --left-right --count HEAD...origin/beta/0.9.8-smart-building
-git diff --stat v0.9.8-beta.3.1..HEAD
-gh run view 52367555304
-gh release view v0.9.8-beta.3.1
+git diff --stat v0.9.8-beta.3.2..HEAD
+gh run view 52417941996
+gh release view v0.9.8-beta.3.2
 ```
 
 En la rama activa, `0 0` indica que ambos extremos coinciden. Para recuperar
@@ -374,7 +375,7 @@ el mod y el `.schem` universal en un directorio nuevo:
 
 ```sh
 dest=$(mktemp -d)
-gh release download v0.9.8-beta.3.1 --repo Ignncc/FinterLab --dir "$dest"
+gh release download v0.9.8-beta.3.2 --repo Ignncc/FinterLab --dir "$dest"
 sha256sum "$dest"/*
 ```
 

@@ -17,13 +17,20 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
    Si la rama avanzó, comprobar el código y las versiones antes de asumir
    que siguen vigentes las cifras de este documento.
 
-### Smart Building · 28 de diciembre de 2026
+### Smart Building · 29 de diciembre de 2026
 
+- [0.9.8-beta.3.2 · Special Blocks Fix](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.3.2)
+  publicada como prerelease en `5f683f1`. [Actions 52417941996](https://github.com/Ignncc/FinterLab/actions/runs/52417941996)
+  correcta (4 pruebas específicas y una de importación). Descargas verificadas.
+  `special.rs` comparte la geometría cerrada del cofre entre F8 y holograma.
+  Atril y cofre normal individual: solo `facing`; comprobar los laterales antes
+  del intercambio y al usar. [Prueba en juego pendiente](docs/0.9.8-beta.3.2.md).
+  Esperar autorización antes de beta.4.
 - [0.9.8-beta.3.1 · Smart Outline Improvements](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.3.1)
   publicada como prerelease en `2019b56`. [Actions 52411345020](https://github.com/Ignncc/FinterLab/actions/runs/52411345020)
   correcta (2 pruebas específicas y una de importación). Descargas verificadas.
   Combinado inicial en supervivencia, Holograma en creativo. Preservar elecciones guardadas.
-  [Prueba visual pendiente](docs/0.9.8-beta.3.1.md). Esperar autorización antes de beta.4.
+  El usuario confirma Smart Outline y comunica problemas con el cofre y el atril.
 - [0.9.8-beta.3 · Smart Outline](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.3)
   publicada como prerelease en `a4a5742` desde `5a6afdb`.
   [Actions 52406680154](https://github.com/Ignncc/FinterLab/actions/runs/52406680154)
