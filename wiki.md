@@ -1,10 +1,14 @@
 # FinterLab · Guía de desarrollo de supervivencia e importación
 
-**29 de diciembre de 2026** · 0.9.8-beta.5 · Horizon `c666da0` · Rust → WASM → `.hmod` · [Estado de las betas](ROADMAP.md)
+**29 de diciembre de 2026** · [0.9.8 estable](docs/0.9.8.md) · Horizon `c666da0` · API 0.2 · Rust → WASM → `.hmod` · [Hoja de ruta](ROADMAP.md)
+
+[Tutorial en español](docs/tutorial-es.md) · [English tutorial](docs/tutorial-en.md) · [Descargar el mod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8/finterlab-0.9.8.hmod)
 
 En un mundo local de supervivencia, el jugador construye a mano. Abre la biblioteca con **F8** y elige **Ver en mundo**. Usa **V** para mover el plano, **R** para girarlo y **Enter** para fijar la guía. Después, usa **Enter** o **Re Pág** para subir una capa y **Av Pág** para bajar. **F8 → Plano actual → Materiales** compara el trabajo pendiente con el inventario mientras consultas la lista.
 
-## Integración en beta.5
+## Integración en 0.9.8
+
+- [Creativo](docs/rendering.md#colocación-en-creativo-en-beta51): el servidor procesa estados compatibles y mantiene el historial de las escrituras verificadas. La estantería cincelada se coloca vacía. La vista reducida afecta al dibujo. Se conservan por separado los avisos de importación, los rechazos de bloques y las omisiones de datos.
 
 - [Smart](finterlab/src/smart.rs) separa desactivar la asistencia de descargar la guía. Desactivar conserva la vigilancia de los usos enviados, consume las repeticiones de la pulsación asistida y cancela cualquier uso en espera. Tras un `SWAP` solo se permite verificar. Una solicitud de comprobación previa más reciente del mismo propietario y dimensión puede sustituir la anterior antes del fin del ciclo. Nunca sustituye la verificación posterior. Al descargar el mundo se eliminan solicitudes y cachés.
 - [Inventario](finterlab/src/inventory.rs) vuelve a comprobar la barra en la instantánea anterior al intercambio y descarta pilas con componentes, daño explícito o marca de cuarentena. El [SDK](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/host/players.rs#L519-L557) no garantiza atomicidad entre intercambio y uso. Si el resultado es incierto, la lista deja de usar la copia local hasta reconectar. Las existencias normales cuentan también objetos que Smart protege.
@@ -31,7 +35,7 @@ Para retomar una tarea, consulta [AGENTS.md](AGENTS.md) y [el estado y las prueb
 - `Guide::scan_priority` conserva la prioridad de los usos enviados y emplea las plazas libres para la mira y el apoyo real. Mantiene las 192 consultas por ciclo. Seleccionar, intercambiar, orientar y enviar dejan intacto el contorno. El cliente observa el mundo cargado, sin correlación individual de paquetes. El cambio automático de capa reutiliza `State::layer`, incluido el cierre de operaciones pendientes, solo en una transición a completada y con capa superior.
 - El contrato de [`BlockStates::collision`](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/block/block_states.rs#L477-L489) permite obtener cajas de la paleta orientada. [`level_block_shape`](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/host/levels.rs#L631-L646) figura como función de servidor en esta revisión. Se recortan las cajas a la celda y se calculan aristas de la unión a 1/256 de bloque. Las formas sin cajas, posicionales o demasiado complejas para procesarlas de manera acotada usan el cubo. La geometría representa el objetivo del plano, incluso cuando el bloque real es distinto.
 - `Grid` conserva secciones y filtra intervalos Y sobre sus bits. `Cache` mantiene las plantillas, la visibilidad y el último lote. Las aristas coincidentes se dividen por intervalos y prevalece el resaltado, después el error. [`WorldLine`](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/client/world_draw.rs#L15-L38) admite grosor en píxeles, alfa ARGB y profundidad. El gizmo reserva líneas antes de enviar el lote. El recorte por presupuesto es visual.
-- Desde beta.4.1, [agrupación y límites por vista](docs/rendering.md#smart-outline-en-beta41). La [prueba vigente](docs/0.9.8-beta.5.md) conserva `ci/plan/FinterLab-Test.schem`. La comprobación adicional del cubo existente fue excepcional y no se ejecuta en CI.
+- [Agrupación y límites por vista](docs/rendering.md#smart-outline-en-beta41). El [tutorial de la estable](docs/tutorial-es.md) utiliza `ci/plan/FinterLab-Test.schem`. La comprobación adicional del cubo existente fue excepcional y no se ejecuta en CI.
 
 ## Cofre y atril de beta.3.2
 

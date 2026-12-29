@@ -1,5 +1,7 @@
 # Renderizado de planos en FinterLab
 
+**0.9.8 estable · Horizon Nightly `c666da0`.** Los apartados indican en qué beta se incorporó cada cambio. Para configurar la vista y entender `Partial preview`, consulta el [tutorial en español](tutorial-es.md) o el [tutorial en inglés](tutorial-en.md).
+
 ## Colocación en creativo en beta.5.1
 
 El contador de `Partial preview` indica el tamaño del plano importado. La vista puede agotar las instancias o las líneas compartidas. La comprobación de la pose admite las celdas fuera de la muestra cuando todas están contabilizadas. Las secciones pendientes y los errores de dibujo siguen impidiendo el inicio. La transferencia se construye con `Blueprint`, independientemente de los lotes visibles.

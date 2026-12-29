@@ -2,13 +2,13 @@
 
 Objetivo: construcción manual asistida en supervivencia. El servidor integrado conserva las operaciones de creativo y su historial. SDK de Horizon fijado en `c666da0`. Una prueba automatizada no valida la escena, la interacción ni la persistencia real del mundo.
 
-**Prioridad actual:** validar [Stability & Optimization](docs/0.9.8-beta.5.md) en Minecraft en la rama `beta/0.9.8-smart-building`. Es la última beta prevista. Registrar los resultados por versión en [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md). La estable y el inicio de 0.9.9 requieren autorización.
+**Versión estable: [0.9.8 — Smart Building Update](docs/0.9.8.md).** El usuario confirmó el funcionamiento de la última beta en Minecraft y autorizó la estable desde `beta/0.9.8-smart-building`. [Validación y publicación](DEVELOPMENT_STATUS.md) · [Tutorial ES](docs/tutorial-es.md) · [Tutorial EN](docs/tutorial-en.md). El desarrollo de 0.9.9 requiere otra autorización.
 
 ## 0.9.8 · Smart Building
 
-Cada beta requiere compilación WASM y verificador correctos para el mismo commit, prerelease con `.hmod` verificado, cuestionario y resultados del usuario antes de avanzar.
+La estable conserva las funciones, correcciones y ajustes de la serie. **Placement Restriction queda descartado**. La opción Estricta forma parte de la orientación asistida y solo se aplica a los intentos correspondientes.
 
-| Versión | Objetivo y condición de avance |
+| Versión | Alcance y validación |
 | --- | --- |
 | beta.1 · Smart Placement | Mira y apoyo reales, selección en barra, uso voluntario y relectura. Validación parcial: fallo de activación y fricción al trasladar materiales manualmente. |
 | beta.1.1 · Smart Placement Fix & Inventory | Informe de 20 pruebas: 15 correctas, 0 fallidas, 4 sin probar, 1 omitida. J y F8 funcionan. Pendientes en Minecraft: faltantes, consumo exacto, rechazos y reconexión. |
@@ -20,11 +20,12 @@ Cada beta requiere compilación WASM y verificador correctos para el mismo commi
 | beta.4 · Smart Materials | [Materiales por objeto](docs/0.9.8-beta.4.md), progreso, pilas, inventario, iconos, filtros, orden y TSV. El usuario confirma 5/5 pruebas. |
 | beta.4.1 · Outline Rendering Fix | [Agrupación de aristas y reparto por zonas](docs/0.9.8-beta.4.1.md). El usuario confirmó en Minecraft que se resolvió el recorte observado. |
 | beta.5 · Stability & Optimization | [Integración y pruebas dirigidas](docs/0.9.8-beta.5.md) de la asistencia, la guía, los materiales y la caché del holograma. |
-| 0.9.8 · Smart Building | Solo después de las validaciones y autorización explícita del usuario. |
+| beta.5.1 · Structure Placement Fix | [Colocación en creativo](docs/0.9.8-beta.5.1.md), rechazos por estado, estantería cincelada, resumen e historial. Funcionamiento confirmado por el usuario en Minecraft, sin desglose individual. |
+| 0.9.8 · Smart Building Update | Consolidación de beta.5.1 con la misma implementación, documentación bilingüe y paquete estable para `c666da0`. |
 
 El usuario confirma Smart Placement, Smart Inventory, Automatic Block Orientation, Smart Outline, Smart Materials y la corrección de beta.4.1. Los informes parciales anteriores conservan sus resultados originales.
 
-**Pendiente para 0.9.9:** estudiar la orientación de puertas, camas, cofres dobles, losas dobles y estados dependientes de vecinos o señales sin sustituir las comprobaciones de Horizon. Reservar la auditoría, las pruebas exhaustivas y la optimización profunda para 0.9.9 y la candidata de 1.0.0.
+**Propuestas sin iniciar:** estudiar la orientación de puertas, camas, cofres dobles o trampa, losas dobles, pistones extendidos y estados dependientes de vecinos o señales sin sustituir las comprobaciones de Horizon. Reservar la auditoría, las pruebas exhaustivas y la optimización profunda para 0.9.9 y la candidata de 1.0.0.
 
 ## Etapas anteriores y horizonte de 1.0
 
@@ -47,7 +48,7 @@ El usuario confirma Smart Placement, Smart Inventory, Automatic Block Orientatio
 
 ## Comprobaciones en Horizon
 
-Usar el [cuestionario actual](docs/0.9.8-beta.5.md) y `FinterLab-Test.schem` de 16 bloques.
+El [ejercicio de la estable](docs/tutorial-es.md) usa `FinterLab-Test.schem` de 16 bloques, con 12 en la capa inferior y 4 en la superior.
 
 ### Regresiones adicionales de versiones anteriores (reservadas para auditoría)
 

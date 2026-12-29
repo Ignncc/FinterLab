@@ -1,4 +1,11 @@
-# FinterLab · continuidad de 0.9.8-beta.5.1
+# FinterLab · continuidad de 0.9.8
+
+## 0.9.8 estable · Smart Building Update · 29 de diciembre de 2026
+
+- El usuario confirmó que `v0.9.8-beta.5.1` funciona correctamente en Minecraft y autorizó publicar **0.9.8 estable**. Confirmación global, sin desglose por caso. Las pruebas manuales corresponden a la beta validada. Placement Restriction queda descartado. No se inicia 0.9.9.
+- Rama `beta/0.9.8-smart-building` sincronizada en `190d231`. Solo cambiaron dos documentos desde `c3dae4d`, la beta validada. Para la estable se actualizan versión, ambos README, notas, documentación de usuario y hoja de ruta. Se conservan las fuentes, recursos, dependencias, SDK `c666da0`, API 0.2, configuración, permisos, workflow y plano universal.
+- Codespaces: `cargo check --locked --tests`, 34 pruebas dirigidas de Smart Building y colocación creativa y `universal_plan` correctas. El filtro de Actions mantiene las 14 pruebas de la última beta, incluidas en las 34. Sin nuevas simulaciones grandes ni benchmarks.
+- [Notas de 0.9.8](docs/0.9.8.md) · [Tutorial en español](docs/tutorial-es.md) · [English tutorial](docs/tutorial-en.md).
 
 ## Structure Placement Fix · 29 de diciembre de 2026
 
@@ -6,14 +13,14 @@
 - [Paquete oficial](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.5.1/finterlab-0.9.8-beta.5.1.hmod) de 4.508.947 bytes, SHA-256 `76a981dc5e74658bc9216e397ccee532b012c80f22288eab38201e22d889a469` cotejado con Actions. [Plano](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.5.1/FinterLab-Test.schem) de 514 bytes, SHA-256 `4307461637e01b9d417f2717bf2bee66262545164fb12be623fc5593cc41095d`. Verificados los 27 fuentes Rust, README, manifiesto, SHA-512 del módulo, etiqueta y notas. Ambas descargas públicas coinciden byte a byte con los originales.
 - Base `2b5547b` sincronizada con `beta/0.9.8-smart-building`, código de beta.5. El usuario comunica fallos de colocación en creativo, mensajes repetidos, `minecraft:chiseled_bookshelf`, bloques morados y `Partial preview`. Sin el vídeo ni el plano original disponibles, queda pendiente reproducir la escena y confirmar el origen de la repetición.
 - Se reprodujeron dos fallos en la base: la estantería faltaba en `default_kind` y en el registro de modelos. `clipboard::resolve` propagaba el error de una entrada a toda la operación. El aviso de envío se emitía al iniciar cada transferencia fragmentada. Teclado y F8 comparten `request`. [Resolución por estado, rechazos verificados, límites y modelos](docs/rendering.md#colocación-en-creativo-en-beta51).
-- `cargo check --locked --tests`, 14 pruebas dirigidas y `universal_plan` correctas en Codespaces. El plano de 16 bloques queda intacto. Una exclusión de paleta, un rechazo simulado y un bloque idéntico dejan 13 cambios; una edición posterior reduce Undo y Redo a 12. También se corrigió el denominador de la revisión del historial. [Prueba en Minecraft pendiente](docs/0.9.8-beta.5.1.md). Sin autorización para la estable ni para 0.9.9.
+- `cargo check --locked --tests`, 14 pruebas dirigidas y `universal_plan` correctas en Codespaces. El plano de 16 bloques queda intacto. Una exclusión de paleta, un rechazo simulado y un bloque idéntico dejan 13 cambios; una edición posterior reduce Undo y Redo a 12. También se corrigió el denominador de la revisión del historial. [Prueba en Minecraft](docs/0.9.8-beta.5.1.md): el usuario confirmó el funcionamiento de esta versión sin desglose y autorizó la estable 0.9.8.
 
 ## Stability & Optimization · 29 de diciembre de 2026
 
 - [Prerelease y etiqueta `v0.9.8-beta.5`](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.5) en `3f0b872e42c6166397d47f5d73eebf2c37738b42`. [Actions 52546677330](https://github.com/Ignncc/FinterLab/actions/runs/52546677330) correcta para ese SHA: `build` (16 pruebas dirigidas, WASM de 18.096.077 bytes, SDK `c666da0` y `ci/check.py`) y `plan-checker` (`universal_plan`).
 - [Paquete](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.5/finterlab-0.9.8-beta.5.hmod) de 4.502.182 bytes, SHA-256 `3ae619bb96239333003b7d804b532f02c46b8259e02dbcb5caaee3be72910c6a` cotejado con Actions. [Plano universal](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.5/FinterLab-Test.schem) de 514 bytes, SHA-256 `4307461637e01b9d417f2717bf2bee66262545164fb12be623fc5593cc41095d`. Verificados etiqueta, notas, 27 fuentes Rust, README, manifiesto y SHA-512 del módulo. Las dos descargas públicas coinciden byte a byte con los originales.
 - Base sincronizada `87857d7` en `beta/0.9.8-smart-building`, código de `v0.9.8-beta.4.1`. El usuario confirma Smart Placement, Smart Inventory, Automatic Block Orientation, Smart Outline, Smart Materials y la corrección de contornos en Minecraft. Beta.5 es la última beta prevista. Se descarta la restricción independiente de colocación.
-- Reproducido sobre la base: 25 lecturas en un recorrido de 16 celdas con ocho prioridades y selección; pérdida de la verificación al apagar Smart tras el intercambio; una unidad de más por losa doble en vez de simple o por unión de cofre incorrecta. Las pruebas dirigidas comprueban ahora 16 lecturas, verificación sin uso y corrección sin pedir material adicional. [Integración y límites del SDK](wiki.md#integración-en-beta5) · [Reutilización de lotes](docs/rendering.md).
+- Reproducido sobre la base: 25 lecturas en un recorrido de 16 celdas con ocho prioridades y selección; pérdida de la verificación al apagar Smart tras el intercambio; una unidad de más por losa doble en vez de simple o por unión de cofre incorrecta. Las pruebas dirigidas comprueban ahora 16 lecturas, verificación sin uso y corrección sin pedir material adicional. [Integración y límites del SDK](wiki.md#integración-en-098) · [Reutilización de lotes](docs/rendering.md).
 - Codespaces: `cargo check --locked`, 16 pruebas dirigidas y `universal_plan` correctas. Único plano existente de 16 bloques, sin simulaciones grandes ni mediciones. [Cinco comprobaciones en Minecraft](docs/0.9.8-beta.5.md) pendientes. Detenerse tras la prerelease: ni estable ni desarrollo de 0.9.9 sin autorización.
 
 ## Outline Rendering Fix · 29 de diciembre de 2026
@@ -451,11 +458,18 @@ PY
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
-cargo check --locked --manifest-path finterlab/Cargo.toml
+cargo check --locked --tests --manifest-path finterlab/Cargo.toml
 cargo test --locked --manifest-path finterlab/Cargo.toml --lib -- structure_fix_ explicit_second_click_is_needed \
   placement_progress_excludes_skips unconfirmed_writes_never_retire \
   failed_undo_is_retryable undo_protects_new_inventory \
-  preparing_or_failed_frames stale_and_malformed_updates
+  preparing_or_failed_frames stale_and_malformed_updates \
+  stability_ prefer_held_then_hotbar_before_refill \
+  rejection_timeout_disconnect_or_changed_aim_never_release_a_use \
+  one_swap_and_one_use_consume_one_unit_only_on_simulated_acceptance \
+  orientation_reply_cannot_release_a_different_or_cancelled_press \
+  multipart_and_unknown_states_only_offer_instructions smart_materials_ outline_fix_ \
+  render::tests::universal_plan_combined_tracks_verified_blocks \
+  automatic_state_uses_only_structural_properties special_blocks_universal_models_and_f8
 cargo test --locked --manifest-path ci/plan/Cargo.toml universal_plan
 git diff --check
 git diff --cached --check

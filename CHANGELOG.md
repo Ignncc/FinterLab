@@ -1,6 +1,21 @@
 # Cambios de FinterLab
 
-Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
+Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
+
+## [0.9.8 — Smart Building Update](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8) · Estable · 29 de diciembre de 2026
+
+Esta versión consolida la serie 0.9.8 hasta `v0.9.8-beta.5.1`, confirmada por el usuario en Minecraft. Conserva el código, los recursos, la configuración y los permisos de esa base. Compatibilidad: Horizon Nightly `c666da0`, API 0.2, WASM.
+
+- **Smart Placement:** una acción por pulsación, con apoyo real, alcance y comprobación posterior del mundo.
+- **Smart Inventory:** selección de material en barra y reposición opcional desde la mochila con intercambio verificado.
+- **Automatic Block Orientation:** eje, dirección o mitad en familias compatibles, con ayuda visual y elección permisiva o estricta para casos manuales.
+- **Smart Outline:** vistas Holograma, Outline y Combinado, colores por estado, resaltado y avance de capa opcional.
+- **Smart Materials:** progreso y existencias por plano o capa, pilas, búsqueda, filtros y exportación TSV.
+- **Outline Rendering Fix:** agrupación de aristas entre secciones y reparto de recursos de dibujo con los controles.
+- **Stability & Optimization:** verificación de intercambios cancelados, recuento de materiales reutilizables y reutilización de lecturas y lotes.
+- **Structure Placement Fix:** exclusión individual de estados incompatibles, estantería cincelada vacía y orientada, respuestas con reintentos limitados, resumen e historial de cambios confirmados.
+
+[Descarga y límites](docs/0.9.8.md) · [Tutorial en español](docs/tutorial-es.md) · [English tutorial](docs/tutorial-en.md)
 
 ## 0.9.8-beta.5.1 — Structure Placement Fix
 
