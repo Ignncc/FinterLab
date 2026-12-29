@@ -2,6 +2,11 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.8-beta.4.1 — Outline Rendering Fix
+
+- Smart Outline reúne aristas contiguas por estilo, comparte los bordes entre secciones y conserva la geometría de secciones sin cambios.
+- Si se agotan las líneas, utiliza caras libres orientadas a cámara. Reserva primero los controles y reparte el detalle restante por zonas. [Resultados, límites y guía de pruebas](docs/0.9.8-beta.4.1.md).
+
 ## 0.9.8-beta.4 — Smart Materials Update
 
 - Materiales en F8: total, colocado, pendiente, disponible y faltante por objeto, progreso, límites de pila del registro, nombres localizados e iconos del paquete.

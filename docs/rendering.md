@@ -1,4 +1,16 @@
-# Renderizado de planos en 0.9.7
+# Renderizado de planos en FinterLab
+
+## Smart Outline en beta.4.1
+
+La Nightly `c666da0` reserva [4.096 líneas y 4.096 caras](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-client-render/src/gfx/world_primitives.rs#L13) por vista. [`usage()`](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-client/src/world_geometry.rs#L135-L145) contabiliza otros mods y ambos modos de profundidad. Las 16.384 instancias de modelos tienen su propio cupo. El envío de líneas es atómico: dividirlo en llamadas no aumenta el espacio.
+
+En beta.4 la clave de cada arista incluía la celda longitudinal. Se evitaban duplicados superpuestos, pero cada bloque añadía segmentos aunque continuasen una recta. `Cache::stage` detenía la visita al superar las líneas libres, recortaba el lote y lo reutilizaba mientras no cambiara la vista. En Combinado, `outlines_partial` activaba el aviso del HUD aunque cupieran los modelos. La distancia ordenaba secciones bajo presión; el campo visual descartaba cajas exteriores. No hay un límite de distancia propio para contornos.
+
+Ahora `Grid` comparte la preparación visible por cercanía y el recorte por cámara. Cada sección guarda tramos en coordenadas del plano, en unidades de 1/256. Un barrido de intervalos une aristas contiguas de igual prioridad y separa huecos, cambios de color y resaltados. Se aplica por sección y después entre secciones. `Cache::patch` invalida las secciones afectadas; el cambio de capa o de filtro cambia la selección. Mover la cámara sin cambiar las secciones visibles permite reutilizar los tramos y reaplicar el sesgo de profundidad.
+
+Se reservan líneas, caras y rótulos del gizmo antes de enviar contornos. Para el excedente se usan [`WorldQuad`](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/host/draw.rs#L841-L849) sin textura. El ancho perpendicular se proyecta según la profundidad de cada extremo, la matriz y el tamaño físico de ventana, siguiendo el [shader de líneas](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-client-render/src/gfx/world_primitives.wgsl#L54-L100). Con reescalado del mundo puede variar ligeramente. Sin una proyección válida solo se usan líneas. No se consumen instancias del holograma.
+
+Se conserva el presupuesto de preparación de 65.536 celdas; las secciones pendientes se incorporan en vistas sucesivas. También se acotan los segmentos temporales por sección y los tramos retenidos según las celdas y secciones visibles. Si todavía falta espacio, se priorizan la mira y la selección y se distribuyen tramos por zonas de 16 bloques, favoreciendo conflictos y tramos largos. El orden no rota entre fotogramas. Puede quedar detalle fuera en planos fragmentados. El aviso sigue reflejando las limitaciones de la vista, independientemente del progreso de la guía.
 
 ## Flujo por vista
 

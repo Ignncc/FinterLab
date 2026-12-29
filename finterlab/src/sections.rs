@@ -6,7 +6,7 @@ use crate::scene::{basis, Pos, Pose, V};
 use crate::survival::{Mark, View};
 
 pub const SIDE:i32=16;
-const BUILD_CELLS:usize=65_536;
+pub(crate) const BUILD_CELLS:usize=65_536;
 const SKIP:u8=0xff;
 const INTERIOR:u8=0xfe;
 const OPAQUE:u8=0x40;
@@ -64,7 +64,7 @@ impl Frustum {
         let planes=[side(0,1.),side(0,-1.),side(1,1.),side(1,-1.),rows[2],side(2,-1.)];
         planes.iter().all(|p|p[..3].iter().any(|x|x.abs()>1e-14)).then_some(Self(planes))
     }
-    fn outside(&self,min:V,max:V)->bool {
+    pub(crate) fn outside(&self,min:V,max:V)->bool {
         // Keep a guard band for overhanging vanilla parts, camera effects,
         // numerical error and the common depth bias. Horizon does the final
         // exact model-bounds test, including at the edge of the view.
@@ -139,7 +139,7 @@ impl Geometry<'_> {
     }
 }
 
-struct Section {
+pub(crate) struct Section {
     low:Pos, span:Pos,
     codes:Vec<u8>,
     visible:Vec<u64>,
@@ -149,6 +149,30 @@ struct Section {
 }
 impl Section {
     fn volume(&self)->usize {self.span.into_iter().map(|v|v as usize).product()}
+    fn words(&self,y:Option<i32>)->impl Iterator<Item=(usize,u64)>+'_ {
+        let (lo,hi)=if let Some(y)=y {
+            let area=(self.span[0]*self.span[2]) as usize;
+            let start=(y-self.low[1]) as usize*area;
+            (start,start+area)
+        }else{(0,self.volume())};
+        (lo/64..hi.div_ceil(64)).map(move |w|{
+            let mut bits=self.visible[w];
+            if w==lo/64 {bits&=u64::MAX<<(lo%64);}
+            if w==hi/64 {bits&=(1u64<<(hi%64))-1;}
+            (w,bits)
+        })
+    }
+    pub fn outline_count(&self,y:Option<i32>)->usize {
+        if y.is_none(){self.count}else{self.words(y).map(|(_,b)|b.count_ones() as usize).sum()}
+    }
+    pub fn outline_cells(&self,y:Option<i32>)->impl Iterator<Item=Pos>+'_ {
+        self.words(y).flat_map(move |(w,mut bits)|std::iter::from_fn(move ||{
+            if bits==0 {return None;}
+            let p=local(self.span,w*64+bits.trailing_zeros() as usize);
+            bits&=bits-1;
+            Some(std::array::from_fn(|i|self.low[i]+p[i]))
+        }))
+    }
     // Outline membership needs a single bit, with no model culling codes.
     fn set_outline(&mut self,j:usize,present:bool) {
         if self.visible.is_empty() {
@@ -259,6 +283,9 @@ impl Grid {
         Self{outline_filter:Some(errors_only),..Self::new(span,None,SIDE)}
     }
     pub fn layer(&self)->Option<i32>{self.layer}
+    pub fn outline_tile(&self,p:Pos)->usize {
+        index(self.dims,std::array::from_fn(|a|p[a]/self.step[a]))
+    }
     pub fn patch(&mut self,geo:&Geometry,changed:&[Pos]){
         if self.outline_filter==Some(true) {self.patch_cells::<ERRORS>(geo,changed);}
         else if self.outline_filter==Some(false) {self.patch_cells::<OUTLINE>(geo,changed);}
@@ -294,10 +321,9 @@ impl Grid {
                  mut emit:impl FnMut(Pos,usize,u8))->Stats {
         self.visit_visible(geo,map,camera,capacity,None,|p,i,m|{emit(p,i,m);true})
     }
-    // Outlines keep a single bitset across layers. Each horizontal slice is
-    // contiguous in section order; skip whole words outside its Y interval.
-    pub fn visit_visible(&mut self,geo:&Geometry,map:Mapping,camera:Camera,capacity:usize,
-                 y:Option<i32>,mut emit:impl FnMut(Pos,usize,u8)->bool)->Stats {
+    // Both renderers use the same frustum, deferred build budget and near-first
+    // preparation. Only the model renderer spends one instance per visited cell.
+    fn prepare_visible(&mut self,geo:&Geometry,map:Mapping,camera:Camera,capacity:usize,y:Option<i32>)->Stats {
         let mut stats=Stats::default();
         let delta=crate::scene::minus(camera.min,camera.eye);
         let eye=map.local_eye(camera.eye,camera.min);
@@ -324,8 +350,9 @@ impl Grid {
             candidates+=if s.ready {s.count}else{s.volume()};
         }
         if candidates>capacity.min(BUILD_CELLS) {self.queue.sort_unstable();}
-        let mut full=false;
-        for &(_,j,away) in &self.queue {
+        let mut ready=0;
+        for i in 0..self.queue.len() {
+            let (dist,j,away)=self.queue[i];
             let s=&mut self.sections[j];
             if !s.ready {
                 if work>=BUILD_CELLS {stats.pending+=1;continue;}
@@ -341,18 +368,31 @@ impl Grid {
                 if s.count==0 {continue;}
                 if s.surfaces & !away==0 {stats.back+=s.count;continue;}
             }
-            if full || stats.submitted==capacity {stats.sampled+=s.count;continue;}
+            self.queue[ready]=(dist,j,away);
+            ready+=1;
+        }
+        self.queue.truncate(ready);
+        if immutable && deferred && stats.pending==0 {
+            stats.outside+=geo.clip.count-self.classified;
+        }
+        stats
+    }
+    pub fn outline_sections(&mut self,geo:&Geometry,map:Mapping,camera:Camera,y:Option<i32>)
+        ->(Stats,impl Iterator<Item=(usize,&Section)>+Clone) {
+        let stats=self.prepare_visible(geo,map,camera,BUILD_CELLS,y);
+        (stats,self.queue.iter().map(|&(_,j,_)|(j,&self.sections[j])))
+    }
+    pub fn visit_visible(&mut self,geo:&Geometry,map:Mapping,camera:Camera,capacity:usize,
+                 y:Option<i32>,mut emit:impl FnMut(Pos,usize,u8)->bool)->Stats {
+        let mut stats=self.prepare_visible(geo,map,camera,capacity,y);
+        let eye=map.local_eye(camera.eye,camera.min);
+        let mut full=false;
+        for &(_,j,away) in &self.queue {
+            let s=&self.sections[j];
+            if full || stats.submitted==capacity {stats.sampled+=s.outline_count(y);continue;}
             let straddles=camera.solid && away.count_ones()<3;
             let mut seen=0;
-            let (lo,hi)=if let Some(y)=y {
-                let area=(s.span[0]*s.span[2]) as usize;
-                let start=(y-s.low[1]) as usize*area;
-                (start,start+area)
-            }else{(0,s.volume())};
-            'words: for w in lo/64..hi.div_ceil(64) {
-                let mut bits=s.visible[w];
-                if w==lo/64 {bits&=u64::MAX<<(lo%64);}
-                if w==hi/64 {bits&=(1u64<<(hi%64))-1;}
+            'words: for (w,mut bits) in s.words(y) {
                 while bits!=0 {
                     let k=w*64+bits.trailing_zeros() as usize;
                     bits&=bits-1;
@@ -376,17 +416,11 @@ impl Grid {
                     full=!emit(map.point(p),index(geo.clip.span,p),mask);
                     if full {stats.sampled+=1;}else{stats.submitted+=1;}
                     if full || stats.submitted==capacity {
-                        stats.sampled+=s.count-seen;
+                        stats.sampled+=s.outline_count(y)-seen;
                         break 'words;
                     }
                 }
             }
-        }
-        // Only after all in-view sections are ready can every remaining
-        // validated block be attributed to offscreen sections. Guide counts
-        // come from observations and never authorize placement.
-        if immutable && deferred && stats.pending==0 {
-            stats.outside+=geo.clip.count-self.classified;
         }
         stats
     }

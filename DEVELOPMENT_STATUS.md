@@ -1,11 +1,17 @@
-# FinterLab · continuidad de 0.9.8-beta.4
+# FinterLab · continuidad de 0.9.8-beta.4.1
+
+## Outline Rendering Fix · 29 de diciembre de 2026
+
+- Base sincronizada `32a58e5`, código de `v0.9.8-beta.4` (`873a30e`). El usuario confirma 5/5 pruebas de Smart Materials y comunica contornos incompletos con `Partial preview` a 0/3.537. No se dispone de esa estructura ni de la captura en el entorno de pruebas.
+- [Diagnóstico y solución](docs/rendering.md#smart-outline-en-beta41): el tope compartido de 4.096 líneas detenía el recorrido aunque quedasen instancias de modelos. Se reproducía en beta.4 con tres celdas del plano universal y 20 líneas: dos aceptadas, una recortada. Ahora caben las tres. Tramos continuos por sección y entre secciones, reserva de controles, caras libres para el excedente y reparto estable por zonas. Sin cambios en Smart Materials ni en las reglas de construcción.
+- Codespaces: cuatro pruebas específicas y `universal_plan` correctas. Una única comprobación adicional autorizada con `dist/FinterLab-cubo-24.schem` ya existente, excluida de CI: 13.824 celdas, 1.875 tramos completos distintos en los tres ejes en lugar de 45.000 aristas unitarias, sin recorte. Sin benchmarks. [Cuatro preguntas en Minecraft](docs/0.9.8-beta.4.1.md) pendientes. Esperar autorización antes de beta.5 o estable.
 
 ## Smart Materials Update · 29 de diciembre de 2026
 
 - El usuario confirma la validación manual de beta.3.2 sin desglose y autoriza beta.4 sobre `74864d6`. [Prerelease y etiqueta `v0.9.8-beta.4`](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.4) en `873a30ed3250bf87655227cb424f8c3e90e4972f` de `beta/0.9.8-smart-building`.
 - [Actions 52421226116](https://github.com/Ignncc/FinterLab/actions/runs/52421226116) correcta para ese SHA: `build` (5 pruebas específicas, WASM de 18.053.272 bytes, SDK `c666da0`, `ci/check.py`) y `plan-checker` (`universal_plan`). [Paquete](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.4/finterlab-0.9.8-beta.4.hmod) de 4.479.642 bytes, SHA-256 `855c314afeef91bbd0fccf568bcc999b39f45a28a45eb7ce2ca72c71a69bbbb6` cotejado con Actions. [Plano universal](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.4/FinterLab-Test.schem) de 514 bytes sin cambios. Notas verificadas. Ambas descargas públicas coinciden byte a byte con los originales.
 - [Smart Materials](wiki.md#smart-materials): la guía mantiene contadores por objeto y una capa a demanda; la lista compara existencias de barra y mochila con la necesidad restante. Se aplaza la consulta durante Smart Inventory. Los iconos nativos y sus alternativas se reutilizan; nombres y límites provienen del cliente. El SDK WASM excluye el portapapeles, por lo que F8 exporta un TSV filtrado.
-- Codespaces: `cargo check --locked --tests`, cinco pruebas `smart_materials_` y `universal_plan` correctas. Único archivo: el plano existente de 16 bloques. [Prueba en juego pendiente](docs/0.9.8-beta.4.md): aspecto, actualizaciones reales, reposición, capas y preferencias. Esperar resultados y autorización antes de beta.5 o de una estable.
+- Codespaces: `cargo check --locked --tests`, cinco pruebas `smart_materials_` y `universal_plan` correctas. Único archivo: el plano existente de 16 bloques. El usuario confirma las [cinco pruebas de Smart Materials](docs/0.9.8-beta.4.md).
 
 ## Special Blocks Fix · 29 de diciembre de 2026
 
@@ -429,7 +435,7 @@ PY
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo check --locked --manifest-path finterlab/Cargo.toml
-cargo test --locked --manifest-path finterlab/Cargo.toml --lib smart_materials_
+cargo test --locked --manifest-path finterlab/Cargo.toml --lib -- outline_fix_ outline::tests::stair_union_and_partial_overlaps render::tests::universal_plan_combined_tracks_verified_blocks
 cargo test --locked --manifest-path ci/plan/Cargo.toml universal_plan
 git diff --check
 git diff --cached --check

@@ -56,10 +56,11 @@ jobs:
       - name: Build the WASM mod for Horizon
         working-directory: finterlab
         run: cargo horizon-mod build --wasm
-      - name: Check material accounting, stacks and inventory changes
+      - name: Check outline grouping, shared budgets and guide updates
         working-directory: finterlab
         run: |
-          cargo test --locked --lib smart_materials_
+          cargo test --locked --lib -- outline_fix_ outline::tests::stair_union_and_partial_overlaps \
+            render::tests::universal_plan_combined_tracks_verified_blocks
       - name: Check with the Horizon SDK
         working-directory: finterlab
         run: cargo horizon-mod check target/horizon-mod/finterlab.hmod

@@ -697,6 +697,56 @@ pub struct Scratch {
     picks:Vec<(Pos,usize,u8)>,
     demo:Vec<ModelInstance>,
     lines:Vec<WorldLine>, quads:Vec<WorldQuad>,
+    ribbons:Vec<WorldQuad>,
+}
+
+// If the line pool fills, use the remaining WorldQuad pool for camera-facing
+// strips. Project the perpendicular in pixels, then scale each end by its own
+// depth so distant runs have the same width as nearby ones.
+#[derive(Clone,Copy)]
+pub struct StrokeView {
+    axes:[V;3],
+    scale:[f64;2],
+    translation:V,
+}
+impl StrokeView {
+    pub fn new(view:&[f32;16],projection:&[f32;16],[w,h]:[u32;2])->Option<Self> {
+        let scale=[f64::from(w)*f64::from(projection[0]),f64::from(h)*f64::from(projection[5])];
+        if !scale.iter().all(|s|s.is_finite() && s.abs()>1e-6) || !view.iter().chain(projection).all(|v|v.is_finite())
+            || (projection[11]+1.).abs()>1e-5 || projection[15]!=0. {return None;}
+        let axes=std::array::from_fn(|i|std::array::from_fn(|j|f64::from(view[4*j+i])));
+        Some(Self{axes,scale,translation:std::array::from_fn(|i|f64::from(view[12+i]))})
+    }
+    fn ribbon(self,line:&WorldLine,eye:V)->Option<WorldQuad> {
+        use crate::scene::{dot,minus};
+        let [right,up,back]=self.axes;
+        let [sx,sy]=self.scale;
+        // Horizon's line shader shrinks camera-relative coordinates by 1/256.
+        let [mut a,mut b]=[line.from,line.to].map(|p|minus(p,eye).map(|v|v*(255./256.)));
+        let [x,y,z]=self.translation;
+        let (mut da,mut db)=(-dot(back,a)-z,-dot(back,b)-z);
+        const NEAR:f64=0.05;
+        if da<NEAR && db<NEAR {return None;}
+        if da<NEAR || db<NEAR {
+            let t=(NEAR-da)/(db-da);
+            let cut=std::array::from_fn(|i|a[i]+t*(b[i]-a[i]));
+            if da<NEAR {a=cut;da=NEAR;}else{b=cut;db=NEAR;}
+        }
+        let dx=sx*((dot(right,b)+x)/db-(dot(right,a)+x)/da);
+        let dy=sy*((dot(up,b)+y)/db-(dot(up,a)+y)/da);
+        let len=(dx*dx+dy*dy).sqrt();
+        if len<1e-9 || !len.is_finite(){return None;}
+        let offset=|p:V,z:f64|std::array::from_fn(|i|eye[i]+p[i]+
+            z*f64::from(line.width)/len*(up[i]*dx/sy-right[i]*dy/sx));
+        Some(WorldQuad::new([offset(a,-da),offset(a,da),offset(b,db),offset(b,-db)],line.color,line.depth))
+    }
+}
+
+fn edge_budget(usage:mod_api::WorldDrawUsage,lines:usize,quads:usize,handles:bool)->(usize,usize) {
+    // X/Y/Z each need a glyph and its background.
+    let labels=if handles {AXES.len()*2}else{0};
+    ((usage.line_capacity.saturating_sub(usage.lines) as usize).saturating_sub(lines),
+     (usage.quad_capacity.saturating_sub(usage.quads) as usize).saturating_sub(quads+labels))
 }
 
 fn blueprint(draw:&mut dyn WorldDrawContext,view:&mut Prepared,clip:&Blueprint,camera:Camera,r:&mut Report,
@@ -911,7 +961,7 @@ fn entity_marker(p:V,face:Option<usize>,lines:&mut Vec<WorldLine>) {
 }
 
 pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palette:Palette, blocked:Option<Pos>,
-                  eye:V,frustum:Option<Frustum>,mut view:Option<(&mut Prepared,&Blueprint)>, scratch:&mut Scratch,
+                  eye:V,frustum:Option<Frustum>,stroke:Option<StrokeView>,mut view:Option<(&mut Prepared,&Blueprint)>, scratch:&mut Scratch,
                   guide:Option<&View>,settings:Settings,hidden:&[u64],survival:bool,target:Option<usize>)->Report {
     let mut report=Report::default();
     scratch.lines.clear();
@@ -954,11 +1004,10 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
         if let Mode::Rings(only)=mode {rings(scene,only,lines);}
         else {arrows(scene,lines,quads);}
     }
-    // Reserve the foreground controls first, submit them last. Smart outlines
-    // are already biased toward the camera and share a single draw call.
+    // Reserve both foreground pools first; submit the controls last.
     if display.outlines() && let Some((v,clip))=view {
-        let usage=draw.usage();
-        let free=(usage.line_capacity.saturating_sub(usage.lines) as usize).saturating_sub(lines.len());
+        let (native,extra)=edge_budget(draw.usage(),lines.len(),quads.len(),handles);
+        let free=native+if stroke.is_some(){extra}else{0};
         let camera=Camera{eye,min:scene.min,frustum,solid:false};
         let (edges,stats)=v.outline.stage(clip,v.map,camera,guide,settings.outline,target,free);
         if display==Display::Outline {
@@ -967,13 +1016,24 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
             report.excluded=stats.outside;
             report.culled_sections=stats.culled;
             report.pending=stats.pending;
-        }else {report.outlines_partial=stats.sampled>0 || stats.pending>0;}
-        if !edges.is_empty() {
-            if draw.lines(edges).is_ok(){report.lines=edges.len();}else{report.lines_error=true;}
         }
+        let (edges,overflow)=edges.split_at(native.min(edges.len()));
+        if !overflow.is_empty() && let Some(projection)=stroke {
+            scratch.ribbons.clear();
+            scratch.ribbons.extend(overflow.iter().filter_map(|line|projection.ribbon(line,eye)));
+            if !scratch.ribbons.is_empty() {
+                if draw.quads(&scratch.ribbons).is_ok(){report.quads=scratch.ribbons.len();}
+                else {report.faces_error=true;report.outlines_partial=true;}
+            }
+        }
+        if !edges.is_empty() {
+            if draw.lines(edges).is_ok(){report.lines=edges.len();}
+            else{report.lines_error=true;report.outlines_partial=true;}
+        }
+        report.outlines_partial|=v.outline.partial || stats.sampled>0 || stats.pending>0;
     }
     if !quads.is_empty() {
-        if draw.quads(quads).is_ok() {report.quads=quads.len();}
+        if draw.quads(quads).is_ok() {report.quads+=quads.len();}
         else {report.faces_error=true;}
     }
     if !lines.is_empty() {
@@ -1644,6 +1704,67 @@ mod tests {
             assert!(faces.iter().any(|q|(0..3).all(|i|
                 q.corners.iter().map(|p|f64::from(p[i])).sum::<f64>()/4.==front[i])));
         }
+    }
+
+    #[test]
+    fn outline_fix_spill_reservations_and_layer() {
+        use mod_api::{DrawError,WorldDrawUsage};
+        use crate::survival::Guide;
+        struct Viewport {usage:WorldDrawUsage,lines:Vec<WorldLine>,faces:Vec<WorldQuad>}
+        impl WorldDrawContext for Viewport {
+            fn usage(&self)->WorldDrawUsage {self.usage}
+            fn lines(&mut self,batch:&[WorldLine])->Result<(),DrawError>{
+                self.usage.lines+=batch.len() as u32;
+                assert!(self.usage.lines<=self.usage.line_capacity);
+                self.lines.extend_from_slice(batch);Ok(())
+            }
+            fn quads(&mut self,batch:&[WorldQuad])->Result<(),DrawError>{
+                self.usage.quads+=batch.len() as u32;
+                assert!(self.usage.quads<=self.usage.quad_capacity);
+                self.faces.extend_from_slice(batch);Ok(())
+            }
+        }
+        let data=std::fs::read("../ci/plan/FinterLab-Test.schem").unwrap();
+        let clip=std::sync::Arc::new(crate::format::decode(&data,false).unwrap());
+        let mut guide=Guide::new(clip.clone(),[0;3],(-64,384)).unwrap();
+        guide.scan(|[x,y,z],_|if y>0 || (z==0 && x<3){Mark::Missing}else{Mark::Done});
+        guide.change(1);
+        let pose=crate::scene::Pose::new([0;3],0,false).unwrap().with_span(clip.span);
+        let mut v=Prepared::new(pose,true,true);
+        let mut opt=Settings::default();
+        opt.outline.modes[1]=Display::Outline;
+        opt.outline.through=true;
+        opt.outline.width=4;
+        opt.outline.opacity=50;
+        let matrix=[1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., 0.,0.,0.,1.];
+        let mut proj=matrix;
+        proj[11]=-1.;proj[15]=0.;
+        let stroke=StrokeView::new(&matrix,&proj,[800,800]);
+        let eye=[3.5,3.,8.];
+        let mut draw=|g:&Guide,extra:u32|{
+            let mut d=Viewport{usage:WorldDrawUsage::new(7,24,4,4+extra,0,0),lines:vec![],faces:vec![]};
+            let r=draw_scene(&mut d,&Scene::from_pose(pose),Mode::Ghost,[None;MATERIALS],None,eye,None,stroke,
+                Some((&mut v,&clip)),&mut Scratch::default(),Some(&g.view),opt,&[],true,None);
+            assert!(!r.failed());
+            (d,r)
+        };
+        let (d,r)=draw(&guide,3);
+        assert_eq!((r.copies,r.lines,r.quads,r.outlines_partial),(3,17,3,false));
+        for q in &d.faces {
+            assert_eq!((q.color,q.depth),(0x804295ff,WorldDepth::ThroughWalls));
+            let [a,b,_,_]=q.corners;
+            let pixels=(a[0]-b[0]).hypot(a[1]-b[1])*400./(eye[2]-a[2]);
+            assert!((pixels-4.).abs()<1e-6);
+        }
+        let (limited,r)=draw(&guide,1);
+        assert!(r.outlines_partial);
+        assert_eq!(limited.lines,draw(&guide,1).0.lines);
+        assert!(!draw(&guide,3).1.outlines_partial);
+        guide.change(1);
+        let (_,upper)=draw(&guide,256);
+        assert_eq!(upper.copies,guide.current().total);
+        assert!(!upper.outlines_partial);
+        assert_eq!(edge_budget(WorldDrawUsage::new(5,100,2,20,0,0),80,9,true),(15,3));
     }
 
     #[test]

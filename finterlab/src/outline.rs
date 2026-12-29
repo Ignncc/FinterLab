@@ -1,5 +1,5 @@
 //! Smart Outline: palette-local edges, section membership and a transient line batch.
-use crate::{blueprint::Blueprint,lang::Language,scene::Pos,sections::{Camera,Geometry,Grid,Mapping},
+use crate::{blueprint::{Blueprint,index},lang::Language,scene::Pos,sections::{BUILD_CELLS,Camera,Geometry,Grid,Mapping,SIDE},
     survival::{Mark,View}};
 use mod_api::{ClientHost,SettingSpec,StateCollision,WorldDepth,WorldLine};
 use std::collections::HashMap;
@@ -198,56 +198,57 @@ fn kind(mark:Mark)->Option<u8> {
     }
 }
 
-// One lane per world grid edge. Splitting partially coincident runs also
-// handles a slab next to a full block. Higher priority wins shared pixels.
-#[derive(Hash,PartialEq,Eq,Clone,Copy)]
-struct Lane {axis:usize,cell:i32,u:i64,v:i64}
-#[derive(Clone,Copy)]
-struct Run {lo:i32,hi:i32,rank:u8,lane:Lane}
+// A lane is an entire axis-parallel line in plan space, including across
+// section boundaries. i64 keeps the fractional coordinates exact on long axes.
+#[derive(PartialEq,Eq,PartialOrd,Ord,Clone,Copy)]
+struct Lane {axis:usize,u:i64,v:i64}
+#[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord)]
+struct Run {lane:Lane,lo:i64,hi:i64,rank:u8}
 #[derive(Default)]
-struct Batch {
-    heads:HashMap<Lane,usize>,
-    runs:Vec<(Run,Option<usize>)>,
-}
+struct Batch {runs:Vec<Run>}
 impl Batch {
-    fn insert(&mut self,run:Run) {
-        let mut cursor=self.heads.get(&run.lane).copied();
-        while let Some(i)=cursor {
-            let (prev,next)=self.runs[i];
-            cursor=next;
-            let (lo,hi)=(prev.lo.max(run.lo),prev.hi.min(run.hi));
-            if lo>=hi {continue;}
-            if prev.rank>=run.rank {
-                if run.lo<lo {self.insert(Run{hi:lo,..run});}
-                if run.hi>hi {self.insert(Run{lo:hi,..run});}
-                return;
-            }
-            if prev.lo==lo && prev.hi==hi {
-                self.runs[i].0=Run{lo,hi,..run};
-                if run.lo<lo {self.insert(Run{hi:lo,..run});}
-                if run.hi>hi {self.insert(Run{lo:hi,..run});}
-                return;
-            }
-            self.runs[i].0=if prev.lo<lo {Run{hi:lo,..prev}}else{Run{lo:hi,..prev}};
-            if prev.lo<lo && prev.hi>hi {self.insert(Run{lo:hi,..prev});}
-        }
-        let next=self.heads.insert(run.lane,self.runs.len());
-        self.runs.push((run,next));
-    }
     fn add(&mut self,p:Pos,edges:&[Edge],rank:u8) {
         for &Edge{axis,start,end} in edges {
             let at=|i:usize|i64::from(p[i])*256+i64::from(start[i]);
-            let lane=Lane{axis,cell:p[axis],u:at((axis+1)%3),v:at((axis+2)%3)};
-            self.insert(Run{lo:start[axis],hi:end,rank,lane});
+            let lane=Lane{axis,u:at((axis+1)%3),v:at((axis+2)%3)};
+            self.runs.push(Run{lane,lo:at(axis),hi:i64::from(p[axis])*256+i64::from(end),rank});
         }
+    }
+    // Sweep starts in order. Only the farthest active end of each colour /
+    // highlight matters. Never bridge a gap or overdraw a lower-priority edge.
+    fn compact(&mut self,out:&mut Vec<Run>) {
+        out.clear();
+        self.runs.sort_unstable();
+        for group in self.runs.chunk_by(|a,b|a.lane==b.lane) {
+            let lane=group[0].lane;
+            let mut ends=[i64::MIN;9];
+            let mut lo=group[0].lo;
+            let mut input=group.iter().peekable();
+            loop {
+                while let Some(r)=input.next_if(|r|r.lo==lo) {
+                    let end=&mut ends[r.rank as usize];
+                    *end=(*end).max(r.hi);
+                }
+                let next=input.peek().map_or(i64::MAX,|r|r.lo);
+                if let Some(rank)=ends.iter().rposition(|&end|end>lo) {
+                    let hi=ends[rank].min(next);
+                    let rank=rank as u8;
+                    if let Some(r)=out.last_mut() && r.lane==lane && r.hi==lo && r.rank==rank {
+                        r.hi=hi;
+                    }else{out.push(Run{lane,lo,hi,rank});}
+                    lo=hi;
+                }else if next==i64::MAX {break;}else{lo=next;}
+            }
+        }
+        self.runs.clear();
     }
 }
 impl Run {
     fn line(self,camera:Camera,opt:Options)->WorldLine {
-        let Lane{axis,cell,u,v}=self.lane;
-        let point=|t:i32|{
+        let Lane{axis,u,v}=self.lane;
+        let point=|t:i64|{
             let mut p=camera.min;
-            p[axis]+=f64::from(cell)+f64::from(t)/256.;
+            p[axis]+=t as f64/256.;
             p[(axis+1)%3]+=u as f64/256.;
             p[(axis+2)%3]+=v as f64/256.;
             crate::render::bias_edge(p,camera.eye)
@@ -262,6 +263,41 @@ impl Run {
         WorldLine::new(point(self.lo),point(self.hi),argb,f32::from(width),
             if opt.through {WorldDepth::ThroughWalls}else{WorldDepth::Tested})
     }
+    fn region(self)->[i32;3] {
+        let Lane{axis,u,v}=self.lane;
+        let mut p=[0;3];
+        let tile=|x:i64|(x/i64::from(SIDE*UNIT)) as i32;
+        p[axis]=tile((self.lo+self.hi)/2);
+        p[(axis+1)%3]=tile(u);
+        p[(axis+2)%3]=tile(v);
+        p
+    }
+}
+
+// Only used when even the merged geometry exceeds the view's budget. Keep
+// highlights first, then distribute runs round-robin over spatial regions.
+// Within each region favour conflicts, then longer spans. Never rotate samples.
+fn distribute(runs:&mut [Run]) {
+    use std::cmp::Reverse;
+    runs.sort_unstable_by_key(|r|(r.region(),Reverse(r.rank),Reverse(r.hi-r.lo),*r));
+    let mut keys=Vec::with_capacity(runs.len());
+    let mut round=0;
+    for (i,r) in runs.iter().enumerate() {
+        if i==0 || r.region()!=runs[i-1].region(){round=0;}
+        keys.push((Reverse(r.rank/3),round,Reverse(r.rank),i));
+        round+=1;
+    }
+    keys.sort_unstable();
+    let sorted:Vec<_>=keys.into_iter().map(|(_,_,_,i)|runs[i]).collect();
+    runs.copy_from_slice(&sorted);
+}
+
+#[derive(Default)]
+struct Tile {
+    runs:Vec<Run>,
+    seen:bool,
+    sampled:usize,
+    reduced:bool,
 }
 
 #[derive(Clone,Copy,PartialEq)]
@@ -272,6 +308,10 @@ pub struct Cache {
     grid:Option<(bool,Grid)>,
     last:Option<Key>,
     batch:Batch,
+    tiles:HashMap<usize,Tile>,
+    merged:Vec<Run>,
+    dirty:bool,
+    pub partial:bool,
     lines:Vec<WorldLine>,
     stats:crate::sections::Stats,
 }
@@ -282,13 +322,18 @@ impl Cache {
         &mut slot.get_or_insert_with(||(errors,Grid::outlines(span,errors))).1
     }
     pub fn errors(&mut self,span:Pos)->&mut Grid {
+        if self.grid.as_ref().is_some_and(|(errors,_)|!*errors) {
+            self.tiles.clear();
+            self.last=None;
+        }
         Self::grid(&mut self.grid,span,true)
     }
     pub fn patch(&mut self,guide:&View,changed:&[Pos]) {
-        self.last=None;
         if let Some((_,grid))=&mut self.grid {
+            for &p in changed {self.tiles.remove(&grid.outline_tile(p));}
             grid.patch(&Geometry{clip:&guide.clip,shapes:&[],guide:Some(guide),hidden:&[],faces:false},changed);
         }
+        self.dirty=true;
     }
     pub fn stage(&mut self,clip:&Blueprint,map:Mapping,mut camera:Camera,guide:Option<&View>,
                  opt:Options,target:Option<usize>,free:usize)->(&[WorldLine],crate::sections::Stats) {
@@ -296,33 +341,103 @@ impl Cache {
         let y=guide.and_then(|g|g.layer);
         let selected=guide.and_then(|g|g.selected);
         let key=Key{camera,opt,y,target,selected,free};
-        if self.last==Some(key) {return (&self.lines,self.stats);}
+        if !self.dirty && self.last==Some(key) && self.stats.pending==0 {return (&self.lines,self.stats);}
         let errors=opt.errors && guide.is_some();
+        if self.last.is_some_and(|old|old.y!=y || old.opt.errors!=opt.errors)
+            || self.grid.as_ref().is_some_and(|(e,_)|*e!=errors) {self.tiles.clear();}
         let palette=&self.palette;
         let grid=Self::grid(&mut self.grid,clip.span,errors);
         let geo=Geometry{clip,shapes:&[],guide,hidden:&[],faces:false};
         let batch=&mut self.batch;
-        batch.heads.clear();batch.runs.clear();
         let full=cube();
-        let mut push=|pos,i:usize|{
-            let mark=guide.map_or(Mark::Missing,|g|g.marks[i]);
-            let Some(color)=kind(mark) else{return true};
-            if errors && color==0 {return true;}
-            let Some(id)=clip.data[i].checked_sub(1) else{return true};
-            let edges=palette.get(usize::from(id)).filter(|e|!e.is_empty()).map_or(&full[..],Vec::as_slice);
-            let rank=color+if target==Some(i) {6}else if selected==Some(i) {3}else{0};
-            batch.add(pos,edges,rank);
-            batch.runs.len()<=free
+        let edges=|i:usize|{
+            let id=usize::from(clip.data[i])-1;
+            palette.get(id).filter(|e|!e.is_empty()).map_or(&full[..],Vec::as_slice)
         };
-        if let Some(g)=guide {
-            for i in [target,selected].into_iter().flatten().filter(|i|g.range().contains(i)) {
-                push(crate::blueprint::local(clip.span,i),i);
+        let (mut stats,sections)=grid.outline_sections(&geo,map,camera,y);
+        let cells:usize=sections.clone().map(|(_,s)|s.outline_count(y)).sum();
+        // Newly visible or edited tiles share the existing preparation budget.
+        // Already cached tiles cost no cell visits. Never punch periodic gaps
+        // into a long straight run just because the view contains many cells.
+        let mut work=0;
+        let sections_in_view=sections.clone().count().max(1);
+        let mut rebuild=std::mem::take(&mut self.dirty) || self.last.is_none_or(|old|
+            old.target!=target || old.selected!=selected || old.free!=free || old.y!=y || old.opt.errors!=opt.errors);
+        self.partial=false;
+        for (j,section) in sections {
+            let count=section.outline_count(y);
+            if count==0 {continue;}
+            // Share the retained run budget by cell count. A tile trimmed in
+            // a wider view must recover its detail when more room is available.
+            let quota=(BUILD_CELLS*count).div_ceil(cells).max(BUILD_CELLS/sections_in_view);
+            if work<BUILD_CELLS && self.tiles.get(&j).is_some_and(|t|t.reduced && t.runs.len()<quota) {
+                self.tiles.remove(&j);
             }
+            if work>=BUILD_CELLS && !self.tiles.contains_key(&j) {
+                stats.pending+=1;
+                continue;
+            }
+            let tile=self.tiles.entry(j).or_insert_with(||{
+                work+=count;
+                rebuild=true;
+                let mut tile=Tile::default();
+                let mut used=0;
+                for p in section.outline_cells(y) {
+                    let i=index(clip.span,p);
+                    let mark=guide.map_or(Mark::Missing,|g|g.marks[i]);
+                    let Some(rank)=kind(mark) else{continue};
+                    let shape=edges(i);
+                    if batch.runs.len()+shape.len()>BUILD_CELLS {break;}
+                    batch.add(map.point(p),shape,rank);
+                    used+=1;
+                }
+                tile.sampled=count-used;
+                batch.compact(&mut tile.runs);
+                tile
+            });
+            if tile.reduced && tile.runs.len()<quota {stats.pending+=1;}
+            if tile.runs.len()>quota {
+                if !tile.reduced {distribute(&mut tile.runs);}
+                tile.runs.truncate(quota);
+                tile.runs.shrink_to_fit();
+                tile.reduced=true;
+                rebuild=true;
+            }
+            tile.seen=true;
+            stats.sampled+=tile.sampled;
+            stats.submitted+=count-tile.sampled;
+            self.partial|=tile.reduced;
         }
-        self.stats=grid.visit_visible(&geo,map,camera,free,y,|p,i,_|push(p,i));
+        self.tiles.retain(|_,tile|{
+            let seen=std::mem::take(&mut tile.seen);
+            rebuild|=!seen;
+            seen
+        });
+        if rebuild {
+            for tile in self.tiles.values(){batch.runs.extend_from_slice(&tile.runs);}
+            if let Some(g)=guide {
+                for i in [target,selected].into_iter().flatten().filter(|i|g.range().contains(i)) {
+                    let Some(rank)=kind(g.marks[i]) else{continue};
+                    if (errors && rank==0) || clip.data[i]==0 {continue;}
+                    batch.add(map.point(crate::blueprint::local(clip.span,i)),edges(i),
+                        rank+if target==Some(i){6}else{3});
+                }
+            }
+            batch.compact(&mut self.merged);
+            if self.merged.len()>free {distribute(&mut self.merged);}
+        }
         self.lines.clear();
-        self.lines.extend(batch.runs.iter().take(free).map(|(r,_)|r.line(camera,opt)));
-        self.last=(self.stats.pending==0).then_some(key);
+        for &run in &self.merged {
+            let line=run.line(camera,opt);
+            if self.merged.len()>free && camera.frustum.is_some_and(|f|
+                f.outside(crate::scene::minus(line.from,camera.eye),crate::scene::minus(line.to,camera.eye))) {
+                continue;
+            }
+            if self.lines.len()==free {self.partial=true;break;}
+            self.lines.push(line);
+        }
+        self.stats=stats;
+        self.last=Some(key);
         (&self.lines,self.stats)
     }
 }
@@ -331,6 +446,60 @@ impl Cache {
 mod tests {
     use super::*;
     use crate::{scene::Pose,survival::{compare,Guide}};
+
+    fn fixture(path:&str)->Guide {
+        let bytes=std::fs::read(path).unwrap();
+        let clip=crate::format::decode(&bytes,false).unwrap();
+        Guide::new(clip.into(),[0;3],(-64,384)).unwrap()
+    }
+
+    #[test]
+    fn outline_fix_continuity_and_patch() {
+        let mut g=fixture("../ci/plan/FinterLab-Test.schem");
+        let clip=g.view.clip.clone();
+        let map=Mapping::new(Pose::new([0;3],0,false).unwrap().with_span(clip.span),true);
+        let camera=Camera{eye:[0.,3.,5.],min:[0.;3],frustum:None,solid:false};
+        let mut cache=Cache::default();
+        let opt=Options::default();
+        // Keep the first three adjacent cells of the universal plan pending.
+        g.scan(|[x,y,z],_|if y==0 && z==0 && x<3 {Mark::Missing}else{Mark::Done});
+        let (lines,stats)=cache.stage(&clip,map,camera,Some(&g.view),opt,None,20);
+        assert_eq!((stats.submitted,stats.sampled,lines.len()),(3,0,20));
+        assert_eq!(lines.iter().filter(|l|l.to[0]-l.from[0]>2.9).count(),4);
+        for (middle,count) in [(Mark::Done,24),(Mark::Wrong,28),(Mark::Missing,20)] {
+            g.scan(|[x,y,z],_|if y!=0 || z!=0 || x>=3 {Mark::Done}
+                else if x==1 {middle}else{Mark::Missing});
+            cache.patch(&g.view,&g.changed);
+            let lines=stage(&mut cache,&g,opt);
+            assert_eq!(lines.len(),count);
+            assert_eq!(lines.iter().filter(|l|l.color==0xffef4444).count(),if middle==Mark::Wrong {12}else{0});
+        }
+    }
+
+    #[test]
+    #[ignore = "one explicit Codespaces check with the existing release fixture"]
+    fn large_outline_cube_24() {
+        let g=fixture("../dist/FinterLab-cubo-24.schem");
+        let clip=&g.view.clip;
+        assert_eq!((clip.span,clip.count),([24;3],13_824));
+        let map=Mapping::new(Pose::new([0;3],0,false).unwrap().with_span(clip.span),true);
+        let camera=Camera{eye:[12.,12.,40.],min:[0.;3],frustum:None,solid:false};
+        let mut cache=Cache::default();
+        let (lines,stats)=cache.stage(clip,map,camera,Some(&g.view),Options::default(),None,4096);
+        assert_eq!((stats.submitted,stats.sampled,stats.pending),(13_824,0,0));
+        // Every pair of lattice coordinates defines one continuous run.
+        // Before joining, these 3*25*25*24 distinct unit edges exceed 4096.
+        assert_eq!(lines.len(),3*25*25);
+        let mut unique=std::collections::HashSet::new();
+        for l in lines {
+            let axis=(0..3).find(|&i|l.to[i]-l.from[i]>23.9).unwrap();
+            let p=l.from.map(|c|c.round() as i32);
+            assert_eq!(p[axis],0);
+            assert!(p.iter().all(|n|(0..=24).contains(n)));
+            assert!(unique.insert((axis,p)));
+        }
+        assert!(!cache.partial);
+    }
 
     fn stage<'a>(cache:&'a mut Cache,g:&Guide,opt:Options)->&'a [WorldLine] {
         let pose=Pose::new([0;3],0,false).unwrap().with_span(g.view.clip.span);
@@ -371,9 +540,9 @@ mod tests {
         let mut cache=Cache::default();
         let opt=Options::default();
         assert!(!opt.advance);
-        assert_eq!(stage(&mut cache,&g,opt).len(),28);
-        g.change(1);
         assert_eq!(stage(&mut cache,&g,opt).len(),20);
+        g.change(1);
+        assert_eq!(stage(&mut cache,&g,opt).len(),16);
         let before=g.current();
         g.scan(|_,_|Mark::Done);
         assert!(g.completed_layer(before));
@@ -397,9 +566,11 @@ mod tests {
         let mut batch=Batch::default();
         batch.add([0;3],&cube(),0);
         batch.add([1,0,0],&slab,2);
-        assert_eq!(batch.runs.len(),23);
-        for (i,(r,_)) in batch.runs.iter().enumerate() {
-            assert!(batch.runs[..i].iter().all(|(p,_)|p.lane!=r.lane || p.hi<=r.lo || p.lo>=r.hi));
+        let mut runs=Vec::new();
+        batch.compact(&mut runs);
+        assert_eq!(runs.len(),23);
+        for (i,r) in runs.iter().enumerate() {
+            assert!(runs[..i].iter().all(|p|p.lane!=r.lane || p.hi<=r.lo || p.lo>=r.hi));
         }
     }
 

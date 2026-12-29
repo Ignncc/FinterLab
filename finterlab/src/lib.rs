@@ -770,9 +770,13 @@ impl Hooks for FinterLab {
             }
             cache.as_mut().map(|v|{v.set_faces(settings.faces);(v,source)})
         } else {None};
+        let stroke=if view.is_some() && hidden.is_none() && settings.outline.mode(survival).outlines()
+            && cam.position==event.view.camera {
+            host.window_size().and_then(|size|render::StrokeView::new(&cam.view,&cam.projection,size))
+        }else{None};
         let frustum=camera.filter(|c|settings.frustum && c.position==event.view.camera)
             .and_then(|c|sections::Frustum::new(&c.view,&c.projection));
-        let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette,blocked,ray.eye,frustum,view,&mut scratch,guide.as_ref(),settings,
+        let mut next=render::draw_scene(&mut *event.draw,&scene,mode,palette,blocked,ray.eye,frustum,stroke,view,&mut scratch,guide.as_ref(),settings,
             hidden.as_ref().map_or(&[],|v|v.as_slice()),survival,target);
         next.frames=frames.saturating_add(1);
         let mut state=self.state();
@@ -843,7 +847,7 @@ impl Hooks for FinterLab {
             } else if mode.models() {
                 format!("{}  ·  {}/{} {}",mode.label(lang),report.copies+report.excluded,expected,lang.text("bloques","blocks"))
             } else {mode.label(lang).to_string()};
-            let suffix=if report.sampled>0 {reduced()}else{suffix};
+            let suffix=if report.sampled>0 || report.outlines_partial {reduced()}else{suffix};
             let suffix=if actors+omitted>0 {format!("{suffix} · {}",entities())}else{suffix};
             let suffix=if report.approximate>0 {
                 format!("{suffix} · {} {}",report.approximate,lang.text("aprox.","approx."))
@@ -857,7 +861,7 @@ impl Hooks for FinterLab {
             else if let Some(spin)=scene.and_then(|s|s.spin) {
                 format!("{}  {:+}°",AXES[spin.hit.axis],if spin.moved {(spin.steps%4)*90} else {90})
             } else if omitted>0 {format!("FinterLab · {}",entities())}
-            else if report.sampled>0 {reduced()}
+            else if report.sampled>0 || report.outlines_partial {reduced()}
             else {format!("FinterLab · {}",mode.label(lang))}
         } else {line};
         let w=draw.text_width(&line)+14.0;
