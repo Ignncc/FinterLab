@@ -272,7 +272,10 @@ mod tests {
                     let double=name.replace("single",half);
                     assert_eq!(clear(&double),(side==right)==(half=="left"));
                     assert!(!Rule::read(&double).automatic());
-                    assert_eq!(crate::survival::compare(&name,&double),crate::survival::Mark::Wrong);
+                    // A mismatched join remains an error but consumes no second chest.
+                    let mark=crate::survival::compare(&name,&double);
+                    assert_eq!(mark,crate::survival::Mark::Reconnect);
+                    assert!(mark.conflict());
                 }
             }
         }
