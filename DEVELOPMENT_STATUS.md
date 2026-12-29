@@ -1,4 +1,10 @@
-# FinterLab · continuidad de 0.9.8-beta.5
+# FinterLab · continuidad de 0.9.8-beta.5.1
+
+## Structure Placement Fix · 29 de diciembre de 2026
+
+- Base `2b5547b` sincronizada con `beta/0.9.8-smart-building`, código de beta.5. El usuario comunica fallos de colocación en creativo, mensajes repetidos, `minecraft:chiseled_bookshelf`, bloques morados y `Partial preview`. Sin el vídeo ni el plano original disponibles, queda pendiente reproducir la escena y confirmar el origen de la repetición.
+- Se reprodujeron dos fallos en la base: la estantería faltaba en `default_kind` y en el registro de modelos. `clipboard::resolve` propagaba el error de una entrada a toda la operación. El aviso de envío se emitía al iniciar cada transferencia fragmentada. Teclado y F8 comparten `request`. [Resolución por estado, rechazos verificados, límites y modelos](docs/rendering.md#colocación-en-creativo-en-beta51).
+- `cargo check --locked --tests`, 14 pruebas dirigidas y `universal_plan` correctas en Codespaces. El plano de 16 bloques queda intacto. Una exclusión de paleta, un rechazo simulado y un bloque idéntico dejan 13 cambios; una edición posterior reduce Undo y Redo a 12. También se corrigió el denominador de la revisión del historial. [Prueba en Minecraft pendiente](docs/0.9.8-beta.5.1.md). Sin autorización para la estable ni para 0.9.9.
 
 ## Stability & Optimization · 29 de diciembre de 2026
 
@@ -444,14 +450,10 @@ PY
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo check --locked --manifest-path finterlab/Cargo.toml
-cargo test --locked --manifest-path finterlab/Cargo.toml --lib -- stability_ prefer_held_then_hotbar_before_refill \
-  rejection_timeout_disconnect_or_changed_aim_never_release_a_use \
-  one_swap_and_one_use_consume_one_unit_only_on_simulated_acceptance \
-  orientation_reply_cannot_release_a_different_or_cancelled_press \
-  multipart_and_unknown_states_only_offer_instructions \
-  smart_materials_inventory_and_filtered_order smart_materials_stack_limits \
-  smart_materials_variants_and_observed_progress smart_materials_partial_and_multipart_costs \
-  outline_fix_spill_reservations_and_layer render::tests::universal_plan_combined_tracks_verified_blocks
+cargo test --locked --manifest-path finterlab/Cargo.toml --lib -- structure_fix_ explicit_second_click_is_needed \
+  placement_progress_excludes_skips unconfirmed_writes_never_retire \
+  failed_undo_is_retryable undo_protects_new_inventory \
+  preparing_or_failed_frames stale_and_malformed_updates
 cargo test --locked --manifest-path ci/plan/Cargo.toml universal_plan
 git diff --check
 git diff --cached --check

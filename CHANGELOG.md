@@ -2,6 +2,13 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.8-beta.5.1 — Structure Placement Fix
+
+- Creativo revisa cada estado de la paleta por separado. Una entrada incompatible o un rechazo de Horizon con destino intacto permite continuar. El resumen distingue colocados, omitidos y rechazados.
+- La estantería cincelada conserva su orientación y se coloca vacía. El holograma solicita su modelo de inventario al paquete activo. Hay alternativas para modelos y colores ausentes.
+- Se descartan solicitudes duplicadas y fragmentos atrasados. Se limita el reintento de respuestas por cola llena. El progreso de la colocación se muestra en el HUD.
+- El historial conserva las escrituras verificadas de todas las tandas en un paso y respeta las modificaciones posteriores. [Límites y prueba manual](docs/0.9.8-beta.5.1.md).
+
 ## 0.9.8-beta.5 — Stability & Optimization
 
 - Al desactivar Smart se cancela el uso, se conserva la verificación de un intercambio enviado y se ignoran repeticiones de la misma pulsación. Una comprobación previa obsoleta puede ceder el turno a la nueva.

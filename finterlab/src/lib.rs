@@ -606,6 +606,17 @@ impl Hooks for FinterLab {
         if let Some(serial)=bridge::pump(host){
             let mut state=self.state();
             if state.serial==serial {state.stop_build();}
+        }else if !bridge::uploading() {
+            let mut state=self.state();
+            if state.build.as_mut().is_some_and(progress::Build::expired) {
+                // A lost final reply may follow a committed edit. Disarm the
+                // preview instead of enabling another placement at this pose.
+                state.clear();
+                let lang=state.lang;
+                drop(state);
+                let _=host.chat_line(line(lang.text("Sin confirmación. Revisa el chat y la zona antes de volver a colocar.",
+                    "No confirmation. Check chat and the area before placing again.").into()));
+            }
         }
         let pending=self.state().capture.take();
         if let Some(mut job)=pending {
@@ -812,7 +823,7 @@ impl Hooks for FinterLab {
             return;
         }
         if let Some(hud)=hud {hud.draw(draw,width);return;}
-        let reduced=||format!("{} · {expected} {}",lang.text("Vista reducida","Partial preview"),lang.text("bloques","blocks"));
+        let reduced=||format!("{} · {expected} {}",lang.text("Vista reducida","Partial preview"),lang.text("en el plano","in plan"));
         let entities=||format!("{actors} ent. · {omitted} {}",lang.text("omitidas","skipped"));
         let release=lang.text("Suelta para fijar","Release to confirm");
         let mut color=0xffc9a5ff;
@@ -895,6 +906,7 @@ mod tests {
         assert!(state.prepare(Operation::Place).is_err());
         state.report.incompatible=false;
         assert!(state.prepare(Operation::Check).is_ok());
+        assert!(state.prepare(Operation::Place).is_ok());
     }
     #[test]
     fn help_preserves_commands_and_describes_layer_reset_in_both_languages(){

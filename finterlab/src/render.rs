@@ -236,9 +236,10 @@ fn arch(draw:&mut dyn WorldDrawContext, scene:&Scene, models:Palette, solid:bool
 
 // Register common construction models once. Never treat opaque BlockState ordinals
 // as runtime model IDs. A missing model uses a coloured visual proxy only.
+const BOOKSHELF:&str="minecraft:block/chiseled_bookshelf_inventory";
 pub fn model_paths()->Vec<String> {
     let mut paths=std::collections::BTreeSet::from(MODELS.map(str::to_owned));
-    paths.extend([crate::special::CHEST,crate::special::LECTERN].map(str::to_owned));
+    paths.extend([crate::special::CHEST,crate::special::LECTERN,BOOKSHELF].map(str::to_owned));
     for name in "stone cobblestone mossy_cobblestone mossy_stone_bricks cracked_stone_bricks smooth_stone bricks granite polished_granite andesite polished_andesite diorite polished_diorite bedrock dirt coarse_dirt grass_block gravel sand sandstone smooth_sandstone red_sandstone glass tinted_glass iron_block emerald_block netherite_block copper_block coal_block redstone_block lapis_block quartz_block smooth_quartz amethyst_block obsidian netherrack nether_bricks blackstone polished_blackstone basalt deepslate cobbled_deepslate deepslate_bricks deepslate_tiles tuff calcite terracotta prismarine prismarine_bricks dark_prismarine sea_lantern glowstone snow_block ice packed_ice end_stone end_stone_bricks purpur_block".split_whitespace() {
         paths.insert(format!("minecraft:block/{name}"));
     }
@@ -403,6 +404,9 @@ impl Prepared {
 fn model_name(name:&str)->Option<String> {
     if let Some(model)=crate::special::model(name){return Some(model.into());}
     let id=name.split('[').next()?.strip_prefix("minecraft:")?;
+    // The world model needs six extra slot models. Use the complete empty
+    // item model from the active pack for a single instance instead.
+    if id=="chiseled_bookshelf" {return Some(BOOKSHELF.into());}
     if id.ends_with("_door") {
         let half=if name.contains("half=upper") {"top"}else{"bottom"};
         let hinge=if name.contains("hinge=right") {"right"}else{"left"};
@@ -431,6 +435,10 @@ fn model_name(name:&str)->Option<String> {
 }
 
 fn orient_model(copy:&mut ModelInstance,name:&str) {
+    if name.starts_with("minecraft:chiseled_bookshelf[") {
+        rotate_y(copy,crate::special::turns(name,BOOKSHELF));
+        return;
+    }
     if let Some(model)=crate::special::model(name){
         rotate_y(copy,crate::special::turns(name,model));
         return;
@@ -559,21 +567,26 @@ pub fn prepare(host:&dyn mod_api::ClientHost,clip:&Blueprint,pose:crate::scene::
         let multipart=requested.as_ref().and_then(|parts|parts.iter().map(|(path,turn)|
             Some((lookup(path)?,*turn))).collect::<Option<Vec<_>>>());
         let primary=multipart.as_ref().and_then(|parts|parts.first());
-        let model=primary.map(|p|p.0).or_else(||model_name(name).as_deref().and_then(&mut lookup));
+        let path=if primary.is_none(){model_name(name)}else{None};
+        let shelf=path.as_deref()==Some(BOOKSHELF);
+        let model=primary.map(|p|p.0).or_else(||path.as_deref().and_then(&mut lookup));
         let primary_turn=primary.map_or(0,|p|p.1);
         let proxy=model.is_none();
         let special=crate::special::model(name);
-        let Some(handle)=model.or_else(||special.and_then(|_|lookup("minecraft:block/oak_planks")))
+        let Some(handle)=model.or_else(||if shelf {lookup("minecraft:block/bookshelf")}else{None})
+            .or_else(||if special.is_some() || shelf {lookup("minecraft:block/oak_planks")}else{None})
             .or_else(||lookup("minecraft:block/white_concrete"))
             .or_else(||lookup(MODELS[0])) else {
             out.error=Some("Falta el modelo de reserva de la vista previa.".into());return out;
         };
-        let color=if (proxy && special.is_none()) || name.contains("grass_block") || name.contains("_leaves") {
+        let color=if (proxy && special.is_none() && !shelf) || name.contains("grass_block") || name.contains("_leaves") {
             state.and_then(|s|facts.map_color(s)).filter(|&v|v>0 && v<64)
                 .and_then(|v|facts.map_color_rgba(v*4+2))
-                .map(|[r,g,b,_]|u32::from_be_bytes([255,r,g,b])).unwrap_or(0xffde82ff)
+                .map(|[r,g,b,_]|u32::from_be_bytes([255,r,g,b]))
+                .unwrap_or(if proxy {0xffaab3bd}else{0xff91bd59})
         } else {0xffff_ffff};
         let approx=proxy || special==Some(crate::special::CHEST) || name.contains("has_book=true")
+            || (shelf && name.contains("_occupied=true"))
             || (requested.is_some() && multipart.is_none()) || name.contains("shape=inner")
             || name.contains("shape=outer") || name.contains("_trapdoor[")
             || name.contains("waterlogged=true") || name.contains("snowy=true");
@@ -1672,6 +1685,18 @@ mod tests {
             assert_eq!(post.color,part.color);
             assert_ne!(post.transform,part.transform);
         }
+    }
+
+    #[test]
+    fn structure_fix_bookshelf_has_a_registered_single_model_and_rotates() {
+        let name="minecraft:chiseled_bookshelf[facing=east,slot_0_occupied=false]";
+        let model=model_name(name).unwrap();
+        assert!(model_paths().contains(&model),"{model}");
+        let mut copy=ModelInstance::at([0.;3],u32::MAX);
+        let mut expected=copy;
+        rotate_y(&mut expected,1);
+        orient_model(&mut copy,name);
+        assert_eq!(copy.transform,expected.transform);
     }
 
     #[test]

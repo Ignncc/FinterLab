@@ -56,18 +56,13 @@ jobs:
       - name: Build the WASM mod for Horizon
         working-directory: finterlab
         run: cargo horizon-mod build --wasm
-      - name: Check Smart cancellation, inventory, material counts and guide updates
+      - name: Check creative placement, transfer, models and history
         working-directory: finterlab
         run: |
-          cargo test --locked --lib -- stability_ prefer_held_then_hotbar_before_refill \
-            rejection_timeout_disconnect_or_changed_aim_never_release_a_use \
-            one_swap_and_one_use_consume_one_unit_only_on_simulated_acceptance \
-            orientation_reply_cannot_release_a_different_or_cancelled_press \
-            multipart_and_unknown_states_only_offer_instructions \
-            smart_materials_inventory_and_filtered_order smart_materials_stack_limits \
-            smart_materials_variants_and_observed_progress smart_materials_partial_and_multipart_costs \
-            outline_fix_spill_reservations_and_layer \
-            render::tests::universal_plan_combined_tracks_verified_blocks
+          cargo test --locked --lib -- structure_fix_ explicit_second_click_is_needed \
+            placement_progress_excludes_skips unconfirmed_writes_never_retire \
+            failed_undo_is_retryable undo_protects_new_inventory \
+            preparing_or_failed_frames stale_and_malformed_updates
       - name: Check with the Horizon SDK
         working-directory: finterlab
         run: cargo horizon-mod check target/horizon-mod/finterlab.hmod

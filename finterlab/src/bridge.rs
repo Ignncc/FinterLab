@@ -5,7 +5,7 @@ use mod_api::{
     BlockState, BlockUpdateFlags, Compound, HostBlockStates, ClientHost, GameMode, IPayloadContext, LevelRef, PayloadCodec,
     PayloadId, PlayerRef, Registrar, ServerHost, ToClient, ToServer,
 };
-use crate::{State, placement::{Bounds, Failure, History, Outcome, Task, World},
+use crate::{State, placement::{Bounds, Failure, History, Outcome, Task, World, Write},
             blueprint::{Blueprint,Actor,Cargo,FLAGS,PARTS}, clipboard, scene::{Operation, Pos, Pose}};
 
 const CHECK:i32=1;
@@ -26,6 +26,7 @@ pub const HANGING_BATCH:usize=24;
 static CAPTURE_SERIAL:Mutex<i64>=Mutex::new(0);
 const CHUNK:usize=12_000;
 const BUDGET:usize=4096;
+const MAX_RETRIES:u8=100;
 use crate::blueprint::MAX_PLAN;
 use crate::lang::Language;
 
@@ -62,12 +63,33 @@ struct Job {
     sequence:u32,
     cancelling:bool,
     progress_failed:bool,
+    incompatible:Option<String>,
 }
 struct Session {
     owner:u128,history:Journal,job:Option<Job>,partial:Option<(Packet,usize)>,
+    latest:Option<i64>,
     // The SDK may explicitly refuse a send when the connection queue is full.
-    // Keep at most one batch and retry on a later tick, never spin or drop it.
-    retry:Option<(PlayerRef,Packet)>,
+    // Retain a single unqueued response. Never replay a world edit.
+    retry:Option<(PlayerRef,Packet,u8)>,
+}
+impl Session {
+    fn new(owner:u128)->Self {
+        Self{owner,history:Journal::default(),job:None,partial:None,retry:None,latest:None}
+    }
+    // One increasing serial per client action. Only a continuation may
+    // reuse it. Never reply OBSTACLE to a duplicate of the active operation.
+    fn admit(&mut self,p:&Packet)->bool {
+        if let Some(last)=self.latest {
+            if p.serial==last {
+                let Some((part,_))=&self.partial else{return false};
+                return p.code==FRAGMENT && part.matches(p) &&
+                    fragment_offset(p).is_none_or(|at|at>=part.data.len());
+            }
+            if p.serial.wrapping_sub(last)<0 {return false;}
+        }
+        self.latest=Some(p.serial);
+        true
+    }
 }
 static SESSION:Mutex<Option<Session>>=Mutex::new(None);
 static UPLOAD:Mutex<Option<(Packet,usize)>>=Mutex::new(None);
@@ -95,6 +117,8 @@ pub fn register(r:&mut dyn Registrar, state:Arc<Mutex<State>>) {
 }
 
 fn apply_reply(view:&mut State,packet:&Packet) {
+    // A Check preview can move before the server refuses its upload.
+    if packet.code==OBSTACLE {stop_upload(packet.serial);}
     let Some(base)=packet.pose() else {return;};
     let pose=view.active().map_or(base,|c|base.with_span(c.span));
     if packet.serial!=view.serial || view.scene.and_then(|s|s.pose())!=Some(pose) {return;}
@@ -107,7 +131,6 @@ fn apply_reply(view:&mut State,packet:&Packet) {
         READY=>view.blocked=None,
         OBSTACLE=>{
             view.stop_build();
-            stop_upload(packet.serial);
             view.blocked=(packet.data.len()==12).then(||std::array::from_fn(|i|i32::from_le_bytes(
                 packet.data[i*4..i*4+4].try_into().unwrap())));
         }
@@ -133,18 +156,16 @@ pub fn request(host:&mut dyn ClientHost, op:Operation, pose:Option<Pose>, serial
     if matches!(op,Operation::Check|Operation::Place) && pose.is_none() {
         return Err(lang.text("Usa /flab all y espera a ver la vista completa.","Use /flab all and wait for the full preview.").into());
     }
+    if uploading(){
+        return Err(lang.text("Ya se está enviando un plano.","A plan is already being sent.").into());
+    }
     let data=pose.and(clip).map(|b|b.pack_limited(MAX_PLAN)).transpose()?.unwrap_or_default();
     let Pose{min:[x,y,z],turn,mirrored,..}=pose.unwrap_or_else(||Pose::new([0;3],0,false).unwrap());
     let packet=Packet{code,serial,dimension,x,y,z,turn:turn.into(),mirrored,overlay,data};
-    if UPLOAD.lock().unwrap_or_else(|e|e.into_inner()).is_some(){
-        return Err(lang.text("Ya se está enviando un plano.","A plan is already being sent.").into());
-    }
     if packet.data.len()<=CHUNK {return send(host,&packet);}
     let first=fragment(&packet,0);
     send(host,&first)?;
     *UPLOAD.lock().unwrap_or_else(|e|e.into_inner())=Some((packet,CHUNK));
-    let _=host.chat_line(crate::line(lang.text("Enviando el plano por partes. Mantén el mundo abierto.",
-        "Sending the plan in batches. Keep the world open.").into()));
     Ok(())
 }
 fn send(host:&mut dyn ClientHost,p:&Packet)->Result<(),String>{
@@ -220,6 +241,7 @@ fn capture_hanging(host:&mut dyn ServerHost,level:LevelRef,p:PlayerRef,mut packe
     if let Some(token)=down {let _=token.send(host,p,&packet);}
 }
 pub fn reset_upload(){*UPLOAD.lock().unwrap_or_else(|e|e.into_inner())=None;}
+pub fn uploading()->bool {UPLOAD.lock().unwrap_or_else(|e|e.into_inner()).is_some()}
 fn stop_upload(serial:i64) {
     let mut slot=UPLOAD.lock().unwrap_or_else(|e|e.into_inner());
     if slot.as_ref().is_some_and(|(p,_)|p.serial==serial){*slot=None;}
@@ -241,6 +263,9 @@ fn fragment(p:&Packet,at:usize)->Packet {
     data.extend(&p.data[at..(at+CHUNK).min(p.data.len())]);
     Packet{code:FRAGMENT,serial:p.serial,dimension:p.dimension.clone(),x:p.x,y:p.y,z:p.z,
         turn:p.turn,mirrored:p.mirrored,overlay:p.overlay,data}
+}
+fn fragment_offset(p:&Packet)->Option<usize>{
+    Some(u32::from_le_bytes(p.data.get(1..5)?.try_into().ok()?) as usize)
 }
 pub fn pump(host:&mut dyn ClientHost)->Option<i64> {
     let pending=UPLOAD.lock().unwrap_or_else(|e|e.into_inner()).take();
@@ -356,9 +381,16 @@ impl World<BlockState,Compound> for Level<'_> {
         cargo_loss(c,&actual,omitted)
     }
     fn set(&mut self,p:Pos,state:BlockState)->bool {
+        self.place(p,state)==Write::Applied
+    }
+    fn place(&mut self,p:Pos,state:BlockState)->Write {
         let flags=BlockUpdateFlags::CLIENTS | BlockUpdateFlags::KNOWN_SHAPE
             | BlockUpdateFlags::SKIP_ON_PLACE | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS;
-        matches!(self.level.set_block(self.host,p,state,flags),Ok(true))
+        match self.level.set_block(self.host,p,state,flags) {
+            Ok(true)=>Write::Applied,
+            Ok(false)|Err(mod_api::LevelWriteError::InvalidState(_))=>Write::Refused,
+            Err(_)=>Write::Failed,
+        }
     }
     fn spawn(&mut self,a:&Actor)->Option<u128>{
         let id=self.host.summon(self.dimension,&a.kind,a.pos,spawn_data(a))?;
@@ -582,6 +614,30 @@ fn problem(err:Failure)->&'static str {
         Failure::Cancelled=>"Colocación cancelada. Se restauraron los cambios.",
     }
 }
+#[derive(Default)]
+struct Exclusions { rejected:usize, omitted:usize, example:Option<String> }
+
+fn compatible_cells<S:Copy>(clip:&Blueprint,pose:Pose,states:&[Option<(S,bool)>],
+                            blocks:&mut Vec<(Pos,S)>)->Result<Exclusions,String> {
+    if states.len()!=clip.palette.len(){return Err("Paleta de bloques incompleta.".into());}
+    blocks.try_reserve_exact(clip.count).map_err(|_|"Sin memoria para la construcción.")?;
+    let mut counts=Exclusions::default();
+    for (pos,m) in clip.cells(pose) {
+        if let Some((state,emptied))=states[m] {
+            blocks.push((pos,state));
+            counts.omitted+=usize::from(emptied);
+        }else{
+            counts.rejected+=1;
+            counts.example.get_or_insert_with(||
+                clip.palette[m].split('[').next().unwrap_or_default().chars().take(64).collect());
+        }
+    }
+    for (&i,data) in &clip.cargo {
+        if states[usize::from(clip.data[i])-1].is_none(){counts.omitted+=data.units();}
+    }
+    Ok(counts)
+}
+
 fn start(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:Packet)->Result<(),String> {
     let level=validate(host,p,&packet.dimension)?;
     if s.job.is_some() || s.retry.is_some(){return Err("Hay una edición en curso. Espera a que termine.".into());}
@@ -591,6 +647,7 @@ fn start(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:Packet)->Res
     let mut actors=Vec::new();
     let mut blocks=Vec::new();
     let mut cargo=Default::default();
+    let mut excluded=Exclusions::default();
     if matches!(op,Operation::Check|Operation::Place) {
         if packet.data.is_empty() {
             let states=pose.names().map(|name|host.block_state_id(name));
@@ -599,19 +656,21 @@ fn start(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:Packet)->Res
             let clip=Blueprint::unpack(&packet.data)?;
             pose=pose.with_span(clip.span);
             packet.data=vec![];
-            let states=clipboard::resolve(host,&clip,pose)?;
-            blocks.try_reserve_exact(clip.count).map_err(|_|"Sin memoria para la construcción.")?;
+            let states=clipboard::resolve(host,&clip,pose);
+            excluded=compatible_cells(&clip,pose,&states,&mut blocks)?;
             cargo=clip.contents(pose);
-            blocks.extend(clip.cells(pose).map(|(pos,m)|(pos,states[m])));
             for a in &clip.actors {actors.push(a.transform(pose.with_span(clip.span))?);}
         }
     }else if !packet.data.is_empty(){return Err("Petición de historial no válida.".into());}
     let mut task=Task::new(&s.history,op,level,blocks,actors).map_err(problem)?;
+    task.rejected=excluded.rejected;
+    task.omitted=excluded.omitted;
     task.cargo=cargo;
     task.overlay=packet.overlay && matches!(op,Operation::Place|Operation::Check);
-    s.job=Some(Job{player:p,task,packet,paused:false,pose,retired:vec![],sequence:0,cancelling:false,progress_failed:false});
+    s.job=Some(Job{player:p,task,packet,paused:false,pose,retired:vec![],sequence:0,cancelling:false,
+        progress_failed:false,incompatible:excluded.example});
     advance(s,host);
-    if s.job.is_some(){
+    if op!=Operation::Place && s.job.is_some(){
         let lang=server_language(host);
         let _=p.tell(host,crate::line(lang.text("Edición en curso. Espera el resultado antes de salir.",
             "Edit in progress. Wait for the result before leaving.").into()));
@@ -623,15 +682,21 @@ fn notify(host:&mut dyn ServerHost,p:PlayerRef,packet:&Packet)->Result<(),mod_ap
     down.ok_or_else(||mod_api::PayloadSendError::StaleToken(PayloadId("finterlab:arch".into())))?
         .send(host,p,packet).map(drop)
 }
+fn retry_budget(error:&mod_api::PayloadSendError,remaining:u8)->Option<u8>{
+    match error {
+        mod_api::PayloadSendError::Backpressure=>remaining.checked_sub(1),
+        _=>None,
+    }
+}
 fn flush(s:&mut Session,host:&mut dyn ServerHost)->bool {
-    let Some((p,packet))=s.retry.take() else{return true;};
+    let Some((p,packet,remaining))=s.retry.take() else{return true;};
     match notify(host,p,&packet) {
         Ok(())=>true,
-        Err(mod_api::PayloadSendError::Backpressure)=>{
-            s.retry=Some((p,packet));
-            false
-        }
-        Err(_)=>{
+        Err(error)=>{
+            if let Some(next)=retry_budget(&error,remaining) {
+                s.retry=Some((p,packet,next));
+                return false;
+            }
             // Do not keep writing blind or indefinitely retry a stale token.
             // Restore confirmed blocks using the normal bounded transaction.
             if packet.code==PROGRESS && let Some(job)=s.job.as_mut(){
@@ -654,7 +719,7 @@ fn send_progress(s:&mut Session,host:&mut dyn ServerHost){
     job.sequence+=1;
     response.data=counts.encode(job.sequence,&job.retired);
     job.retired.clear();
-    s.retry=Some((job.player,response));
+    s.retry=Some((job.player,response,MAX_RETRIES));
     flush(s,host);
 }
 
@@ -662,7 +727,7 @@ fn cancel_job(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:&Packet
     let lang=server_language(host);
     if s.partial.as_ref().is_some_and(|(part,_)|part.code==PLACE && part.matches(packet)){
         s.partial=None;
-        s.retry=Some((p,packet.reply(OBSTACLE)));
+        s.retry=Some((p,packet.reply(OBSTACLE),MAX_RETRIES));
         flush(s,host);
         let _=p.tell(host,crate::line(lang.text("Transferencia cancelada.","Transfer cancelled.").into()));
         return;
@@ -670,7 +735,7 @@ fn cancel_job(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:&Packet
     if let Some(job)=s.job.as_mut().filter(|j|j.packet.matches(packet)) {
         if job.task.cancel(){
             job.cancelling=true;
-            if s.retry.as_ref().is_some_and(|(_,packet)|packet.code==PROGRESS) {
+            if s.retry.as_ref().is_some_and(|(_,packet,_)|packet.code==PROGRESS) {
                 // The rejected batch never reached the wire. Its sequence can
                 // be reused to announce rollback instead of delaying cancel.
                 s.retry=None;
@@ -719,20 +784,27 @@ fn advance(s:&mut Session,host:&mut dyn ServerHost) {
         send_progress(s,host);
         return;
     }
-    let Job{task,mut packet,..}=s.job.take().unwrap();
+    let Job{task,mut packet,incompatible,..}=s.job.take().unwrap();
     let lang=server_language(host);
     let show=matches!(task.op,Operation::Check|Operation::Place);
     let message=match result {
         Ok(Some(Outcome{count,skipped}))=>{
             let verb=match task.op {
                 Operation::Place=>lang.text("Plano colocado · Ctrl+Z para deshacer","Plan placed · Ctrl+Z to undo"),
-                Operation::Check=>lang.text("Zona lista · Enter para colocar","Area ready · Enter to place"),
+                Operation::Check=>lang.text("Zona comprobada","Area checked"),
                 Operation::Undo=>lang.text("Deshecho · Ctrl+Y para rehacer","Undone · Ctrl+Y to redo"),
                 Operation::Redo=>lang.text("Rehecho · Ctrl+Z para deshacer","Redone · Ctrl+Z to undo"),
             };
             packet.code=if task.op==Operation::Place {PLACED}else{READY};
             let verb=if task.op==Operation::Place && count==0 && task.actor_count==0 {lang.text("Nada que colocar","Nothing to place")}else{verb};
-            let mut msg=format!("{verb} · {count} {} · {} {}",lang.text("bloques","blocks"),skipped-task.outside,lang.text("sin cambios","unchanged"));
+            let mut msg=if show {
+                let unit=if task.op==Operation::Place {lang.text("colocados","placed")}else{lang.text("previstos","planned")};
+                format!("{verb} · {count} {unit} · {skipped} {} · {} {}",lang.text("omitidos","skipped"),
+                    task.rejected,lang.text("rechazados","rejected"))
+            }else{
+                format!("{verb} · {count} {} · {skipped} {}",lang.text("bloques","blocks"),lang.text("sin cambios","unchanged"))
+            };
+            if let Some(name)=incompatible {msg.push_str(&format!(" ({name})"));}
             if task.outside>0 {msg.push_str(&format!(" · {} {}",task.outside,lang.text("fuera de altura, omitidos","outside build height, skipped")));}
             if task.overlay {
                 msg.push_str(&format!(" · {} · {} {} · {} {}",lang.text("Superponer","Overlay"),task.replaced,
@@ -760,7 +832,7 @@ fn advance(s:&mut Session,host:&mut dyn ServerHost) {
     };
     let _=p.tell(host,crate::line(message));
     if show {
-        s.retry=Some((p,packet));
+        s.retry=Some((p,packet,MAX_RETRIES));
         flush(s,host);
     }
 }
@@ -788,6 +860,9 @@ fn receive(packet:Packet,cx:&mut dyn IPayloadContext)->Result<(),String>{
                     true
                 }else{false}
             }else{false};
+            if !aborted && packet.code==FRAGMENT && fragment_offset(&packet).is_some_and(|at|at>0) {
+                return Ok(());
+            }
             if aborted || matches!(packet.code,PLACE|FRAGMENT) {let _=notify(host,p,&packet.reply(OBSTACLE));}
             else if packet.code==CANCEL {let _=notify(host,p,&packet.reply(CANCEL_DENIED));}
             let msg=server_language(host).diagnostic(e.into());
@@ -797,14 +872,14 @@ fn receive(packet:Packet,cx:&mut dyn IPayloadContext)->Result<(),String>{
     if packet.code==HANGING {capture_hanging(host,level,p,packet);return Ok(());}
     let owner=p.uuid();
     let mut s=SESSION.lock().unwrap_or_else(|e|e.into_inner()).take()
-        .filter(|s|s.owner==owner).unwrap_or_else(||Session{owner,history:Journal::default(),job:None,partial:None,retry:None});
+        .filter(|s|s.owner==owner).unwrap_or_else(||Session::new(owner));
     let failure=matches!(packet.code,PLACE|FRAGMENT).then(||packet.reply(OBSTACLE));
     if packet.code==CANCEL {
         cancel_job(&mut s,host,p,&packet);
-    } else if let Err(e)=start(&mut s,host,p,packet){
+    } else if s.admit(&packet) && let Err(e)=start(&mut s,host,p,packet){
         if let Some(reply)=failure {
             if s.retry.is_none() {
-                s.retry=Some((p,reply));
+                s.retry=Some((p,reply,MAX_RETRIES));
                 flush(&mut s,host);
             }else{let _=notify(host,p,&reply);}
         }
@@ -840,6 +915,119 @@ mod tests {
     fn deliver(state:&mut State,packet:&Packet){
         let wire=mod_api::encode_payload(packet,1024*1024).unwrap();
         apply_reply(state,&mod_api::decode_payload::<Packet>(&wire).unwrap());
+    }
+    #[test]
+    fn structure_fix_one_request_per_serial_including_late_fragments(){
+        let mut s=Session::new(1);
+        let mut p=Packet{code:PLACE,serial:13,dimension:"minecraft:overworld".into(),
+            x:0,y:0,z:0,turn:0,mirrored:false,overlay:false,data:vec![1;CHUNK+2]};
+        let first=fragment(&p,0);
+        assert!(s.admit(&first));
+        assert!(assemble(&mut s.partial,first).unwrap().is_none());
+        assert!(!s.admit(&fragment(&p,0)));
+        let last=fragment(&p,CHUNK);
+        assert!(s.admit(&last));
+        assert_eq!(assemble(&mut s.partial,last).unwrap().unwrap().data,p.data);
+        assert!(!s.admit(&fragment(&p,CHUNK)));
+        assert!(!s.admit(&p));
+        p.serial+=1;
+        assert!(s.admit(&p));
+        assert!(!s.admit(&p));
+        p.serial-=1;
+        assert!(!s.admit(&p));
+    }
+
+    #[test]
+    fn structure_fix_busy_channel_and_missing_confirmation_are_bounded(){
+        use mod_api::PayloadSendError;
+        let mut budget=MAX_RETRIES;
+        for _ in 0..MAX_RETRIES {
+            budget=retry_budget(&PayloadSendError::Backpressure,budget).unwrap();
+        }
+        assert!(retry_budget(&PayloadSendError::Backpressure,budget).is_none());
+        assert!(retry_budget(&PayloadSendError::StaleToken(PayloadId("finterlab:arch".into())),MAX_RETRIES).is_none());
+        let (mut state,req)=placing([1;3]);
+        let wait=|state:&mut State,n|for _ in 0..n {assert!(!state.build.as_mut().unwrap().expired())};
+        wait(&mut state,599);
+        let mut reply=req.reply(PROGRESS);
+        reply.data=Counts{stage:Stage::Paused,done:0,total:1}.encode(1,&[]);
+        deliver(&mut state,&reply);
+        wait(&mut state,650);
+        reply.data=Counts{stage:Stage::Write,done:0,total:1}.encode(2,&[]);
+        deliver(&mut state,&reply);
+        wait(&mut state,599);
+        deliver(&mut state,&reply); // duplicates cannot extend the deadline
+        assert!(state.build.as_mut().unwrap().expired());
+        state.clear();
+        deliver(&mut state,&req.reply(PLACED));
+        assert!(state.build.is_none() && state.scene.is_none() && state.clip.is_some());
+    }
+
+    #[test]
+    fn structure_fix_mixed_universal_plan_tracks_only_confirmed_writes(){
+        use crate::placement::Result as EditResult;
+        struct WorldWithRefusal { map:Blocks, refuse:Pos, attempts:usize }
+        impl World<u8> for WorldWithRefusal {
+            fn read(&self,p:Pos)->Option<u8>{self.map.read(p)}
+            fn air(&self,id:u8)->bool{id==0}
+            fn set(&mut self,p:Pos,s:u8)->bool{self.map.set(p,s)}
+            fn place(&mut self,p:Pos,s:u8)->Write {
+                if p==self.refuse {self.attempts+=1;return Write::Refused;}
+                self.map.place(p,s)
+            }
+        }
+        let clip=crate::format::decode(include_bytes!("../../ci/plan/FinterLab-Test.schem"),false).unwrap();
+        let pose=Pose::new([0;3],0,false).unwrap().with_span(clip.span);
+        // Simulate a server missing the stone entry, then a separate runtime
+        // refusal. No changes to the plan or its source indices.
+        let states:Vec<_>=clip.palette.iter().map(|s|(s!="minecraft:stone").then_some((1u8,false))).collect();
+        let mut cells=vec![];
+        let excluded=compatible_cells(&clip,pose,&states,&mut cells).unwrap();
+        assert_eq!((cells.len(),excluded.rejected),(15,1));
+        assert_eq!(excluded.example.as_deref(),Some("minecraft:stone"));
+        let missing=clip.cells(pose).find(|&(_,i)|states[i].is_none()).unwrap().0;
+        let (same,refuse,edited)=(cells[0].0,cells[2].0,cells[4].0);
+        let mut w=WorldWithRefusal{map:Blocks{span:clip.span,cells:vec![0;clip.data.len()]},refuse,attempts:0};
+        w.set(same,1);
+        w.set(missing,7);
+        let mut h:History<u8,u8>=History::default();
+        let mut task=Task::new(&h,Operation::Place,0,cells,vec![]).unwrap();
+        task.rejected=excluded.rejected;
+        let bounds=Bounds{player:[[-2.;3],[-1.;3]],border:[-64.,-64.,64.,64.],height:[0,300]};
+        let run=|t:&mut Task<u8,u8,()>,h:&mut History<u8,u8>,w:&mut WorldWithRefusal|->EditResult<Outcome>{
+            for _ in 0..40 {
+                if let Some(result)=t.step(h,w,bounds,5)? {return Ok(result);}
+                let (_,done,total)=t.progress();
+                assert!(done<=total);
+            }
+            panic!("edit never finished")
+        };
+        let result=run(&mut task,&mut h,&mut w).unwrap();
+        assert_eq!((result.count,result.skipped,task.rejected,w.attempts),(13,1,2,1));
+        w.set(edited,4);
+        for (op,value) in [(Operation::Undo,0),(Operation::Redo,1)] {
+            let mut t=Task::new(&h,op,0,vec![],vec![]).unwrap();
+            assert_eq!(run(&mut t,&mut h,&mut w).unwrap().count,12);
+            for (pos,_) in clip.cells(pose) {
+                let expected=if pos==edited {4}else if pos==same {1}else if pos==refuse {0}
+                    else if pos==missing {7}else{value};
+                assert_eq!(w.read(pos),Some(expected));
+            }
+        }
+        assert_eq!(w.attempts,1);
+        // The rejected cell must never be revisited by cancellation, even
+        // when another player edit there matches the intended block.
+        let mut h:History<u8,u8>=History::default();
+        let mut task=Task::new(&h,Operation::Place,0,
+            vec![(refuse,1),(edited,1),(same,2)],vec![]).unwrap();
+        task.overlay=true;
+        assert_eq!(task.step(&mut h,&mut w,bounds,11),Ok(None));
+        assert_eq!((task.rejected,task.progress()),(1,(crate::placement::Phase::Write,1,2)));
+        w.set(refuse,1);
+        assert!(task.cancel());
+        assert_eq!(run(&mut task,&mut h,&mut w),Err(Failure::Cancelled));
+        assert_eq!((w.read(refuse),w.read(edited),w.read(same)),(Some(1),Some(4),Some(1)));
+        assert!(matches!(Task::new(&h,Operation::Undo,0,vec![],vec![]),Err(Failure::NoHistory)));
     }
     #[test]
     fn creative_steps_through_typed_progress_to_completion_or_cancellation(){

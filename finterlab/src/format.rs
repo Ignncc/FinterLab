@@ -32,6 +32,7 @@ pub fn default_kind(state:&str)->Option<&'static str> {
         "chest"=>"minecraft:chest",
         "trapped_chest"=>"minecraft:chest",
         "barrel"=>"minecraft:barrel",
+        "chiseled_bookshelf" if !state.contains("_occupied=true")=>"minecraft:chiseled_bookshelf",
         "furnace"=>"minecraft:furnace",
         "blast_furnace"=>"minecraft:blast_furnace",
         "smoker"=>"minecraft:smoker",
@@ -1391,6 +1392,17 @@ mod tests {
         tag(&mut v,9,"PendingFluidTicks");v.extend([0;5]);
         v.extend([0,0,0]);
         v
+    }
+
+    #[test]
+    fn structure_fix_bookshelf_is_an_empty_oriented_block_not_a_generic_inventory() {
+        let empty="minecraft:chiseled_bookshelf[facing=west,slot_0_occupied=false,slot_5_occupied=false]";
+        assert_eq!(default_kind(empty),Some("minecraft:chiseled_bookshelf"));
+        assert_eq!(default_kind("minecraft:chiseled_bookshelf[slot_5_occupied=true]"),None);
+        assert_eq!(crate::blueprint::slots(empty),0);
+        assert_eq!(default_kind("other:chiseled_bookshelf"),None);
+        assert_eq!(default_kind("minecraft:command_block"),None);
+        assert_eq!(default_kind("minecraft:lectern[has_book=true]"),None);
     }
 
     #[test]

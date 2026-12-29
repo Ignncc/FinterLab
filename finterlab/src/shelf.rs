@@ -812,6 +812,7 @@ mod tests {
         p.queue(Click::Undo);assert!(p.pending.is_none());
         assert!(p.key("key.keyboard.escape"));assert!(!p.confirm);
         p.queue(Click::Place);p.queue(Click::Confirm);
+        p.queue(Click::Confirm);p.queue(Click::Place);
         assert_eq!(p.pending,Some(Click::Confirm));
     }
 }

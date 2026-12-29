@@ -1,5 +1,15 @@
 # Renderizado de planos en FinterLab
 
+## Colocación en creativo en beta.5.1
+
+El contador de `Partial preview` indica el tamaño del plano importado. La vista puede agotar las instancias o las líneas compartidas. La comprobación de la pose admite las celdas fuera de la muestra cuando todas están contabilizadas. Las secciones pendientes y los errores de dibujo siguen impidiendo el inicio. La transferencia se construye con `Blueprint`, independientemente de los lotes visibles.
+
+El modelo `minecraft:block/chiseled_bookshelf_inventory` muestra el frente vacío en una instancia, con el giro de `facing`. Las ranuras ocupadas se marcan como aproximación. Si el modelo no se resuelve, se intenta `bookshelf`, después `oak_planks` y finalmente el modelo de reserva. Cuando falta el color de mapa, la reserva genérica es gris y la vegetación con modelo recibe un verde de referencia. Las texturas que falten dentro de un modelo ya resuelto dependen del paquete activo.
+
+El servidor valida cada entrada y excluye las incompatibles antes del recorrido. El estado canónico de la estantería se resuelve vacío con `block_state_id`, se compara con `block_state_string` y se aplica el giro. `LevelRef::set_block` puede devolver `Ok(false)` o `LevelWriteError::InvalidState`: solo se continúa en una colocación nueva si se relee el estado anterior. El índice de intentos avanza independientemente del número de escrituras confirmadas. Se compacta el historial en el mismo vector, sin retener rechazos.
+
+El canal v9 descarta números de solicitud anteriores o repetidos y comprueba la continuidad de cada fragmento. Solo se conserva una respuesta que Horizon no pudo encolar, hasta 100 reintentos por `Backpressure`. Si se pierde el canal de progreso se intenta cancelar mientras sea reversible. Tras el envío, 600 ciclos de cliente sin confirmación ni avance cierran la vista y conservan la copia. Una pausa explícita por permisos espera el regreso del propietario. No se reenvía la edición.
+
 ## Reutilización del holograma en beta.5
 
 La guía transparente reconstruía los lotes en cada vista porque las transiciones `Unknown` ↔ `Missing` cambian la opacidad sin alterar la geometría. Ahora `Guide::walk` incrementa `View::tint_revision` en esas transiciones. La clave del lote transparente incluye esa revisión. La vista sólida mantiene su opacidad. Los cambios de visibilidad o conflicto siguen pasando por `Prepared::patch`. Solo se reutilizan lotes completos y se vuelven a enviar en cada vista.

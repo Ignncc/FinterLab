@@ -3,16 +3,11 @@ use std::collections::HashMap;
 use mod_api::{BlockState,ClientHost,ConfigPath,Host,HostBlockStates,StructureMirror,StructureRotation};
 use crate::{blueprint::{self,Blueprint},format,scene::{Pos,Pose}};
 
-fn allowed(host:&dyn Host,state:BlockState,from_plan:bool)->Result<(),String> {
+fn allow_capture(host:&dyn Host,state:BlockState)->Result<(),String> {
     let facts=host.block_states();
     if facts.is_air(state)!=Some(false) {return Err("Estado desconocido o vacío.".into());}
     match facts.has_block_entity(state) {
         Some(false)=>Ok(()),
-        Some(true) if from_plan=>{
-            let name=host.block_state_string(state).ok_or("No se pudo leer el estado.")?;
-            if format::default_kind(&name).is_some(){Ok(())}
-            else {Err(format!("Bloque con datos no admitidos · {}",name.split('[').next().unwrap_or(&name)))}
-        }
         // Client-side copies cannot establish that a server inventory is empty.
         Some(true)=>Err("La copia desde el mundo no incluye contenedores. Usa un plano sin objetos.".into()),
         None=>Err("El juego no reconoce el estado de este bloque.".into()),
@@ -88,7 +83,7 @@ impl Capture {
                 std::collections::hash_map::Entry::Vacant(e)=>{
                     let name=host.block_state_string(state).ok_or("Estado desconocido.")?;
                     let index=if blueprint::air(&name){0}else{
-                        allowed(host,state,false)?;
+                        allow_capture(host,state)?;
                         palette.push(name);
                         u16::try_from(palette.len()).map_err(|_|"Demasiados materiales diferentes.")?
                     };
@@ -147,44 +142,70 @@ fn tilted(name:&str,p:Pose)->Result<String,String> {
     Ok(format!("{block}[{}]",pairs.join(",")))
 }
 
-// The server uses this stricter resolver before any edits.
-pub fn resolve(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Vec<BlockState>,String> {
-    resolve_impl(host,clip,p,true)
+// The six occupancy bits describe actual books. Our portable format never
+// imports this inventory, so only place the corresponding empty shelf.
+fn empty_bookshelf(name:&str)->Option<String>{
+    (name.starts_with("minecraft:chiseled_bookshelf[") && name.contains("_occupied=true"))
+        .then(||name.replace("_occupied=true","_occupied=false"))
+}
+
+// Resolve once per palette entry. None excludes that entry, never substitutes
+// air. Keep the original palette and indices intact for preview and export.
+pub fn resolve(host:&dyn Host,clip:&Blueprint,p:Pose)->Vec<Option<(BlockState,bool)>> {
+    let facts=host.block_states();
+    clip.palette.iter().map(|name|{
+        let mut state=host.block_state_id(name)?;
+        if facts.is_air(state)? {return None;}
+        let mut emptied=false;
+        if facts.has_block_entity(state)? {
+            let canonical=host.block_state_string(state)?;
+            if let Some(empty)=empty_bookshelf(&canonical) {
+                let safe=host.block_state_id(&empty)?;
+                if safe.block()!=state.block() || host.block_state_string(safe)?!=empty {return None;}
+                state=safe;
+                emptied=true;
+            }else{format::default_kind(&canonical)?;}
+        }
+        let target=transform(host,state,p).ok()?;
+        if target!=state {
+            if target.block()!=state.block() || facts.is_air(target)? {return None;}
+            if facts.has_block_entity(target)? {format::default_kind(&host.block_state_string(target)?)?;}
+        }
+        Some((target,emptied))
+    }).collect()
 }
 
 // Registered states can be inspected and exported even if their block
 // entity type is not on the creative placement allow-list.
 pub fn resolve_preview(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Vec<BlockState>,String> {
-    resolve_impl(host,clip,p,false)
-}
-fn resolve_impl(host:&dyn Host,clip:&Blueprint,p:Pose,creative:bool)->Result<Vec<BlockState>,String> {
     let facts=host.block_states();
     clip.palette.iter().map(|name|{
-        let mut state=host.block_state_id(name).ok_or_else(||format!("Bloque ausente o incompatible · {name}"))?;
-        if creative {allowed(host,state,true)?;}
-        else if facts.is_air(state)!=Some(false){return Err(format!("Estado desconocido o vacío · {name}"));}
-        if p.turn>=4 {
-            let canonical=host.block_state_string(state).ok_or("No se pudo leer el estado.")?;
-            let target=tilted(&canonical,p)?;
-            state=host.block_state_id(&target).ok_or("Este bloque no admite ese eje.")?;
-        } else {
-            if p.mirrored {
-                state=facts.mirrored(state,p.min,StructureMirror::FrontBack).ok_or("No se pudo reflejar el bloque.")?;
-            }
-            let rot=match p.turn {
-                1=>Some(StructureRotation::Clockwise90),
-                2=>Some(StructureRotation::Clockwise180),
-                3=>Some(StructureRotation::Counterclockwise90),
-                _=>None,
-            };
-            if let Some(rot)=rot {state=facts.rotated(state,p.min,rot).ok_or("No se pudo girar el bloque.")?;}
-        }
-        if p.turn!=0 || p.mirrored {
-            if creative {allowed(host,state,true)?;}
-            else if facts.is_air(state)!=Some(false){return Err(format!("Estado girado desconocido · {name}"));}
-        }
-        Ok(state)
+        let state=host.block_state_id(name).ok_or_else(||format!("Bloque ausente o incompatible · {name}"))?;
+        if facts.is_air(state)!=Some(false){return Err(format!("Estado desconocido o vacío · {name}"));}
+        let target=transform(host,state,p)?;
+        if target!=state && facts.is_air(target)!=Some(false){return Err(format!("Estado girado desconocido · {name}"));}
+        Ok(target)
     }).collect()
+}
+fn transform(host:&dyn Host,mut state:BlockState,p:Pose)->Result<BlockState,String> {
+    let facts=host.block_states();
+    if p.turn>=4 {
+        let canonical=host.block_state_string(state).ok_or("No se pudo leer el estado.")?;
+        let target=tilted(&canonical,p)?;
+        state=host.block_state_id(&target).ok_or("Este bloque no admite ese eje.")?;
+    } else {
+        if p.mirrored {
+            state=facts.mirrored(state,p.min,StructureMirror::FrontBack).ok_or("No se pudo reflejar el bloque.")?;
+        }
+        let rot=match p.turn {
+            1=>Some(StructureRotation::Clockwise90),
+            2=>Some(StructureRotation::Clockwise180),
+            3=>Some(StructureRotation::Counterclockwise90),
+            _=>None,
+        };
+        if let Some(rot)=rot {state=facts.rotated(state,p.min,rot).ok_or("No se pudo girar el bloque.")?;}
+    }
+    Ok(state)
 }
 
 pub fn oriented(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Blueprint,String> {
@@ -317,6 +338,15 @@ mod tests {
         data.push(0);
         c.receive(9,&data);
         assert_eq!((c.actors.len(),c.omitted),(1,4));
+    }
+    #[test]
+    fn structure_fix_clear_only_bookshelf_occupancy(){
+        let full="minecraft:chiseled_bookshelf[facing=east,slot_0_occupied=true,slot_1_occupied=false,slot_5_occupied=true]";
+        let safe=empty_bookshelf(full).unwrap();
+        assert_eq!(safe,"minecraft:chiseled_bookshelf[facing=east,slot_0_occupied=false,slot_1_occupied=false,slot_5_occupied=false]");
+        assert!(format::default_kind(&safe).is_some());
+        assert_eq!(empty_bookshelf(&safe),None);
+        assert_eq!(empty_bookshelf("other:chiseled_bookshelf[slot_0_occupied=true]"),None);
     }
     #[test]
     fn tilt_preserves_logs_and_refuses_unrepresentable_states() {

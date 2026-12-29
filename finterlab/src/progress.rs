@@ -62,6 +62,7 @@ pub struct Build {
     pub label:Arc<str>,
     pub counts:Counts,
     sequence:u32,
+    silent_ticks:u16,
     pub cancel_sent:bool,
 }
 impl Build {
@@ -72,7 +73,14 @@ impl Build {
         bits.resize(words,0);
         let counts=Counts{stage:Stage::Sending,done:0,total};
         Ok(Self{hidden:Arc::new(bits),changed:vec![],label:counts.label(lang).into(),counts,
-            sequence:0,cancel_sent:false})
+            sequence:0,silent_ticks:0,cancel_sent:false})
+    }
+    // Count only silence after upload. Permission pauses require the owner
+    // to return and have no fixed duration.
+    pub fn expired(&mut self)->bool {
+        if self.counts.stage==Stage::Paused && !self.cancel_sent {return false;}
+        self.silent_ticks=self.silent_ticks.saturating_add(1);
+        self.silent_ticks>=600
     }
     pub fn receive(&mut self,data:&[u8],clip:&Blueprint,lang:Language)->bool {
         let Some((&code,body))=data.split_first() else{return false;};
@@ -89,6 +97,7 @@ impl Build {
         if self.hidden.len()!=clip.data.len().div_ceil(64) ||
             indices.iter().any(|b|clip.data.get(u32::from_le_bytes(*b) as usize).is_none_or(|&v|v==0)){return false;}
         self.sequence=seq;
+        self.silent_ticks=0;
         self.changed.clear();
         let hidden=Arc::make_mut(&mut self.hidden);
         for &bytes in indices {

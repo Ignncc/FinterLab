@@ -28,6 +28,11 @@ pub struct Outcome {
 
 pub type Result<T> = std::result::Result<T,Failure>;
 
+// Only an explicit, non-mutating refusal may be excluded. A stale level,
+// failed readback or ambiguous write still requires rollback.
+#[derive(Clone,Copy,PartialEq,Eq)]
+pub enum Write { Applied, Refused, Failed }
+
 /// The runtime boundary must refuse unknown chunks and out-of-range positions.
 pub trait World<S,M=()> {
     // Snapshots are server-only. Stored only for the sparse subset of
@@ -39,6 +44,9 @@ pub trait World<S,M=()> {
     fn restore(&mut self,_:Pos,_:&M)->bool {false}
     fn read(&self, pos:Pos) -> Option<S>;
     fn set(&mut self, pos:Pos, state:S) -> bool;
+    fn place(&mut self,pos:Pos,state:S)->Write {
+        if self.set(pos,state) {Write::Applied} else {Write::Failed}
+    }
     fn air(&self, state:S) -> bool;
     fn spawn(&mut self,_:&Actor)->Option<u128>{None}
     fn remove(&mut self,_:u128)->bool{false}
@@ -99,9 +107,12 @@ pub struct Task<S,L,M> {
     pub op:Operation,
     pub level:L,
     blocks:Vec<(Pos,S)>,
+    scan_total:usize,
     actors:Vec<Instance>,
     phase:Phase,
     cursor:usize,
+    attempted:usize,
+    pub rejected:usize,
     changes:Vec<Change<S>>,
     applied:Vec<Instance>,
     metadata:Snapshots<M>,
@@ -121,22 +132,25 @@ pub struct Task<S,L,M> {
 }
 impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
     pub fn new(history:&History<S,L,M>,op:Operation,level:L,blocks:Vec<(Pos,S)>,actors:Vec<Actor>)->Result<Self> {
+        let mut scan_total=blocks.len();
         let actors=if matches!(op,Operation::Undo|Operation::Redo){
             let e=history.source(op)?;
             if e.level!=level{return Err(Failure::WrongLevel);}
+            scan_total=e.changes.len();
             e.actors.clone()
         }else{actors.into_iter().map(|spec|Instance{spec,uuid:None,clipped:false}).collect()};
-        Ok(Self{op,level,blocks,actors,phase:Phase::Scan,cursor:0,changes:vec![],applied:vec![],metadata:Snapshots::new(),
+        Ok(Self{op,level,blocks,scan_total,actors,phase:Phase::Scan,cursor:0,changes:vec![],applied:vec![],metadata:Snapshots::new(),
             previous:Snapshots::new(),overlay:false,replaced:0,protected:0,outside:0,cargo:Snapshots::new(),
-            omitted:0,loaded:0,failed:None,partial:false,actor_count:0,actor_skipped:0,skipped:0})
+            attempted:0,rejected:0,omitted:0,loaded:0,failed:None,partial:false,actor_count:0,actor_skipped:0,skipped:0})
     }
     // A cursor is only reported at a tick boundary, after readback and
     // metadata checks. During scan the denominator is still provisional.
     pub fn progress(&self)->(Phase,usize,usize){
         match self.phase {
-            Phase::Scan=>(self.phase,self.cursor,self.blocks.len()),
+            Phase::Scan=>(self.phase,self.cursor,self.scan_total),
             Phase::Entities=>(self.phase,0,self.changes.len()),
-            Phase::Write|Phase::Rollback=>(self.phase,self.cursor,self.changes.len()),
+            Phase::Write=>(self.phase,self.cursor,self.changes.len()-self.attempted+self.cursor),
+            Phase::Rollback=>(self.phase,self.cursor,self.changes.len()),
             Phase::Spawn=>(self.phase,self.changes.len(),self.changes.len()),
         }
     }
@@ -241,10 +255,12 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                     self.phase=Phase::Write;self.cursor=0;
                 }
                 Phase::Write=>{
-                    while self.cursor<self.changes.len() {
+                    // Compact in order: the prefix up to cursor is the only
+                    // journal used by cancel, rollback and eventual history.
+                    while self.attempted<self.changes.len() {
                         if left==0{return Ok(None);}
                         left=left.saturating_sub(4);
-                        let c=self.changes[self.cursor];
+                        let c=self.changes[self.attempted];
                         // Never roll back an unrelated edit made between ticks.
                         if bounds.check(c.pos,!w.air(c.after)).is_err() || w.read(c.pos)!=Some(c.before)
                             || (!replay && !w.air(c.before) && !matches!(w.protected(c.pos,c.before),Ok(false)))
@@ -252,8 +268,20 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                                 Ok(ref current) if current.as_ref()==h.source(self.op)?.metadata.get(&c.pos))) {
                             self.failed=Some(c.pos);break;
                         }
+                        let result=w.place(c.pos,c.after);
+                        self.attempted+=1;
+                        if result==Write::Refused {
+                            if w.read(c.pos)!=Some(c.before) {self.partial=true;self.failed=Some(c.pos);break;}
+                            if replay {self.failed=Some(c.pos);break;}
+                            self.rejected+=1;
+                            if !w.air(c.before) {self.replaced-=1;}
+                            if let Some(data)=self.cargo.get(&c.pos){self.omitted+=data.units();}
+                            retire(c.pos);
+                            continue;
+                        }
+                        if self.cursor!=self.attempted-1 {self.changes[self.cursor]=c;}
                         self.cursor+=1;
-                        if !w.set(c.pos,c.after) || w.read(c.pos)!=Some(c.after) {
+                        if result!=Write::Applied || w.read(c.pos)!=Some(c.after) {
                             self.failed=Some(c.pos);break;
                         }
                         if replay {
@@ -279,6 +307,7 @@ impl<S:Copy+Eq,L:Copy+Eq,M:PartialEq> Task<S,L,M> {
                         if self.failed.is_some(){break;}
                         if self.op==Operation::Place {retire(c.pos);}
                     }
+                    self.changes.truncate(self.cursor);
                     if self.failed.is_some(){self.phase=Phase::Rollback;continue;}
                     self.phase=Phase::Spawn;self.cursor=0;
                 }

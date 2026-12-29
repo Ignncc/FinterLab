@@ -239,6 +239,17 @@ mod tests {
         assert_eq!(k.outline_label(Language::English).as_deref(),Some("Ctrl+O"));
     }
     #[test]
+    fn structure_fix_space_only_places_when_rebound_and_pressed_once() {
+        let mut k=keys();
+        let space="key.keyboard.space";
+        assert_eq!(k.press(space,KeyAction::Press,0,true),None);
+        k.bindings.as_mut().unwrap().keys[Shortcut::Place as usize]=(space.into(),0);
+        assert_eq!(k.press(space,KeyAction::Press,0,true),Some(Shortcut::Place));
+        assert_eq!(k.press(space,KeyAction::Repeat,0,true),None);
+        k.suspend();
+        assert_eq!(k.press(space,KeyAction::Press,0,true),None);
+    }
+    #[test]
     fn default_shortcuts_only_fire_on_fresh_unmodified_gameplay_presses() {
         let k=keys();
         for (op,_,key) in KEYS.iter().copied().filter(|(op,_,_)|default_mods(*op)==0) {
