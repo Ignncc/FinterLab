@@ -1017,7 +1017,8 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
         else {arrows(scene,lines,quads);}
     }
     // Reserve both foreground pools first; submit the controls last.
-    if display.outlines() && let Some((v,clip))=view {
+    if view.as_ref().is_some_and(|(v,_)|v.error.is_some()){report.incompatible=true;}
+    if display.outlines() && !report.incompatible && let Some((v,clip))=view {
         let (native,extra)=edge_budget(draw.usage(),lines.len(),quads.len(),handles);
         let free=native+if stroke.is_some(){extra}else{0};
         let camera=Camera{eye,min:scene.min,frustum,solid:false};

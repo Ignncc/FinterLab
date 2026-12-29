@@ -65,7 +65,7 @@ impl Language {
             "No se pudieron comprobar las entidades."=>"Could not check entities.",
             "Propiedad de bloque incorrecta."=>"Invalid block property.",
             "Eje desconocido."=>"Unknown axis.",
-            "Giro vertical incompatible. Usa /flab paste y gira en Y."=>"Cannot tilt this block. Use /flab paste and rotate around Y.",
+            "Giro incompatible. Vuelve a girar antes de colocar."=>"Unsupported rotation. Turn again before placing.",
             "Bloque ausente o incompatible"=>"Missing or incompatible block",
             "Estado desconocido o vacío"=>"Unknown or empty block state",
             "Este bloque no admite ese eje."=>"This block does not support that axis.",

@@ -7,6 +7,7 @@ pub type Hover=(Click,Rect,u64);
 pub fn message(p:&Panel,c:Click)->String {
     use Click::*;
     let t=|es,en|p.lang.text(es,en);
+    if matches!(c,Place|Check|Guide) && let Some(e)=&p.pose_error {return e.clone();}
     if p.blocked(c) {return t("Operación en curso. Espera o cancela en Construcción.","Operation in progress. Wait or cancel in Building.").into();}
     let key=match c {
         Capture(k)=>Some(k),Move=>Some(Key::Move),Rings=>Some(Key::Rings),

@@ -214,6 +214,7 @@ pub struct Panel {
     pub overlay:bool,
     pub angle:i32,
     pub notice:Option<(String,bool)>,
+    pub pose_error:Option<String>,
     pub key_warning:Option<Arc<str>>,
     pub targets:Vec<(Rect,Click)>,
     pub hover:Option<crate::tips::Hover>,
@@ -340,6 +341,7 @@ impl Panel {
 
     pub fn blocked(&self,c:Click)->bool {
         use Click::*;
+        if self.pose_error.is_some() && matches!(c,Place|Check|Guide){return true;}
         self.busy && !matches!(c,Tab(_)|Close|Cancel|Preference(_)|StopBuild|RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_)|Outline(_)|DragArea|DragHud)
     }
 
@@ -493,6 +495,8 @@ impl FinterLab {
             });
             let active=state.mode.is_some() && state.mode!=Some(Mode::Selection);
             let pose=if active {state.scene.and_then(|s|s.pose())} else {None};
+            ui.pose_error=pose.and_then(|p|state.preview.as_ref().filter(|v|v.matches(p)))
+                .and_then(|v|v.error.clone()).map(|e|ui.lang.diagnostic(e));
             (state.active().cloned(),state.clip_name.clone(),pose,state.serial,oriented)
         };
         ui.live=p;

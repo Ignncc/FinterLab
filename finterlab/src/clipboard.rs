@@ -124,22 +124,89 @@ impl Capture {
     }
 }
 
-// A tilt can turn a vertical log sideways, but a sideways door has no valid state.
+const DIRECTIONS:[&str;6]=["east","up","south","west","down","north"];
+fn direction(value:&str)->Option<i8>{
+    let i=DIRECTIONS.iter().position(|&s|s==value)?;
+    Some((i%3+1) as i8*if i<3 {1}else{-1})
+}
+fn label(d:i8)->&'static str {DIRECTIONS[d.unsigned_abs() as usize-1+if d<0 {3}else{0}]}
+fn incompatible(name:&str)->String {format!("Giro incompatible. Vuelve a girar antes de colocar. · {name}")}
+
+// Transform signed directions with exactly the same basis as Pose::remap.
+// A trapdoor's two planes are its closed half and its open side (opposite
+// facing). Exchanging them also exchanges open/closed, preserving the hinge.
 fn tilted(name:&str,p:Pose)->Result<String,String> {
-    let Some((block,props))=name.split_once('[') else {return Ok(name.to_owned())};
-    let mut pairs=Vec::new();
-    for pair in props.trim_end_matches(']').split(',') {
-        let (key,value)=pair.split_once('=').ok_or("Propiedad de bloque incorrecta.")?;
-        match key {
-            "axis"=>{
-                let axis=["x","y","z"].iter().position(|&a|a==value).ok_or("Eje desconocido.")?;
-                pairs.push(format!("axis={}",["x","y","z"][p.mapped_axis(axis)]));
-            }
-            "waterlogged"|"persistent"|"distance"|"snowy"|"lit"|"powered"|"level"=>pairs.push(pair.to_string()),
-            _=>return Err(format!("Giro vertical incompatible. Usa /flab paste y gira en Y. · {block}")),
+    let Some((block,_))=name.split_once('[') else {return Ok(name.to_owned())};
+    tilt_properties(name,block,p).ok_or_else(||incompatible(name))
+}
+fn tilt_properties(name:&str,block:&str,p:Pose)->Option<String>{
+    let prop=|k|crate::survival::prop(name,k);
+    let rows=crate::scene::basis(p.turn,p.mirrored);
+    let map=|d:i8|{
+        let i=p.mapped_axis(d.unsigned_abs() as usize-1);
+        (i as i8+1)*rows[i].signum()*d.signum()
+    };
+    let inverted=map(2)==-2;
+    let reverse=inverted!=p.mirrored;
+    let trap=block.ends_with("_trapdoor");
+    let stair=block.ends_with("_stairs");
+    let door=block.ends_with("_door");
+    let sides=block.ends_with("_wall") || block.ends_with("_fence") ||
+        block.ends_with("_pane") || block=="minecraft:iron_bars";
+    let mut facing=prop("facing").and_then(direction).map(map);
+    let mut half=prop("half");
+    let mut open=prop("open");
+    if trap || stair {
+        let mut vertical=map(match half? {"top"=>2,"bottom"=>-2,_=>return None});
+        let mut side=facing? * if trap {-1}else{1};
+        if vertical.abs()!=2 {
+            if side.abs()!=2 {return None;}
+            if trap {
+                if prop("powered")==Some("true"){return None;}
+                open=Some(match open? {"true"=>"false","false"=>"true",_=>return None});
+            }else if prop("shape")!=Some("straight"){return None;}
+            std::mem::swap(&mut vertical,&mut side);
         }
+        half=Some(if vertical>0 {"top"}else{"bottom"});
+        facing=Some(if trap {-side}else{side});
+    }else if door {
+        if !inverted {return None;}
+        half=Some(match half? {"lower"=>"upper","upper"=>"lower",_=>return None});
     }
-    Ok(format!("{block}[{}]",pairs.join(",")))
+    let mut pairs=Vec::new();
+    for pair in name.split_once('[')?.1.strip_suffix(']')?.split(',') {
+        let (key,value)=pair.split_once('=')?;
+        let next=match key {
+            "axis"=>["x","y","z"][p.mapped_axis(["x","y","z"].iter().position(|&a|a==value)?)],
+            "facing" if trap || stair || door || matches!(block,"minecraft:dispenser"|"minecraft:dropper"|
+                "minecraft:piston"|"minecraft:sticky_piston"|"minecraft:observer"|"minecraft:end_rod"|
+                "minecraft:lightning_rod"|"minecraft:barrel")=>label(facing?),
+            "half" if door || trap || stair=>half?,
+            "open" if door || trap || block=="minecraft:barrel"=>open?,
+            "extended" if value=="false"=>value,
+            "type" if block.ends_with("_slab")=>match value {
+                "double"=>value,"bottom" if inverted=>"top","top" if inverted=>"bottom",_=>return None,
+            },
+            "shape" if stair=>match (reverse,value) {
+                (true,"inner_left")=>"inner_right",(true,"inner_right")=>"inner_left",
+                (true,"outer_left")=>"outer_right",(true,"outer_right")=>"outer_left",_=>value,
+            },
+            "hinge" if door && reverse=>if value=="left" {"right"}else{"left"},
+            "hinge" if door=>value,
+            "north"|"east"|"south"|"west" if sides && inverted=>{
+                let world=direction(key)?;
+                let src=rows[world.unsigned_abs() as usize-1]*world.signum();
+                let side=prop(label(src))?;
+                if side=="low" {return None;}
+                side
+            }
+            "up" if inverted && block.ends_with("_wall")=>value,
+            "waterlogged"|"persistent"|"distance"|"snowy"|"lit"|"powered"|"level"=>value,
+            _=>return None,
+        };
+        pairs.push(format!("{key}={next}"));
+    }
+    Some(format!("{block}[{}]",pairs.join(",")))
 }
 
 // The six occupancy bits describe actual books. Our portable format never
@@ -151,10 +218,9 @@ fn empty_bookshelf(name:&str)->Option<String>{
 
 // Resolve once per palette entry. None excludes that entry, never substitutes
 // air. Keep the original palette and indices intact for preview and export.
-pub fn resolve(host:&dyn Host,clip:&Blueprint,p:Pose)->Vec<Option<(BlockState,bool)>> {
+pub fn resolve(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Vec<Option<(BlockState,bool)>>,String> {
     let facts=host.block_states();
-    clip.palette.iter().map(|name|{
-        let mut state=host.block_state_id(name)?;
+    let allowed=|mut state:BlockState|{
         if facts.is_air(state)? {return None;}
         let mut emptied=false;
         if facts.has_block_entity(state)? {
@@ -166,12 +232,15 @@ pub fn resolve(host:&dyn Host,clip:&Blueprint,p:Pose)->Vec<Option<(BlockState,bo
                 emptied=true;
             }else{format::default_kind(&canonical)?;}
         }
-        let target=transform(host,state,p).ok()?;
-        if target!=state {
-            if target.block()!=state.block() || facts.is_air(target)? {return None;}
-            if facts.has_block_entity(target)? {format::default_kind(&host.block_state_string(target)?)?;}
-        }
-        Some((target,emptied))
+        Some((state,emptied))
+    };
+    clip.palette.iter().map(|name|{
+        let Some(original)=host.block_state_id(name) else {
+            return if p.turn!=0 || p.mirrored {Err(incompatible(name))}else{Ok(None)};
+        };
+        // Fail the entire palette before creating a task. Content exclusions
+        // still follow the independent block-entity allow-list.
+        transform(host,original,p).map(allowed)
     }).collect()
 }
 
@@ -189,13 +258,16 @@ pub fn resolve_preview(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Vec<BlockS
 }
 fn transform(host:&dyn Host,mut state:BlockState,p:Pose)->Result<BlockState,String> {
     let facts=host.block_states();
+    let original=state;
+    let invalid=||incompatible(&host.block_state_string(original).unwrap_or_default());
     if p.turn>=4 {
         let canonical=host.block_state_string(state).ok_or("No se pudo leer el estado.")?;
         let target=tilted(&canonical,p)?;
-        state=host.block_state_id(&target).ok_or("Este bloque no admite ese eje.")?;
+        state=host.block_state_id(&target).ok_or_else(invalid)?;
+        if host.block_state_string(state).as_deref()!=Some(&target){return Err(invalid());}
     } else {
         if p.mirrored {
-            state=facts.mirrored(state,p.min,StructureMirror::FrontBack).ok_or("No se pudo reflejar el bloque.")?;
+            state=facts.mirrored(state,p.min,StructureMirror::FrontBack).ok_or_else(invalid)?;
         }
         let rot=match p.turn {
             1=>Some(StructureRotation::Clockwise90),
@@ -203,8 +275,9 @@ fn transform(host:&dyn Host,mut state:BlockState,p:Pose)->Result<BlockState,Stri
             3=>Some(StructureRotation::Counterclockwise90),
             _=>None,
         };
-        if let Some(rot)=rot {state=facts.rotated(state,p.min,rot).ok_or("No se pudo girar el bloque.")?;}
+        if let Some(rot)=rot {state=facts.rotated(state,p.min,rot).ok_or_else(invalid)?;}
     }
+    if state!=original && (state.block()!=original.block() || facts.is_air(state)!=Some(false)){return Err(invalid());}
     Ok(state)
 }
 
@@ -314,6 +387,67 @@ fn state_nbt(name:&str)->Option<mod_api::Compound>{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spruce_trapdoor_rings_inversion(){
+        let name="minecraft:spruce_trapdoor[facing=north,half=bottom,open=false,powered=false,waterlogged=false]";
+        let p=Pose::new([0;3],0,false).unwrap().rotated(0,2);
+        assert_eq!(tilted(name,p).unwrap(),name.replace("north","south").replace("bottom","top"));
+    }
+    #[test]
+    fn rings_pin_the_same_trapdoor_planes_in_world_space(){
+        use crate::{scene::{Scene,Ray,minus,shift},gizmo,survival::Guide};
+        for (axis,dir) in [(0,"north"),(2,"west")] {
+            let source=format!("minecraft:spruce_trapdoor[facing={dir},half=bottom,open=false,powered=false,waterlogged=false]");
+            let c=Blueprint::new([2,1,3],vec![source.clone()],vec![0,1,0,0,0,0]).unwrap();
+            let base=Pose::new([-12,42,19],0,false).unwrap().with_span(c.span);
+            let mut s=Scene::from_pose(base);
+            for step in 1..=4 {
+                let eye=shift(s.pivot(),axis,8.);
+                let aim=gizmo::point(s.pivot(),axis,0.4,gizmo::RADIUS);
+                s.track_rings(Ray::new(eye,minus(aim,eye)).unwrap(),Some(axis));
+                assert!(s.press() && s.finish());
+                let pose=s.pose().unwrap();
+                assert_eq!(pose,base.rotated(axis,step));
+                if step==4 {assert_eq!(pose,base);continue;}
+                let state=tilted(&source,pose).unwrap();
+                assert_eq!(state.contains("open=true"),step%2==1);
+                assert_eq!(tilted(&state,base.rotated(axis,4-step)).unwrap(),source);
+                let plan=c.oriented(pose,vec![state.clone()]).unwrap();
+                let mut guide=Guide::new(plan.into(),pose.min,(-64,384)).unwrap();
+                guide.scan(|world,expected|{
+                    assert_eq!(world,pose.remap([1,0,0]));
+                    assert_eq!(expected,state);
+                    crate::survival::Mark::Done
+                });
+                assert_eq!(guide.total.done,1);
+            }
+            let error=tilted(&source,base.rotated(2-axis,1)).unwrap_err();
+            assert!(error.contains(&source));
+        }
+    }
+    #[test]
+    fn tilted_parts_preserve_connections_and_reject_impossible_planes(){
+        let p=Pose::new([0;3],0,false).unwrap();
+        for axis in [0,2] {
+            let flip=p.rotated(axis,2);
+            for name in ["minecraft:oak_door[facing=north,half=upper,hinge=left,open=false,powered=false]",
+                "minecraft:oak_door[facing=north,half=lower,hinge=left,open=false,powered=false]",
+                "minecraft:stone_slab[type=top,waterlogged=false]",
+                "minecraft:oak_stairs[facing=south,half=top,shape=outer_right]",
+                "minecraft:oak_fence[east=false,north=true,south=false,west=true]",
+                "minecraft:glass_pane[east=false,north=true,south=false,west=true]",
+                "minecraft:cobblestone_wall[east=none,north=tall,south=none,up=true,west=tall]"] {
+                let next=tilted(name,flip).unwrap();
+                assert_ne!(next,name);
+                assert_eq!(tilted(&next,flip).unwrap(),name);
+                assert!(tilted(name,p.rotated(axis,1)).is_err());
+            }
+        }
+        let x=p.rotated(0,1);
+        assert_eq!(tilted("minecraft:observer[facing=up,powered=false]",x).unwrap(),"minecraft:observer[facing=north,powered=false]");
+        assert_eq!(tilted("minecraft:oak_stairs[facing=north,half=bottom,shape=straight]",x).unwrap(),
+                   "minecraft:oak_stairs[facing=south,half=bottom,shape=straight]");
+    }
     #[test]
     fn capture_bounds_replies_and_ignores_stale_or_duplicate_serials(){
         assert!(Capture::new([0;3],[4095,2,4095]).is_err());

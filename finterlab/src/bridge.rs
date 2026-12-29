@@ -656,7 +656,7 @@ fn start(s:&mut Session,host:&mut dyn ServerHost,p:PlayerRef,packet:Packet)->Res
             let clip=Blueprint::unpack(&packet.data)?;
             pose=pose.with_span(clip.span);
             packet.data=vec![];
-            let states=clipboard::resolve(host,&clip,pose);
+            let states=clipboard::resolve(host,&clip,pose)?;
             excluded=compatible_cells(&clip,pose,&states,&mut blocks)?;
             cargo=clip.contents(pose);
             for a in &clip.actors {actors.push(a.transform(pose.with_span(clip.span))?);}

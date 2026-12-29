@@ -841,14 +841,15 @@ impl Hooks for FinterLab {
 
     fn render_gui_post(&self,host:&dyn ClientHost,event:&mut RenderGuiPostEvent<'_>) {
         if !host.playing() || host.mod_screen()==Some(shelf::ID) {return;}
-        let (mode,scene,report,expected,second,hints,actors,omitted,overlay,lang,hud,progress,prefs)={
+        let (mode,scene,report,expected,second,hints,actors,omitted,overlay,lang,hud,progress,prefs,error)={
             let state=self.state();
             let Some(mode)=state.mode else {return};
             if !state.prefs.enabled {return;}
             let hud=state.guide.as_ref().map(|g|guide::Hud::new(g,state.report,state.lang,state.keys.guide_hints.clone(),&state.smart));
             (mode,state.scene,state.report,state.expected(),state.corners[1].is_some(),state.keys.hints.clone(),
                 state.active().map_or(0,|c|c.actors.len()),state.active().map_or(0,|c|c.omitted),state.overlay(),state.lang,hud,
-                state.build.as_ref().map(|b|(b.label.clone(),b.counts)),state.prefs)
+                state.build.as_ref().map(|b|(b.label.clone(),b.counts)),state.prefs,
+                state.preview.as_ref().and_then(|v|v.error.clone()))
         };
         let draw=&mut *event.draw;
         let [width,_]=draw.size();
@@ -858,6 +859,12 @@ impl Hooks for FinterLab {
             return;
         }
         if let Some(hud)=hud {hud.draw(draw,prefs);return;}
+        if let Some(e)=error.filter(|_|mode.models()) {
+            let msg=lang.diagnostic(e);
+            let (reason,state)=msg.split_once(" · ").unwrap_or((&msg,"/flab status"));
+            prefs.draw(draw,&[(reason,panel::RED),(state,panel::PAPER)],None,false);
+            return;
+        }
         let reduced=||format!("{} · {expected} {}",lang.text("Vista reducida","Partial preview"),lang.text("en el plano","in plan"));
         let entities=||format!("{actors} ent. · {omitted} {}",lang.text("omitidas","skipped"));
         let release=lang.text("Suelta para fijar","Release to confirm");
