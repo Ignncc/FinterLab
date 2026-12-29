@@ -21,7 +21,7 @@ impl Display {
 const COLORS:[u32;3]=[0x4295ff,0xf5c542,0xef4444];
 const SWATCHES:[u32;10]=[COLORS[0],COLORS[1],COLORS[2],0x36dfbd,0xff8c42,0xdf79ff,0xff75ac,0x84ef5a,0x60eaff,0xffffff];
 const RGB:[&str;3]=["outline_pending","outline_direction","outline_material"];
-const FLAGS:[&str;4]=["outline_xray","outline_errors","outline_focus","outline_advance"];
+const FLAGS:[&str;5]=["outline_xray","outline_errors","outline_focus","outline_advance","outline_missing"];
 const MODES:[&str;2]=["outline_creative","outline_survival"];
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -32,13 +32,14 @@ pub struct Options {
     pub opacity:u8,
     pub through:bool,
     pub errors:bool,
+    pub missing:bool,
     pub focus:bool,
     pub advance:bool,
 }
 impl Default for Options {
     fn default()->Self {
         Self{modes:[Display::Hologram,Display::Combined],colors:COLORS,width:2,opacity:100,
-            through:false,errors:false,focus:true,advance:false}
+            through:false,errors:false,missing:false,focus:true,advance:false}
     }
 }
 
@@ -67,7 +68,7 @@ impl Options {
             let _=r.register_setting(SettingSpec::range(key,label(key),min,max,step,value));
         }
     }
-    fn flags(self)->[bool;4] {[self.through,self.errors,self.focus,self.advance]}
+    fn flags(self)->[bool;5] {[self.through,self.errors,self.focus,self.advance,self.missing]}
     pub fn mode(self,survival:bool)->Display {self.modes[survival as usize]}
     pub fn read(host:&dyn ClientHost)->Self {
         let mut v=Self::default();
@@ -83,7 +84,7 @@ impl Options {
             .map_or(default,|n|n.round().clamp(min,max) as u8);
         v.width=range("outline_width",1.,5.,2);
         v.opacity=range("outline_opacity",10.,100.,100);
-        for (key,slot) in FLAGS.into_iter().zip([&mut v.through,&mut v.errors,&mut v.focus,&mut v.advance]) {
+        for (key,slot) in FLAGS.into_iter().zip([&mut v.through,&mut v.errors,&mut v.focus,&mut v.advance,&mut v.missing]) {
             *slot=host.setting_bool(key).unwrap_or(*slot);
         }
         v
@@ -100,7 +101,9 @@ impl Options {
             Width(d)=>self.width=self.width.saturating_add_signed(d).clamp(1,5),
             Opacity(d)=>self.opacity=self.opacity.saturating_add_signed(d).clamp(10,100),
             Through=>self.through=!self.through,
-            Errors=>self.errors=!self.errors,
+            Errors=>{
+                (self.errors,self.missing)=if self.errors {(false,true)}else if self.missing {(false,false)}else{(true,false)};
+            }
             Focus=>self.focus=!self.focus,
             Advance=>self.advance=!self.advance,
             Reset=>return Self::default(),
@@ -343,7 +346,8 @@ impl Cache {
         let key=Key{camera,opt,y,target,selected,free};
         if !self.dirty && self.last==Some(key) && self.stats.pending==0 {return (&self.lines,self.stats);}
         let errors=opt.errors && guide.is_some();
-        if self.last.is_some_and(|old|old.y!=y || old.opt.errors!=opt.errors)
+        let missing=opt.missing && !errors && guide.is_some();
+        if self.last.is_some_and(|old|old.y!=y || old.opt.errors!=opt.errors || old.opt.missing!=opt.missing)
             || self.grid.as_ref().is_some_and(|(e,_)|*e!=errors) {self.tiles.clear();}
         let palette=&self.palette;
         let grid=Self::grid(&mut self.grid,clip.span,errors);
@@ -362,7 +366,7 @@ impl Cache {
         let mut work=0;
         let sections_in_view=sections.clone().count().max(1);
         let mut rebuild=std::mem::take(&mut self.dirty) || self.last.is_none_or(|old|
-            old.target!=target || old.selected!=selected || old.free!=free || old.y!=y || old.opt.errors!=opt.errors);
+            old.target!=target || old.selected!=selected || old.free!=free || old.y!=y || old.opt.errors!=opt.errors || old.opt.missing!=opt.missing);
         self.partial=false;
         for (j,section) in sections {
             let count=section.outline_count(y);
@@ -386,6 +390,7 @@ impl Cache {
                     let i=index(clip.span,p);
                     let mark=guide.map_or(Mark::Missing,|g|g.marks[i]);
                     let Some(rank)=kind(mark) else{continue};
+                    if missing && rank!=0 {used+=1;continue;}
                     let shape=edges(i);
                     if batch.runs.len()+shape.len()>BUILD_CELLS {break;}
                     batch.add(map.point(p),shape,rank);
@@ -418,7 +423,7 @@ impl Cache {
             if let Some(g)=guide {
                 for i in [target,selected].into_iter().flatten().filter(|i|g.range().contains(i)) {
                     let Some(rank)=kind(g.marks[i]) else{continue};
-                    if (errors && rank==0) || clip.data[i]==0 {continue;}
+                    if (errors && rank==0) || (missing && rank!=0) || clip.data[i]==0 {continue;}
                     batch.add(map.point(crate::blueprint::local(clip.span,i)),edges(i),
                         rank+if target==Some(i){6}else{3});
                 }
@@ -528,6 +533,14 @@ mod tests {
             assert!(lines.iter().all(|l|Some(l.color)==color && l.width==2. && l.depth==WorldDepth::Tested));
         }
         assert!(stage(&mut cache,&g,Options{errors:true,..opt}).is_empty());
+        let missing=opt.changed(true,Change::Errors).changed(true,Change::Errors);
+        assert_eq!(stage(&mut cache,&g,missing).len(),12);
+        g.scan(|_,_|Mark::Wrong);
+        cache.patch(&g.view,&g.changed);
+        assert!(stage(&mut cache,&g,missing).is_empty());
+        assert_eq!(stage(&mut cache,&g,missing.changed(true,Change::Errors)).len(),12);
+        g.scan(|_,_|Mark::Missing);
+        cache.patch(&g.view,&g.changed);
         g.pointed=Some(0);
         let l=stage(&mut cache,&g,Options{opacity:10,through:true,..opt})[0];
         assert_eq!((l.width,l.color>>24,l.depth),(3.,26,WorldDepth::ThroughWalls));

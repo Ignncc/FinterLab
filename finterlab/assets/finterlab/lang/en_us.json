@@ -18,6 +18,7 @@
   "setting.finterlab.outline_width": "Outline width (px)",
   "setting.finterlab.outline_opacity": "Outline opacity (%)",
   "setting.finterlab.outline_xray": "See outlines through blocks",
+  "setting.finterlab.outline_missing": "Pending outlines only",
   "setting.finterlab.outline_errors": "Outline errors only",
   "setting.finterlab.outline_focus": "Highlight targeted block",
   "setting.finterlab.outline_advance": "Advance completed layers",

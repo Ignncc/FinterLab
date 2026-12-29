@@ -40,14 +40,14 @@ pub struct Settings {
     pub outline:outline::Options,
 }
 impl Default for Settings {
-    fn default()->Self {Self{solid:false,faces:true,frustum:true,opacity:Opacity::default(),gizmo_size:100,outline:Default::default()}}
+    fn default()->Self {Self{solid:true,faces:true,frustum:true,opacity:Opacity::default(),gizmo_size:100,outline:Default::default()}}
 }
 impl Settings {
     pub fn register(r:&mut dyn mod_api::Registrar) {
         use mod_api::SettingSpec;
         outline::Options::register(r);
         for spec in [
-            SettingSpec::choice("render_mode","setting.finterlab.mode",["setting.finterlab.solid","setting.finterlab.hologram"],1),
+            SettingSpec::choice("render_mode","setting.finterlab.mode",["setting.finterlab.solid","setting.finterlab.hologram"],0),
             SettingSpec::toggle("face_culling","setting.finterlab.faces",true),
             SettingSpec::toggle("frustum_culling","setting.finterlab.frustum",true),
             SettingSpec::range("ghost_strength","setting.finterlab.ghost_strength",25.,150.,5.,100.),
@@ -58,7 +58,7 @@ impl Settings {
     pub fn read(host:&dyn mod_api::ClientHost)->Self {
         Self{
             outline:outline::Options::read(host),
-            solid:host.setting_choice("render_mode")==Some(0),
+            solid:host.setting_choice("render_mode")!=Some(1),
             faces:host.setting_bool("face_culling").unwrap_or(true),
             frustum:host.setting_bool("frustum_culling").unwrap_or(true),
             opacity:Opacity::from_setting(host.setting_f64("ghost_strength")),
@@ -1798,7 +1798,7 @@ mod tests {
         let clip=std::sync::Arc::new(crate::format::decode(&data,false).unwrap());
         assert_eq!(clip.count,16);
         let mut guide=Guide::new(clip.clone(),[0;3],(-64,384)).unwrap();
-        let settings=Settings::default();
+        let settings=Settings{solid:false,..Settings::default()};
         let display=settings.outline.mode(true);
         assert!(display.models() && display.outlines());
         let cam=Camera{eye:[3.,3.,8.],min:[0.;3],frustum:None,solid:settings.solid_for(Mode::Ghost,true)};
@@ -1863,10 +1863,9 @@ mod tests {
     }
 
     #[test]
-    fn outline_hologram_default_keeps_explicit_solid_material_alpha(){
+    fn outline_solid_default_keeps_explicit_hologram_material_alpha(){
         let mut settings=Settings::default();
-        assert!(!settings.solid);
-        settings.solid=true;
+        assert!(settings.solid);
         assert!(settings.solid && settings.faces && settings.frustum);
         for mode in [Mode::All,Mode::Solid,Mode::Rings(None)] {assert!(settings.solid_for(mode,false));}
         assert!(!settings.solid_for(Mode::Ghost,false));

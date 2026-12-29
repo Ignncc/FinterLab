@@ -400,7 +400,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         }
         for (i,(name,on,action)) in [
             (tr("A través de bloques","Through blocks"),v.through,C::Through),
-            (tr("Solo errores","Errors only"),v.errors,C::Errors),
+
             (tr("Resaltar objetivo","Highlight target"),v.focus,C::Focus),
             (tr("Avance automático","Auto-advance"),v.advance,C::Advance),
         ].into_iter().enumerate(){
@@ -408,6 +408,10 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
             u.button([rx,row,rw,bh],"",Outline(action),if on {ACTIVE}else{TILE});
             u.label(name,[rx+5.,row,rw-32.,bh],PAPER,false);
             u.label(if on {tr("Sí","On")}else{tr("No","Off")},[rx+rw-26.,row,24.,bh],if on {GREEN}else{MUTED},true);
+        }
+        if p.survival {
+            let filter=if v.errors {tr("Incorrectos","Incorrect")}else if v.missing {tr("Faltantes","Missing")}else{tr("Ambos","Both")};
+            u.button([rx,top+3.*step,rw,bh],&format!("{}: {filter}",tr("Mostrar","Show")),Outline(C::Errors),ACTIVE);
         }
         u.button([rx,top+5.*step,rw,bh],tr("Restaurar valores","Reset defaults"),Outline(C::Reset),DARK);
         hint=tr("Pulsa un color para cambiarlo. RGB libre en Ajustes de mods.",
@@ -420,7 +424,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         u.button([right-184.,y+33.,88.,17.],"Smart Outline",Tab(Page::Outline),ACTIVE);
         u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Tab(Page::Guide),TILE);
         for (i,(label,value,action)) in [
-            (tr("Modo","Render mode"),if v.solid {tr("Sólido","Solid")}else{tr("Holograma","Hologram")},RenderMode),
+            (tr("Modo","Render mode"),if v.solid {tr("Sólido","Solid")}else{tr("Transparente","Transparent")},RenderMode),
             (tr("Ocultar caras internas","Face culling"),toggle(v.faces),Faces),
             (tr("Recorte por cámara","Frustum culling"),toggle(v.frustum),Frustum),
         ].into_iter().enumerate(){
@@ -544,6 +548,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         }else{tr("Importa un archivo o copia una selección.","Import a file or copy a selection.").into()};
     } else {
         u.button([left,top,lw,19.],tr("Renderizado","Rendering"),Tab(Page::Rendering),TILE);
+        u.button([left,top+24.,lw,19.],"Smart Outline",Tab(Page::Outline),TILE);
         let location=if let Some(s)=&p.progress {s.clone()}else if let Some(pose)=p.live {
             let [a,b,c]=pose.min;format!("{}  {a}  {b}  {c}",tr("Origen","Origin"))
         } else {tr("Portapapeles","Clipboard").to_string()};

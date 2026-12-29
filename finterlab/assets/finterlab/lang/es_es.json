@@ -18,6 +18,7 @@
   "setting.finterlab.outline_width": "Grosor del contorno (px)",
   "setting.finterlab.outline_opacity": "Opacidad del contorno (%)",
   "setting.finterlab.outline_xray": "Ver contornos a través de bloques",
+  "setting.finterlab.outline_missing": "Solo contornos pendientes",
   "setting.finterlab.outline_errors": "Contornos solo en errores",
   "setting.finterlab.outline_focus": "Resaltar bloque apuntado",
   "setting.finterlab.outline_advance": "Avanzar al completar una capa",
