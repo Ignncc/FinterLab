@@ -56,13 +56,9 @@ jobs:
       - name: Build the WASM mod for Horizon
         working-directory: finterlab
         run: cargo horizon-mod build --wasm
-      - name: Check creative placement, transfer, models and history
+      - name: Check interface, guide, rendering, smart tools and creative history
         working-directory: finterlab
-        run: |
-          cargo test --locked --lib -- structure_fix_ explicit_second_click_is_needed \
-            placement_progress_excludes_skips unconfirmed_writes_never_retire \
-            failed_undo_is_retryable undo_protects_new_inventory \
-            preparing_or_failed_frames stale_and_malformed_updates
+        run: cargo test --locked --lib
       - name: Check with the Horizon SDK
         working-directory: finterlab
         run: cargo horizon-mod check target/horizon-mod/finterlab.hmod
@@ -84,5 +80,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Check FinterLab-Test.schem with the importer and survival guide
-        run: cargo test --locked --manifest-path ci/plan/Cargo.toml universal_plan
+      - name: Check universal_plan, multiregion imports, guide and restoration
+        run: cargo test --locked --manifest-path ci/plan/Cargo.toml

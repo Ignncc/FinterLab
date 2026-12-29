@@ -2,7 +2,11 @@
 
 Objetivo: construcción manual asistida en supervivencia. El servidor integrado conserva las operaciones de creativo y su historial. SDK de Horizon fijado en `c666da0`. Una prueba automatizada no valida la escena, la interacción ni la persistencia real del mundo.
 
-**Versión estable: [0.9.8 — Smart Building Update](docs/0.9.8.md).** El usuario confirmó el funcionamiento de la última beta en Minecraft y autorizó la estable desde `beta/0.9.8-smart-building`. [Validación y publicación](DEVELOPMENT_STATUS.md) · [Tutorial ES](docs/tutorial-es.md) · [Tutorial EN](docs/tutorial-en.md). El desarrollo de 0.9.9 requiere otra autorización.
+**Versión estable: [0.9.8 — Smart Building Update](docs/0.9.8.md).** [Validación y publicación](DEVELOPMENT_STATUS.md) · [Tutorial ES](docs/tutorial-es.md) · [Tutorial EN](docs/tutorial-en.md).
+
+## 0.9.9 · Interface & Experience
+
+[Beta.1](docs/0.9.9-beta.1.md): navegación lateral, gestión de planos, lectura de progreso, materiales, atajos y HUD. Pendientes la validación visual y las pruebas en Horizon. Esperar resultados y autorización para la siguiente entrega.
 
 ## 0.9.8 · Smart Building
 

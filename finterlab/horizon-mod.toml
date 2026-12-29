@@ -1,7 +1,7 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.9.8"
-description = "Guía bilingüe con Smart Materials, Smart Outline, capas, orientación y reposición verificada."
+version = "0.9.9-beta.1"
+description = "Classic Dark UI: biblioteca, guía, Smart Building, materiales, HUD y controles personalizables."
 authors = ["Ignncc"]
 api = "0.2"
 side = "both"

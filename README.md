@@ -1,41 +1,41 @@
-# FinterLab 0.9.8 — Smart Building Update
+# FinterLab 0.9.9-beta.1 — Interface & Experience
 
-**Versión estable** para Minecraft Horizon Nightly `c666da0` · API 0.2 · WASM · Mundo local de un jugador.
+**Beta de prueba** para Minecraft Horizon Nightly `c666da0` · API 0.2 · WASM · Mundo local de un jugador.
 
-[Descargar el mod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8/finterlab-0.9.8.hmod) · [Tutorial en español](https://github.com/Ignncc/FinterLab/blob/v0.9.8/docs/tutorial-es.md) · [English tutorial](https://github.com/Ignncc/FinterLab/blob/v0.9.8/docs/tutorial-en.md) · [Notas de versión](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8)
+[Descargar el mod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.9-beta.1/finterlab-0.9.9-beta.1.hmod) · [Tutorial 0.9.8 en español](https://github.com/Ignncc/FinterLab/blob/v0.9.8/docs/tutorial-es.md) · [0.9.8 English tutorial](https://github.com/Ignncc/FinterLab/blob/v0.9.8/docs/tutorial-en.md) · [Pruebas de la beta](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.9-beta.1) · [Estable 0.9.8](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8)
 
 FinterLab proyecta un plano sobre el terreno. En **supervivencia**, construyes con tus materiales y la guía comprueba cada bloque. En **creativo**, puedes colocar la estructura completa y deshacerla en un paso.
 
 ## Instalación y primer plano
 
-1. Cierra Horizon. En `horizon-mods/` de la instancia, sustituye la versión anterior por `finterlab-0.9.8.hmod` sin descomprimir. Conserva tus planos, ajustes y guías.
+1. Cierra Horizon. En `horizon-mods/` de la instancia, sustituye la versión anterior por `finterlab-0.9.9-beta.1.hmod` sin descomprimir. Conserva tus planos, ajustes y guías.
 2. Para una instalación manual, comprueba que `horizon-mods.txt`, junto a `options.txt`, contenga una única línea `mod.finterlab:true` para este mod. Conserva las entradas de los demás mods.
-3. Abre una copia de un mundo local. Pulsa **F8 → Biblioteca → Abrir carpeta**, copia [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8/FinterLab-Test.schem) y pulsa **Actualizar**. Selecciona el archivo y pulsa **Ver en mundo**.
+3. Abre una copia de un mundo local. Pulsa **F8 → Builds → Importar...**, copia [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.9-beta.1/FinterLab-Test.schem) y pulsa **Actualizar**. Selecciona el archivo y pulsa **Cargar plano**.
 4. Usa **V** para mover y **R** para girar con el botón central. Suelta el botón. **Enter fija la guía en supervivencia y coloca bloques reales directamente en creativo.**
 
-En supervivencia, **J** activa Smart Placement y **O** cambia la vista. En creativo, **Superponer** empieza activo: usa **F8 → Plano actual → Comprobar** antes de elegir **Colocar... → Confirmar**. [Controles de creativo](#controles-de-creativo) · [Construir en supervivencia](#construir-en-supervivencia) · [Archivos](#abrir-tus-archivos) · [Comandos](#controles).
+En supervivencia, **J** activa Smart Placement y **O** cambia la vista. En creativo, **Superponer** empieza activo: usa **F8 → Construcción → Comprobar** antes de elegir **Colocar... → Confirmar**. [Controles de creativo](#controles-de-creativo) · [Construir en supervivencia](#construir-en-supervivencia) · [Archivos](#abrir-tus-archivos) · [Comandos](#controles).
 
 ## Smart Materials
 
-Con la guía fijada en supervivencia, abre **F8 → Plano actual → Materiales**. Cada fila muestra el icono del paquete activo, el nombre, la barra de construcción y cinco cantidades en unidades de objeto:
+Con la guía fijada en supervivencia, abre **F8 → Materiales**. Cada fila muestra el icono del paquete activo, el nombre, la barra de construcción y las cantidades de la guía y el inventario:
 
-| Total | Puesto | Pend. | Llevas | Falta |
+| Total | Pend. | Llevas | Falta | Stacks + sueltos |
 | --- | --- | --- | --- | --- |
-| Requisito del plano o capa | Instalado correctamente | Trabajo pendiente, incluidas correcciones | Barra y mochila (36 ranuras) | Por conseguir tras descontar piezas reutilizables e inventario |
+| Requisito del plano o capa | Trabajo pendiente, incluidas correcciones | Barra y mochila (36 ranuras) | Por conseguir tras descontar piezas reutilizables e inventario | Desglose de Falta |
 
 - Verde: suficiente. Amarillo: parcial. Rojo: sin existencias. Lila: completo. **Corregir** indica que hay trabajo pendiente con las piezas ya presentes. Gris y guiones indican datos no disponibles o bloques sin objeto conocido de supervivencia.
-- El botón **Unid. / Stacks** cambia las cinco columnas. Pasa el ratón sobre una fila para ver el tamaño de pila. Si admite 64, `2S+22` equivale a 150. Los objetos no apilables o sin límite conocido se muestran en unidades.
-- Busca por nombre traducido o identificador. Pulsa **Todos** para recorrer **Faltantes** y **Pendientes** (oculta completados); cambia el orden entre faltante, nombre y total. **Plano / Y** cambia el alcance si hay capa activa. Se guardan estas opciones y la consulta en `horizon-mod-data/finterlab/materials-v1.json`. Pulsa **×** junto a la búsqueda para limpiarla.
+- **Stacks + sueltos** usa el máximo de cada objeto. Para 150 por conseguir y capacidad 64, se lee `2 + 22`. Si se desconoce la capacidad se muestra un guion. Pasa el ratón sobre la fila para consultar la capacidad y las unidades colocadas. La preferencia antigua de pilas se conserva en disco; ahora ambas cantidades se ven juntas.
+- Busca por nombre traducido o identificador. **Todos** alterna faltantes, pendientes, suficientes y completos. Ordena por faltante, nombre A–Z o Z–A, pendiente o total. **Plano / Y** cambia el alcance si hay capa activa. Se guardan estas opciones y la consulta en `horizon-mod-data/finterlab/materials-v1.json`. Pulsa **×** junto a la búsqueda para limpiarla.
 - **TSV** guarda todas las páginas filtradas en `horizon-mod-data/finterlab/FinterLab-materials.tsv`, en unidades y con el límite de pila. Cada exportación sustituye la anterior. El SDK WASM no tiene acceso al portapapeles del sistema.
 
 **Cofre y atril.** F8 y el holograma muestran el cofre cerrado con tapa y cierre. La geometría es estática y usa la textura normal del paquete cuando está disponible. El atril usa el modelo de bloque de Horizon. Los cofres dobles se representan por separado. La guía no reproduce libros, contenidos ni animaciones.
 
 ## Smart Outline
 
-1. Abre el plano en **F8 → Biblioteca → Ver en mundo**. En supervivencia, fija la guía para comparar el holograma con los bloques reales.
-2. Pulsa **O** para alternar **Combinado**, **Holograma** y **Outline**. Sin elección guardada, supervivencia empieza en Combinado y creativo en Holograma. Puedes reasignar O en Controles → FinterLab o cambiar la vista en **F8 → Render 3D → Smart Outline**.
-3. En Combinado ves las texturas del holograma y los contornos a la vez. Con la guía fijada, azul indica pendiente o sin verificar, amarillo orientación incorrecta y rojo material o cantidad incorrectos. Al verificar el bloque correcto desaparecen tanto el holograma como el contorno. Ambos vuelven al detectar que falta, salvo si activaste «Solo errores». El HUD muestra progreso, pendientes y errores de la vista activa. **Inicio** vuelve a todas las capas. El avance opcional solo actúa al completar una capa seleccionada.
-4. En Smart Outline pulsa las muestras para cambiar de color o elige RGB libre en los ajustes de mods de Horizon. Ajusta grosor, opacidad, visión a través de bloques, filtro de errores, resaltado y avance. Restaurar valores recupera también los dos modos iniciales. Sólido/Holograma en Render 3D controla el acabado de los modelos.
+1. Abre el plano en **F8 → Builds → Cargar plano**. En supervivencia, fija la guía para comparar el holograma con los bloques reales.
+2. Pulsa **O** para alternar **Combinado**, **Holograma** y **Outline**. Sin elección guardada, supervivencia empieza en Combinado y creativo en Holograma. Puedes reasignar O en Controles → FinterLab o cambiar la vista en **F8 → Guía y capas → Smart Outline**.
+3. En Combinado ves las texturas del holograma y los contornos a la vez. Con la guía fijada, azul indica pendiente o sin verificar, amarillo orientación incorrecta y rojo material o cantidad incorrectos. Al verificar el bloque correcto desaparecen tanto el holograma como el contorno. Ambos vuelven al detectar que falta, salvo si activaste el filtro «Incorrectos». El HUD muestra progreso, pendientes y errores de la vista activa. **Inicio** vuelve a todas las capas. El avance opcional solo actúa al completar una capa seleccionada.
+4. En Smart Outline pulsa las muestras para cambiar de color o elige RGB libre en los ajustes de mods de Horizon. Ajusta grosor, opacidad, visión a través de bloques, filtro de errores, resaltado y avance. Restaurar valores recupera también los dos modos iniciales. Sólido/Transparente en Renderizado controla el acabado de los modelos.
 
 **Vista parcial o reducida / Partial preview.** Horizon comparte los recursos de dibujo entre mods. FinterLab une aristas continuas y aprovecha las caras disponibles, pero pueden faltar detalles en pantalla. Acércate o aísla una capa. El recuento global, la colocación y la exportación usan el plano importado completo. Consulta `/flab status` para distinguir las omisiones de importación de los límites de dibujo.
 
@@ -52,14 +52,14 @@ En supervivencia local a solas, fija la guía con **Enter** y activa Smart con *
 | Losas simples | Mitad inferior o superior. Usa un apoyo de otro material para evitar la combinación. |
 | Escaleras y trampillas | Dirección y mitad. Las esquinas dependen de los vecinos y la apertura inicial de las trampillas depende de la señal real. |
 
-En **F8 → Plano actual → Ajustes Smart**, **Orientación automática** y **Ayuda visual** empiezan activadas. Para puertas, cofres dobles o trampa, camas, losas dobles, pistones extendidos, apoyos de losa idéntica y orientaciones sin regla, elige **Permisiva** (inicial: pasa el clic original al juego con el objeto en mano) o **Estricta** (bloquea ese intento en la celda asistida). En permisiva selecciona tú el material de los casos manuales. Si desactivas la orientación, todos los direccionales pasan a mano y los bloques simples conservan Smart Inventory. Los tres ajustes se guardan por separado.
+En **F8 → Construcción**, **Orientación automática** y **Ayuda visual** empiezan activadas. Para puertas, cofres dobles o trampa, camas, losas dobles, pistones extendidos, apoyos de losa idéntica y orientaciones sin regla, elige **Permisiva** (inicial: pasa el clic original al juego con el objeto en mano) o **Estricta** (bloquea ese intento en la celda asistida). En permisiva selecciona tú el material de los casos manuales. Si desactivas la orientación, todos los direccionales pasan a mano y los bloques simples conservan Smart Inventory. Los tres ajustes se guardan por separado.
 
 El holograma carece de colisión: sin apoyo dentro del alcance y visible desde la mira no hay colocación asistida. Cambiar de objetivo, capa o ranura durante la espera cancela el uso. El aviso «Orientando» indica que se espera al servidor.
 
 ## Smart Placement y Smart Inventory
 
-1. Fija la guía en supervivencia local con **Enter**. Activa **Smart** con **J** o el botón de **F8 → Plano actual**. El ajuste empieza apagado y se guarda. F8 funciona aunque el atajo esté en conflicto. El HUD indica «Smart» al activar.
-2. En **F8 → Plano actual → Ajustes Smart** elige una ranura de reposición del 1 al 9 (inicialmente **9**) o **Manual** (0, solo barra). Deja esa ranura vacía o con bloques simples. La reposición protege herramientas, objetos no apilables y pilas modificadas.
+1. Fija la guía en supervivencia local con **Enter**. Activa **Smart** con **J** o el botón de **F8 → Proyecto**. El ajuste empieza apagado y se guarda. F8 funciona aunque el atajo esté en conflicto. El HUD indica «Smart» al activar.
+2. En **F8 → Construcción** elige una ranura de reposición del 1 al 9 (inicialmente **9**) o **Manual** (0, solo barra). Deja esa ranura vacía o con bloques simples. La reposición protege herramientas, objetos no apilables y pilas modificadas.
 3. Apunta a una cara exterior de un apoyo real junto a una celda vacía de la capa visible. Pulsa **Usar** una vez por bloque. Se prefiere la mano actual y luego la barra. Si el material solo está en la mochila, mantén la mira fija durante la comprobación. Un intercambio traslada la pila completa a la barra y deja la desplazada en el hueco de origen. Al agotar una pila se vuelve a buscar en la siguiente pulsación. La ranura elegida queda activa.
 4. El servidor integrado contrasta las dos ranuras y el cursor antes y después del intercambio. Cambiar de objetivo, abrir un menú o cambiar de capa puede cancelar el uso; el intercambio ya ejecutado se conserva. Si el resultado queda incierto, revisa el inventario y vuelve a entrar al mundo. No se repiten intercambios ni colocaciones automáticamente.
 5. Se comprueban hasta ocho destinos distintos en paralelo. El progreso solo cambia al releer el mundo. Una posición pendiente no se vuelve a enviar durante su comprobación (hasta 40 ciclos). Los intercambios se hacen de uno en uno, en un mundo local a solas.
@@ -70,7 +70,7 @@ Apagar Smart cancela el uso pendiente y permite verificar un intercambio ya envi
 
 ## Colocación y cancelación en creativo
 
-- **V** muestra las flechas y **R** los anillos. Su tamaño en pantalla se ajusta a la cámara y al FOV. En **F8 → Render 3D → Tamaño del gizmo** elige entre 60 y 140 %. El ajuste incluye la zona de selección y conserva el pivote, los pasos de un bloque y los giros de 90°.
+- **V** muestra las flechas y **R** los anillos. Su tamaño en pantalla se ajusta a la cámara y al FOV. En **F8 → Guía y capas → Renderizado → Tamaño del gizmo** elige entre 60 y 140 %. El ajuste incluye la zona de selección y conserva el pivote, los pasos de un bloque y los giros de 90°.
 - Al colocar un plano en creativo, el holograma muestra los bloques pendientes. **Comprobando** cuenta los destinos revisados. **Colocando** muestra porcentaje y escrituras verificadas sobre el total que requiere cambios. Los bloques idénticos, protegidos u omitidos por altura quedan excluidos. Los planos pequeños pueden terminar antes del primer fotograma.
 - `/flab status` consulta el progreso. **`/flab cancel`** interrumpe el envío o solicita revertir lo colocado. Durante la restauración se oculta el holograma. Tras un error o cancelación vuelve la vista editable. Si ya se han creado entidades, espera el resultado y usa **Ctrl+Z** al terminar.
 - Mantén la zona cargada, en creativo, a solas y con el mundo abierto hasta recibir el resultado del servidor. Un cierre forzado puede dejar cambios parciales. Si un bloque cambió durante la restauración, revisa el aviso y la zona indicada.
@@ -79,7 +79,7 @@ El resumen separa colocados, omitidos y rechazados. Los estados incompatibles se
 
 ## Ajustes de renderizado
 
-- **F8 → Render 3D** (o **3D** en pantallas pequeñas) guarda el acabado, la eliminación de caras internas y el recorte por cámara. Los dos recortes vienen activos. **Sólido** conserva el alfa de los materiales. **Holograma** permite ajustar la opacidad relativa entre 25 y 150 % y es el acabado inicial. Se respetan las preferencias guardadas.
+- **F8 → Guía y capas → Renderizado** guarda el acabado, la eliminación de caras internas y el recorte por cámara. Los dos recortes vienen activos. **Sólido** conserva el alfa de los materiales. **Sólido** es el acabado inicial. **Transparente** permite ajustar la opacidad relativa entre 25 y 150 %. Se respetan las preferencias guardadas.
 - En la vista libre, `/flab solid` y `/flab ghost` fuerzan temporalmente el modo sin controles. `/flab all` recupera la preferencia guardada y las flechas. Con una guía fijada usa F8 para cambiar el aspecto sin soltarla.
 - Las secciones visibles se preparan por tandas, primero las cercanas. Al girar la cámara o pulsar **F5**, el recorte sigue la cámara activa. La vista reutiliza las secciones ya preparadas y actualiza los vecinos de los bloques completados o retirados. **Inicio** recupera la vista completa sin perder el progreso.
 - `/flab status` informa de las instancias y lotes enviados a Horizon, los lados enmascarados y las secciones descartadas o pendientes. Son cifras de la vista previa. El motor completa el recorte y decide las llamadas de dibujo de la GPU.
@@ -87,7 +87,7 @@ El resumen separa colocados, omitidos y rechazados. Los estados incompatibles se
 
 ## Capas y compatibilidad de guías
 
-- Con una guía fijada en supervivencia, pulsa **Inicio (Home)** para mostrar todas las capas. También puedes usar **F8 → Plano actual → Todas las capas** o `/flab layer all`. Se conserva la posición, el progreso global, los errores y los materiales pendientes. La selección manual de error vuelve a automática. El atajo no coloca bloques.
+- Con una guía fijada en supervivencia, pulsa **Inicio (Home)** para mostrar todas las capas. También puedes usar **F8 → Guía y capas → Todas las capas** o `/flab layer all`. Se conserva la posición, el progreso global, los errores y los materiales pendientes. La selección manual de error vuelve a automática. El atajo no coloca bloques.
 - Para cambiar o quitar la tecla, abre **Opciones → Controles → FinterLab → Todas las capas**. El HUD y F8 muestran la asignación si cabe. Evita F8, Re Pág, Av Pág y las combinaciones que ya estén en uso. Si hay conflicto con otro atajo registrado para jugar, FinterLab avisa y desactiva el atajo de vista completa. El botón y el comando siguen disponibles.
 - La ayuda, biblioteca, recuperación, errores de importación y mensajes de creativo tienen traducción al inglés. Se incluyen etiquetas de Controles y del ajuste de intensidad. Los nombres de archivo, identificadores y detalles técnicos del juego se conservan. Fuera del español y el inglés, Horizon puede usar inglés para sus etiquetas y mensajes del servidor integrado.
 - Litematica distingue una región con datos incompletos de una que declara más de 64 MiB de celdas. En este último caso se rechaza el plano completo. Si las regiones válidas quedan demasiado separadas, se informa por separado. Conserva el original y divide el plano en archivos menores.
@@ -100,18 +100,21 @@ El resumen separa colocados, omitidos y rechazados. Los estados incompatibles se
 
 ## Idioma y HUD
 
-- La barra superior (HUD), las pistas de construcción, los avisos de importación y los comandos de guía, capas, errores y estado siguen el idioma aplicado de Horizon. El inglés se usa para `en`, `en_US` y otras variantes inglesas. El resto usa español. Los identificadores de bloques se conservan.
+- **F8 → HUD**: activa u oculta la información, cambia entre compacto y detallado, recorre las cuatro esquinas o arrastra la muestra. La posición es relativa al espacio disponible. Las escalas del menú y del HUD son independientes (60–140 %); la pantalla puede limitar el tamaño efectivo. Restaurar HUD recupera la esquina superior izquierda y 100 %.
+- **F8 → Ajustes**: selecciona Horizon, español o inglés y elige si quieres avisos opcionales. Restaurar preferencias generales recupera idioma automático, avisos y menú al 100 %. Los errores siguen visibles.
+
+- Por defecto, el HUD, las pistas de construcción, los avisos de importación y los comandos de guía, capas, errores y estado siguen el idioma aplicado de Horizon. El inglés se usa para `en`, `en_US` y otras variantes inglesas. El resto usa español. Los identificadores de bloques se conservan.
 - Al volver al mundo, la barra recoge la tecla configurada para **Mover**. En la guía, el recuento de errores se muestra como texto y las coordenadas tienen prioridad al recortar una pista. Si ni siquiera caben las tres coordenadas, consulta `/flab status`.
 
 ## Biblioteca y atajos
 
-- **F8 → Biblioteca → A–Z** alterna entre nombre, mayor tamaño, menor tamaño y tipo. Las carpetas van primero. El tamaño corresponde al archivo en disco. La selección sigue al archivo cuando cambias el orden. El filtro y el orden se calculan al cambiar la lista o escribir, sin repetir la búsqueda por fotograma.
-- Si dos acciones de FinterLab comparten un atajo, aparece un aviso en F8. Cambia la asignación en **Opciones → Controles → FinterLab**. La comprobación incluye el Enter numérico alternativo y F8 reservado. **Todas las capas** también comprueba los atajos registrados de Horizon y otros mods.
-- Al abrir F8 se consulta el idioma aplicado en Horizon. Las pestañas, los controles de materiales y la confirmación de colocación aparecen en inglés si el juego está en inglés y en español en los demás idiomas.
+- **F8 → Builds → A–Z** alterna entre nombre, mayor tamaño, menor tamaño, tipo, recientes y bloques. Recientes registra las últimas 32 rutas cargadas desde Builds. El recuento por bloques abre un archivo por ciclo mientras la página está visible y muestra primero los mayores al finalizar. Un archivo grande puede tardar. Las carpetas van primero. El tamaño corresponde al archivo en disco. La selección sigue al archivo cuando cambias el orden. El filtro y el orden se calculan al cambiar la lista o escribir, sin repetir la búsqueda por fotograma.
+- Si dos acciones de FinterLab comparten un atajo, aparece un aviso en F8. Cambia la asignación en **Opciones → Controles → FinterLab**. La comprobación incluye el Enter numérico alternativo y la tecla del menú. **Todas las capas** también comprueba los atajos registrados de Horizon y otros mods.
+- Con idioma automático se consulta el idioma aplicado en Horizon. Las pestañas, los controles de materiales y la confirmación de colocación aparecen en inglés si el juego está en inglés y en español en los demás idiomas.
 
 ## Recorrer errores
 
-- Con una guía fijada, abre **F8 → Plano actual** y pulsa **< Error** o **Error >**. El contorno dorado señala la posición elegida, incluso si el holograma usa una muestra. El terreno puede taparlo. `/flab status` muestra las coordenadas.
+- Con una guía fijada, abre **F8 → Construcción** y pulsa **< Error** o **Error >**. El contorno dorado señala la posición elegida, incluso si el holograma usa una muestra. El terreno puede taparlo. `/flab status` muestra las coordenadas.
 - Se recorren los errores detectados en la capa visible o en todo el plano, en orden X, Z, Y y con vuelta al inicio. Los huecos y las posiciones sin verificar quedan fuera. Corregir el error, descargar la zona, cambiar de capa o usar `/flab error auto` devuelve la prioridad a los bloques cercanos.
 - Las guías conservan los avisos de importación al cambiar de capa y al reanudar. Para recuperar avisos que no se guardaron hay que volver a abrir el original. Haz una copia de `resume/` antes de volver a una versión anterior.
 - El tamaño de la copia se calcula antes de reservar el búfer de transferencia o guardado. Si un envío se interrumpe con un fragmento inválido, vuelve a enviarlo desde el principio.
@@ -121,11 +124,11 @@ El resumen separa colocados, omitidos y rechazados. Los estados incompatibles se
 - El holograma libre utiliza modelos de puertas según mitad, bisagra, apertura y dirección. Oculta las caras internas entre vidrios idénticos. Con la guía fijada conserva las caras para que sigan visibles cuando desaparezca un vecino ya construido.
 - El indicador de cuadros y marcos es un cuadrado con una línea hacia el frente. Indica orientación y centro, sin representar el tamaño real de cada cuadro ni el objeto. Si otros mods agotan las líneas, el dibujo prioriza los controles.
 - En supervivencia el aviso de error muestra el material o la orientación encontrados junto a los esperados. La guía descuenta cantidades parciales de nieve, velas, pepinos de mar, pétalos y hojarasca. Si sobran unidades en esa posición pide reducir la cantidad.
-- **F8 → Plano actual → Materiales**: busca por identificador, por ejemplo `oak log`. **Faltantes** muestra lo que falta conseguir. El filtro se conserva al alternar entre plano y capa.
+- **F8 → Materiales**: busca por identificador, por ejemplo `oak log`. **Faltantes** muestra lo que falta conseguir. El filtro se conserva al alternar entre plano y capa.
 
 ## Compatibilidad de archivos
 
-- **F8 → Biblioteca** abre `.litematic`, Sponge `.schem` v1–3 y `.schematic` Alpha (filtro SCHEM). Alpha tiene una tabla parcial de identificadores y metadatos, incluidos troncos, lanas y escaleras. Los bloques sin equivalencia quedan como huecos y se excluyen del progreso. No se reconstruyen todas las conexiones antiguas.
+- **F8 → Builds** abre `.litematic`, Sponge `.schem` v1–3 y `.schematic` Alpha (filtro SCHEM). Alpha tiene una tabla parcial de identificadores y metadatos, incluidos troncos, lanas y escaleras. Los bloques sin equivalencia quedan como huecos y se excluyen del progreso. No se reconstruyen todas las conexiones antiguas.
 - El importador intenta adaptar los estados antiguos mediante Horizon según `DataVersion` (también por región). Las propiedades no reconocidas pueden tomar el valor predeterminado del juego. Revisa el aviso y `/flab status` antes de colocar. Los índices ausentes, entidades inválidas, datos incompatibles y algunas regiones incompletas se omiten con contador. Un NBT truncado, dimensiones inseguras o un archivo sin contenido utilizable dan error.
 - Se conservan nombres literales de cofres normales y trampa, incluidos nombres JSON simples y texto Unicode, junto a sus objetos o botín. Las vagonetas con cofre o tolva aceptan pilas simples de archivo. Si hay botín, ranuras contradictorias o componentes incompatibles se omite la vagoneta entera. Al deshacer se intenta retirar solo las vagonetas cuyo inventario sigue coincidiendo. Revisa las entidades omitidas antes de rehacer.
 - En creativo local y sin otros jugadores, `/flab copy` pide al servidor los cuadros y marcos de la selección. Incluye su anclaje, variante u objeto simple y giro. Si faltan sus datos, el anclaje queda fuera o el servidor no responde, se cuentan como omitidos. Las vagonetas con inventario y los bloques con contenedor siguen fuera de la captura.
@@ -145,12 +148,12 @@ El resumen separa colocados, omitidos y rechazados. Los estados incompatibles se
 
 ## Construir en supervivencia
 
-1. En **F8 → Biblioteca** elige un .schem, .schematic o .litematic y pulsa **Ver en mundo**. Para practicar sin archivo usa `/flab demo`.
+1. En **F8 → Builds** elige un .schem, .schematic o .litematic y pulsa **Cargar plano**. Para practicar sin archivo usa `/flab demo`.
 2. Ajusta el plano con **V** para mover y **R** para girar. Usa el botón central sobre una flecha o un aro y suéltalo antes de continuar.
-3. Pulsa **Enter** o **F8 → Plano actual → Fijar guía**. Empiezas con todas las capas visibles dentro de la altura del mundo. Construye a mano o activa la colocación asistida con **J**. La guía lee el mundo y el inventario para comprobar tu progreso.
+3. Pulsa **Enter** o **F8 → Proyecto → Fijar guía**. Empiezas con todas las capas visibles dentro de la altura del mundo. Construye a mano o activa la colocación asistida con **J**. La guía lee el mundo y el inventario para comprobar tu progreso.
 4. Un bloque correcto desaparece de la guía. Si lo rompes, vuelve a aparecer. Busca las esquinas rojas en los conflictos. En sólido, el error de la barra superior se señala con un contorno dorado visible incluso a través del plano y del terreno. En holograma, los conflictos conservan una opacidad alta y el terreno puede taparlos. La barra prioriza los errores cercanos a la cámara en la vista activa. Si no hay errores señala un bloque pendiente. «Reorienta» indica cómo debe quedar la pieza y «Completa» indica una losa doble a medio colocar. El juego actualiza por tandas la capa visible y el resto del plano.
 5. **Re Pág** o **Enter** empieza en la capa inferior y luego sube por capas. **Av Pág** desde la vista completa empieza en la superior y luego baja. **Inicio** vuelve a todas las capas. F8 permite las tres acciones. También puedes usar `/flab guide`, `/flab layer up`, `/flab layer down`, `/flab layer all` y `/flab status`.
-6. Abre **F8 → Plano actual → Materiales**. Alterna entre **Y** y **Plano** sin mover el holograma. La rueda cambia de página. Un signo de interrogación indica que falta el icono. La lista se actualiza al entrar y mientras está abierta. La guía sigue leyendo el mundo por tandas.
+6. Abre **F8 → Materiales**. Alterna entre **Y** y **Plano** sin mover el holograma. La rueda cambia de página. Un signo de interrogación indica que falta el icono. La lista se actualiza al entrar y mientras está abierta. La guía sigue leyendo el mundo por tandas.
 7. **V** o **R** libera el plano para ajustarlo. Pulsa **Enter** para volver a verificar el lugar. **Ocultar** o `/flab clear` retira la guía. Si cambias de modo con la guía fijada, se oculta por seguridad. La guía fijada se guarda automáticamente por carpeta del mundo y dimensión. Al volver a supervivencia recupera su posición, giro, reflejo y capa, y vuelve a leer el terreno. /flab resume permite recuperar manualmente la guía. Ocultar o liberar el plano en supervivencia elimina ese punto de reanudación. Cambiar a creativo conserva la última guía guardada sin habilitar colocación automática.
 
 El recuento de **Plano** incluye todas las capas. Ambos recuentos excluyen el aire y las posiciones fuera de altura. Las zonas sin cargar quedan por verificar y se incluyen en el cálculo de materiales hasta poder revisarlas. La lista es una estimación. Agrupa variantes, losas dobles, camas, puertas y algunos objetos como el polvo de redstone. Si ya hay una losa del mismo material en el lugar de una doble, solo pide una más. Una maceta con planta cuenta como maceta y planta por separado. Si la maceta ya está, solo falta la planta. La lista supone que puedes reutilizar una pieza mal orientada. Los bloques que se rompen sin devolver el objeto, los líquidos y algunos bloques especiales pueden requerir cantidades distintas. El guion indica que el inventario no está disponible.
@@ -161,7 +164,7 @@ Los nidos y las colmenas de Litematica se leen con el identificador compartido `
 
 ## Controles de creativo
 
-Abre una copia o carga un archivo con **F8 → Biblioteca → Ver en mundo**. Si quieres practicar con el arco de prueba, usa `/flab demo`. Con el holograma a la vista y el ratón libre de arrastres, los atajos predeterminados son los siguientes.
+Abre una copia o carga un archivo con **F8 → Builds → Cargar plano**. Si quieres practicar con el arco de prueba, usa `/flab demo`. Con el holograma a la vista y el ratón libre de arrastres, los atajos predeterminados son los siguientes.
 
 | Tecla | Acción |
 | --- | --- |
@@ -172,13 +175,13 @@ Abre una copia o carga un archivo con **F8 → Biblioteca → Ver en mundo**. Si
 | **Ctrl+Y** | Rehace lo que deshiciste. Los atajos usan el historial de `/flab undo` y `/flab redo`. |
 | **F8** | Abre la biblioteca y los controles del plano actual. |
 
-R y V conservan la posición, el giro y los reflejos. Suelta el ratón antes de cambiar de herramienta. Mantener pulsada una tecla no repite la acción. Escribir en el chat o en un menú deja los atajos del mundo en pausa. Puedes cambiar los cinco atajos de creativo y el de todas las capas en **Opciones → Controles → FinterLab**. Usa teclas del teclado distintas entre sí y evita F8, que abre la biblioteca.
+R y V conservan la posición, el giro y los reflejos. Suelta el ratón antes de cambiar de herramienta. Mantener pulsada una tecla no repite la acción. Escribir en el chat o en un menú deja los atajos del mundo en pausa. Pulsa la tecla en **F8 → Controles** y captura una nueva combinación con Ctrl, Alt o Mayús. Esc cancela. F8 también se puede cambiar; usa `/flab` si pierdes el acceso.
 
 **Enter coloca sin una segunda confirmación** y hace las mismas comprobaciones que `/flab place`. Para revisar el destino antes de colocar, usa `/flab check`. Con Superponer desactivado una obstrucción marca el primer conflicto y conserva la vista. Para revertir la colocación usa `/flab undo`. La opción de colocar desde la biblioteca mantiene su confirmación.
 
 ## Combinar construcciones en creativo
 
-Abre un plano y pulsa **Ver en mundo**. Superponer está activo por defecto al mostrar un plano. En **F8 → Plano actual** puedes desactivarlo o usar `/flab overlay off`. El indicador dorado muestra que está activo. Usa `/flab check` para anticipar los reemplazos y **Enter** para colocar. **Ctrl+Z** restaura el terreno y **Ctrl+Y** rehace la colocación.
+Abre un plano y pulsa **Cargar plano**. Superponer está activo por defecto al mostrar un plano. En **F8 → Construcción** puedes desactivarlo o usar `/flab overlay off`. El indicador dorado muestra que está activo. Usa `/flab check` para anticipar los reemplazos y **Enter** para colocar. **Ctrl+Z** restaura el terreno y **Ctrl+Y** rehace la colocación.
 
 Los bloques del plano sustituyen materiales normales. Sus huecos dejan el mundo intacto. Se respetan los cofres y los demás bloques que ya tienen datos en el destino, incluso si están vacíos. Los bloques idénticos se conservan. El cambio a desactivado dura hasta abrir otro plano o limpiar la vista. El ajuste predeterminado siempre es activo.
 
@@ -192,7 +195,7 @@ Se leen las posiciones y tamaños (también negativos) de todas las regiones de 
 
 ## Objetos y botín de Litematica y Sponge
 
-- Abre el original en **F8 → Biblioteca → Actualizar**. Se conservan las ranuras de los objetos simples de Minecraft y las tablas de botín de cofres `minecraft:chests/…` con su semilla. La tabla se resuelve cuando el juego abre el contenedor. Una semilla cero permite resultados aleatorios.
+- Abre el original en **F8 → Builds → Actualizar**. Se conservan las ranuras de los objetos simples de Minecraft y las tablas de botín de cofres `minecraft:chests/…` con su semilla. La tabla se resuelve cuando el juego abre el contenedor. Una semilla cero permite resultados aleatorios.
 - La biblioteca indica si hubo omisiones al leer. Los objetos con componentes especiales, libros de atril, datos personalizados o tablas incompatibles se omiten. Al colocar se comprueban el registro local y las cantidades. El mensaje final cuenta pilas y tablas. Conserva el archivo original.
 - Los comparadores conservan su señal inicial, los crafters sus ranuras desactivadas y los carteles su texto literal, color, brillo y encerado. Las granjas y circuitos pueden requerir reactivación o comprobación dentro del juego. Se conservan los datos básicos de las entidades, sin reconstruir sus vínculos de aldeanos, camas y profesiones.
 - Al exportar un plano se guarda el contenido portátil en Sponge v3 con la orientación actual. La captura desde el mundo mediante `/flab copy` sigue restringida para contenedores. Si el contenido cambia tras colocar, se detiene el deshacer para protegerlo.
@@ -231,18 +234,18 @@ La copia guarda los materiales en una paleta. Las variantes con el mismo modelo 
 
 ## Abrir tus archivos
 
-1. Abre **Biblioteca** con F8 o `/flab` y pulsa **Abrir carpeta**. Horizon abre `horizon-mod-data/finterlab/` en el explorador de la instancia. Si el sistema rechaza la apertura, entra manualmente en esa ruta.
+1. Abre F8 o `/flab`, selecciona **Builds** y pulsa **Importar...**. Horizon abre `horizon-mod-data/finterlab/` en el explorador de la instancia. Si el sistema rechaza la apertura, entra manualmente en esa ruta.
 2. Copia allí tus archivos `.schem`, `.schematic` o `.litematic` con sus propios nombres. Puedes organizarlos en subcarpetas. Regresa al juego y pulsa **Actualizar**. Los planos anteriores, incluidos los archivos `slot-1.schem` y similares, aparecen en la misma lista.
 3. Busca por nombre o filtra por formato. La rueda pasa de página sobre la lista. Haz clic en una carpeta para entrar o usa **<** junto al nombre para subir un nivel.
 4. Selecciona un archivo para ver la miniatura, el tamaño y la cantidad de bloques. Usa las flechas laterales o la rueda sobre la miniatura para verla desde ocho ángulos. Esto solo mueve la cámara de la ficha.
-5. Pulsa **Ver en mundo** para activar el holograma. Arrastra una flecha con el botón central para moverlo. Con **F8 → Plano actual → Anillos**, un clic central sobre el aro resaltado gira 90°.
-6. Vuelve a **Plano actual** para **Comprobar**. Una vez que te guste la posición, elige **Colocar...** y luego **Confirmar**. Esc cierra la confirmación previa. Durante la operación usa `/flab cancel`. El menú también incluye **Deshacer** y **Rehacer**.
+5. Pulsa **Cargar plano** para activar el holograma. Arrastra una flecha con el botón central para moverlo. Con **F8 → Guía y capas → Anillos**, un clic central sobre el aro resaltado gira 90°.
+6. Vuelve a **Construcción** para **Comprobar**. Una vez que te guste la posición, elige **Colocar...** y luego **Confirmar**. Esc cierra la confirmación previa. Durante la operación usa `/flab cancel`. El menú también incluye **Deshacer** y **Rehacer**.
 
 ### Guardar tu propio plano
 
-Con una copia activa, ve a **Plano actual**, escribe un nombre y pulsa **Guardar**. Se guarda un archivo Sponge v3 con la orientación de los bloques en la carpeta que estés explorando. Si el nombre ya existe, elige otro. El botón **Abrir carpeta** abre siempre la raíz de FinterLab. Puedes compartir el archivo desde el explorador o cargarlo en otro mundo de la instancia.
+Con una copia activa, ve a **Proyecto**, escribe un nombre y pulsa **Guardar**. Se guarda un archivo Sponge v3 con la orientación de los bloques en la carpeta que estés explorando. Si el nombre ya existe, elige otro. El botón **Importar...** abre siempre la raíz de FinterLab. Puedes compartir el archivo desde el explorador o cargarlo en otro mundo de la instancia.
 
-F8 abre **Plano actual** si ya tienes un holograma activo. Puedes volver a **Biblioteca** desde la pestaña superior. `/flab help` muestra los comandos de texto.
+F8 abre **Proyecto**. Desde ahí se puede consultar la miniatura y confirmar la retirada de la guía. Vuelve a **Builds** desde la barra lateral. `/flab help` muestra los comandos de texto.
 
 ## Tu primera copia
 
@@ -287,7 +290,7 @@ Para importar mediante esos comandos, coloca una copia del archivo con el nombre
 ## Visibilidad y límites del SDK
 
 - El gizmo, las puntas, los anillos y las etiquetas XYZ se ven por encima del holograma, también a través de los bloques reales. El contorno, las caras y el marcador de obstáculo mantienen la profundidad normal. `/flab ghost` oculta los controles.
-- La biblioteca lista hasta 1.024 entradas por carpeta. Se recomienda una interfaz de al menos 320 × 240 píxeles de juego. Si la miniatura no está disponible, puedes usar **Ver en mundo** igualmente.
+- La biblioteca lista hasta 1.024 entradas por carpeta. Se recomienda una interfaz de al menos 320 × 240 píxeles de juego. Si la miniatura no está disponible, puedes usar **Cargar plano** igualmente.
 
 - Presupuestos independientes: 16 MiB de entrada, 64 MiB descomprimidos, 64 MiB de celdas y 64 MiB de transferencia creativa (incluidos estados y entidades). La paleta usa índices de 16 bits. El formato de salida Sponge admite hasta 32.767 por eje. Los archivos muy grandes pueden exceder la memoria o el tiempo de ejecución de Horizon.
 - El lector admite hasta 262.144 etiquetas NBT. Las copias y guías limitan las entidades y los bloques con datos a 262.144 registros de cada tipo. El índice de errores de la guía añade un bit por celda (hasta 4 MiB); la comparación mantiene el máximo de 192 lecturas de bloques por ciclo.

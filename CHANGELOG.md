@@ -2,6 +2,14 @@
 
 Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## [0.9.9-beta.1 — Interface & Experience](docs/0.9.9-beta.1.md) · 29 de diciembre de 2026
+
+- F8 adopta Classic Dark, ocho apartados, ayuda contextual ES/EN, escalado y confirmación al retirar o sustituir una guía.
+- Proyecto distingue aciertos, faltantes, errores y celdas sin revisar. Builds incorpora recientes, orden por bloques y miniaturas a demanda.
+- Guía y capas reúne transformación, renderizado y Smart Outline. Sólido es el valor inicial si no hay una elección guardada. Nuevo filtro de contornos pendientes.
+- Construcción separa Smart Building de las operaciones creativas. Materiales muestra las unidades que faltan y su desglose exacto en stacks y sueltos, con cinco filtros y cinco órdenes.
+- HUD configurable y arrastrable en la vista previa, controles por combinación, restauración y preferencias de idioma y avisos. Se mantiene Horizon `c666da0`, API 0.2.
+
 ## [0.9.8 — Smart Building Update](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8) · Estable · 29 de diciembre de 2026
 
 Esta versión consolida la serie 0.9.8 hasta `v0.9.8-beta.5.1`, confirmada por el usuario en Minecraft. Conserva el código, los recursos, la configuración y los permisos de esa base. Compatibilidad: Horizon Nightly `c666da0`, API 0.2, WASM.

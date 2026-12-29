@@ -111,3 +111,53 @@ impl Preferences {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mod_api::prelude::ConfigHost;
+    use std::{cell::RefCell,collections::BTreeMap};
+
+    #[derive(Default)]
+    struct Store(RefCell<BTreeMap<String,String>>);
+    impl mod_api::Host for Store {}
+    mod_api::impl_host_areas!(Store,except(config));
+    impl mod_api::ClientHost for Store {}
+    mod_api::impl_client_host_areas!(Store,except(config));
+    impl mod_api::prelude::ConfigHost for Store {
+        fn set_setting(&self,id:&str,key:&str,value:&str) {
+            assert_eq!(id,ID);
+            self.0.borrow_mut().insert(key.into(),value.into());
+        }
+    }
+    impl mod_api::prelude::ConfigClientHost for Store {
+        fn setting_bool(&self,key:&str)->Option<bool>{self.0.borrow().get(key)?.parse().ok()}
+        fn setting_f64(&self,key:&str)->Option<f64>{self.0.borrow().get(key)?.parse().ok()}
+        fn setting_choice(&self,key:&str)->Option<u32>{self.0.borrow().get(key)?.parse().ok()}
+    }
+
+    #[test]
+    fn classic_settings_migrate_independently_and_reload_after_unload(){
+        let store=Store::default();
+        store.set_setting(ID,"render_mode","1");
+        store.set_setting(ID,"ui_hud","120");
+        store.set_setting(ID,"ui_menu","NaN");
+        let mut p=Preferences::read(&store);
+        assert_eq!((p.hud,p.menu,p.notices),(120,100,true));
+        let old=p;
+        p.change(Edit::Menu(-10));
+        p.change(Edit::Position);
+        p.position=[22,91];
+        p.change(Edit::Language);
+        p.change(Edit::Notices);
+        p.change(Edit::Compact);
+        let mut state=crate::State::default();
+        state.prefs=p.save(&store,old);
+        state.leave_world();
+        assert_eq!(Preferences::read(&store),p);
+        assert_eq!(store.0.borrow()["render_mode"],"1");
+        p.change(Edit::ResetGeneral);
+        assert_eq!((p.menu,p.locale,p.notices),(100,0,true));
+        assert_eq!((p.hud,p.anchor(),p.compact),(120,[22,91],true));
+    }
+}
