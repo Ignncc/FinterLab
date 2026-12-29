@@ -620,7 +620,8 @@ pub fn prepare(host:&dyn mod_api::ClientHost,clip:&Blueprint,pose:crate::scene::
         let glass=name=="minecraft:glass" || name=="minecraft:tinted_glass" || name.ends_with("_stained_glass");
         out.shapes.push(if proxy {Shape::Other}else if glass {Shape::Glass}
             else if state.and_then(|s|facts.is_solid_render(s))==Some(true) {Shape::Full}else{Shape::Other});
-        out.outline.shape(if out.shapes.last()==Some(&Shape::Other) {
+        let shape=out.shapes[out.shapes.len()-1];
+        out.outline.shape(shape,if shape==Shape::Other {
             state.and_then(|s|facts.collision(s))
         }else{None});
     }
@@ -646,6 +647,7 @@ pub fn prepare(host:&dyn mod_api::ClientHost,clip:&Blueprint,pose:crate::scene::
     if let Some(old)=previous.filter(|v|v.faces==faces && v.shapes==out.shapes && v.pose.span==pose.span) {
         out.grid=old.grid;
         out.slice=old.slice;
+        out.outline.reuse_membership(old.outline);
     }
     out
 }

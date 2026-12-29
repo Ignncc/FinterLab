@@ -39,7 +39,7 @@ impl Mapping {
         }
         out
     }
-    fn local_eye(self,eye:V,min:V)->V {
+    pub(crate) fn local_eye(self,eye:V,min:V)->V {
         let mut result=[0.;3];
         for a in 0..3 {
             // A reflected point is span - x, a reflected cell is span - 1 - x.
@@ -89,6 +89,28 @@ const PLACEMENT:u8=2;
 const ERRORS:u8=3;
 const OUTLINE:u8=4;
 impl Geometry<'_> {
+    // Same face numbering and strides as the model masks. Only a matching
+    // pending cube can bury an edge: retain seams at materials and errors.
+    pub fn outline_mask(&self,p:Pos,i:usize,layer:bool)->u8 {
+        let id=self.clip.data[i];
+        if self.shapes.get(usize::from(id)-1)==Some(&Shape::Other){return 0;}
+        let [w,_,d]=self.clip.span;
+        let stride=[1,w as usize*d as usize,w as usize];
+        let mut mask=0;
+        for (face,a) in AXIS.into_iter().enumerate().skip(if layer {2}else{0}) {
+            let j=if face%2==0 {
+                if p[a]==0 {continue;}
+                i-stride[a]
+            }else{
+                if p[a]+1==self.clip.span[a] {continue;}
+                i+stride[a]
+            };
+            if self.clip.data[j]==id && self.guide.is_none_or(|g|matches!(g.marks[j],Mark::Unknown|Mark::Missing)) {
+                mask|=1<<face;
+            }
+        }
+        mask
+    }
     #[cfg(test)]
     pub fn test_mask(&self,p:Pos)->u8 {
         match self.code::<PREVIEW>(p,index(self.clip.span,p),false) {

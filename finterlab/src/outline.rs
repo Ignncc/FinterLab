@@ -1,5 +1,5 @@
 //! Smart Outline: palette-local edges, section membership and a transient line batch.
-use crate::{blueprint::{Blueprint,index},lang::Language,scene::Pos,sections::{BUILD_CELLS,Camera,Geometry,Grid,Mapping,SIDE},
+use crate::{blueprint::{Blueprint,index},lang::Language,scene::Pos,sections::{BUILD_CELLS,Camera,Geometry,Grid,Mapping,Shape,SIDE},
     survival::{Mark,View}};
 use mod_api::{ClientHost,SettingSpec,StateCollision,WorldDepth,WorldLine};
 use std::collections::HashMap;
@@ -210,6 +210,17 @@ struct Run {lane:Lane,lo:i64,hi:i64,rank:u8}
 #[derive(Default)]
 struct Batch {runs:Vec<Run>}
 impl Batch {
+    fn surface(&mut self,p:Pos,edges:&[Edge],mask:u8){
+        if mask==63 {return;}
+        // Each unit edge belongs to two faces. Surface grid lines survive
+        // even when their two adjacent blocks share the same material.
+        for e in edges {
+            let covered=|a:usize|mask&(1<<([4,0,2][a]+usize::from(e.start[a]==UNIT)))!=0;
+            if !covered((e.axis+1)%3) || !covered((e.axis+2)%3) {
+                self.add(p,std::slice::from_ref(e),0);
+            }
+        }
+    }
     fn add(&mut self,p:Pos,edges:&[Edge],rank:u8) {
         for &Edge{axis,start,end} in edges {
             let at=|i:usize|i64::from(p[i])*256+i64::from(start[i]);
@@ -304,10 +315,11 @@ struct Tile {
 }
 
 #[derive(Clone,Copy,PartialEq)]
-struct Key {camera:Camera,opt:Options,y:Option<i32>,target:Option<usize>,selected:Option<usize>,free:usize}
+struct Key {camera:Camera,opt:Options,y:Option<i32>,target:Option<usize>,selected:Option<usize>,inside:Option<Pos>,free:usize}
 #[derive(Default)]
 pub struct Cache {
     palette:Vec<Vec<Edge>>,
+    shapes:Vec<Shape>,
     grid:Option<(bool,Grid)>,
     last:Option<Key>,
     batch:Batch,
@@ -319,7 +331,11 @@ pub struct Cache {
     stats:crate::sections::Stats,
 }
 impl Cache {
-    pub fn shape(&mut self,shape:Option<StateCollision>) {self.palette.push(contours(shape));}
+    pub fn shape(&mut self,kind:Shape,shape:Option<StateCollision>) {
+        self.shapes.push(kind);
+        self.palette.push(contours(shape));
+    }
+    pub fn reuse_membership(&mut self,old:Self){self.grid=old.grid;}
     fn grid(slot:&mut Option<(bool,Grid)>,span:Pos,errors:bool)->&mut Grid {
         if slot.as_ref().is_some_and(|(e,_)|*e!=errors) {*slot=None;}
         &mut slot.get_or_insert_with(||(errors,Grid::outlines(span,errors))).1
@@ -333,7 +349,19 @@ impl Cache {
     }
     pub fn patch(&mut self,guide:&View,changed:&[Pos]) {
         if let Some((_,grid))=&mut self.grid {
-            for &p in changed {self.tiles.remove(&grid.outline_tile(p));}
+            for &p in changed {
+                let tile=grid.outline_tile(p);
+                self.tiles.remove(&tile);
+                for axis in 0..3 {
+                    for step in [-1,1] {
+                        let mut q=p;
+                        q[axis]+=step;
+                        if !(0..guide.clip.span[axis]).contains(&q[axis]) {continue;}
+                        let neighbour=grid.outline_tile(q);
+                        if neighbour!=tile {self.tiles.remove(&neighbour);}
+                    }
+                }
+            }
             grid.patch(&Geometry{clip:&guide.clip,shapes:&[],guide:Some(guide),hidden:&[],faces:false},changed);
         }
         self.dirty=true;
@@ -343,15 +371,24 @@ impl Cache {
         camera.solid=false;
         let y=guide.and_then(|g|g.layer);
         let selected=guide.and_then(|g|g.selected);
-        let key=Key{camera,opt,y,target,selected,free};
-        if !self.dirty && self.last==Some(key) && self.stats.pending==0 {return (&self.lines,self.stats);}
         let errors=opt.errors && guide.is_some();
         let missing=opt.missing && !errors && guide.is_some();
-        if self.last.is_some_and(|old|old.y!=y || old.opt.errors!=opt.errors || old.opt.missing!=opt.missing)
+        let geo=Geometry{clip,shapes:&self.shapes,guide,hidden:&[],faces:false};
+        // Inside an unbuilt solid, retain a local reference box. The camera
+        // can cross a cell boundary without invalidating any cached section.
+        let eye=map.local_eye(camera.eye,camera.min).map(|v|v.floor() as i32);
+        let inside=(!opt.through && !errors && y.is_none() &&
+            (0..3).all(|a|(0..clip.span[a]).contains(&eye[a]))).then_some(eye).filter(|&p|{
+                let i=index(clip.span,p);
+                clip.data[i]!=0 && guide.is_none_or(|g|kind(g.marks[i])==Some(0)) && geo.outline_mask(p,i,false)==63
+            });
+        let key=Key{camera,opt,y,target,selected,inside,free};
+        if !self.dirty && self.last==Some(key) && self.stats.pending==0 {return (&self.lines,self.stats);}
+        let reset=self.last.is_some_and(|old|old.y!=y || old.opt.errors!=opt.errors || old.opt.missing!=opt.missing || old.opt.through!=opt.through);
+        if reset
             || self.grid.as_ref().is_some_and(|(e,_)|*e!=errors) {self.tiles.clear();}
         let palette=&self.palette;
         let grid=Self::grid(&mut self.grid,clip.span,errors);
-        let geo=Geometry{clip,shapes:&[],guide,hidden:&[],faces:false};
         let batch=&mut self.batch;
         let full=cube();
         let edges=|i:usize|{
@@ -365,8 +402,8 @@ impl Cache {
         // into a long straight run just because the view contains many cells.
         let mut work=0;
         let sections_in_view=sections.clone().count().max(1);
-        let mut rebuild=std::mem::take(&mut self.dirty) || self.last.is_none_or(|old|
-            old.target!=target || old.selected!=selected || old.free!=free || old.y!=y || old.opt.errors!=opt.errors || old.opt.missing!=opt.missing);
+        let mut rebuild=std::mem::take(&mut self.dirty) || reset || self.last.is_none_or(|old|
+            old.target!=target || old.selected!=selected || old.free!=free || old.inside!=inside);
         self.partial=false;
         for (j,section) in sections {
             let count=section.outline_count(y);
@@ -393,7 +430,9 @@ impl Cache {
                     if missing && rank!=0 {used+=1;continue;}
                     let shape=edges(i);
                     if batch.runs.len()+shape.len()>BUILD_CELLS {break;}
-                    batch.add(map.point(p),shape,rank);
+                    let mask=if rank==0 && !opt.through {geo.outline_mask(p,i,y.is_some())}else{0};
+                    if mask==0 {batch.add(map.point(p),shape,rank);}
+                    else if mask!=63 {batch.surface(map.point(p),shape,map.world_mask(mask));}
                     used+=1;
                 }
                 tile.sampled=count-used;
@@ -420,6 +459,7 @@ impl Cache {
         });
         if rebuild {
             for tile in self.tiles.values(){batch.runs.extend_from_slice(&tile.runs);}
+            if let Some(p)=inside {batch.add(map.point(p),&full,0);}
             if let Some(g)=guide {
                 for i in [target,selected].into_iter().flatten().filter(|i|g.range().contains(i)) {
                     let Some(rank)=kind(g.marks[i]) else{continue};
@@ -434,7 +474,7 @@ impl Cache {
         self.lines.clear();
         for &run in &self.merged {
             let line=run.line(camera,opt);
-            if self.merged.len()>free && camera.frustum.is_some_and(|f|
+            if camera.frustum.is_some_and(|f|
                 f.outside(crate::scene::minus(line.from,camera.eye),crate::scene::minus(line.to,camera.eye))) {
                 continue;
             }
@@ -491,6 +531,10 @@ mod tests {
         let camera=Camera{eye:[12.,12.,40.],min:[0.;3],frustum:None,solid:false};
         let mut cache=Cache::default();
         let (lines,stats)=cache.stage(clip,map,camera,Some(&g.view),Options::default(),None,4096);
+        assert_eq!((stats.submitted,stats.sampled,stats.pending),(13_824,0,0));
+        assert_eq!(lines.len(),3*(25*25-23*23));
+        // Explicit through-walls inspection retains the original lattice.
+        let (lines,stats)=cache.stage(clip,map,camera,Some(&g.view),Options{through:true,..Default::default()},None,4096);
         assert_eq!((stats.submitted,stats.sampled,stats.pending),(13_824,0,0));
         // Every pair of lattice coordinates defines one continuous run.
         // Before joining, these 3*25*25*24 distinct unit edges exceed 4096.
@@ -570,6 +614,67 @@ mod tests {
         assert!(!g.completed_layer(before));
     }
 
+    #[test]
+    fn surface_tracks_boundaries_inside_camera_filters_and_layers(){
+        let span=[34,5,5];
+        let c=Blueprint::new(span,vec!["minecraft:glass".into()],vec![1;850]).unwrap();
+        let mut g=Guide::new(c.into(),[0;3],(-64,384)).unwrap();
+        let clip=g.view.clip.clone();
+        let mut cache=Cache::default();
+        cache.shape(Shape::Glass,None);
+        let map=Mapping::new(Pose::new([0;3],0,false).unwrap().with_span(span),true);
+        let mut cam=Camera{eye:[-1.,2.,2.],min:[0.;3],frustum:None,solid:true};
+        let mut opt=Options::default();
+        let (lines,s)=cache.stage(&clip,map,cam,Some(&g.view),opt,None,4096);
+        let shell=2*(6+6+35+6+35+6)-12;
+        assert_eq!((lines.len(),s.built),(shell,3));
+        let tiles=||[0,1,2];
+        let saved=tiles().map(|j|cache.tiles[&j].runs.as_ptr());
+        cam.eye=[15.5,2.5,2.5];
+        cam.solid=false;
+        opt.opacity=30;
+        opt.colors[0]=0x112233;
+        let (lines,s)=cache.stage(&clip,map,cam,Some(&g.view),opt,None,4096);
+        assert_eq!((lines.len(),s.built),(shell+12,0));
+        assert!(lines.iter().all(|l|l.color==0x4d112233 && l.depth==WorldDepth::Tested));
+        assert_eq!(saved,tiles().map(|j|cache.tiles[&j].runs.as_ptr()));
+        cam.eye=[50.,2.,2.];
+        let p=[15,2,2];
+        for mark in [Mark::Done,Mark::Wrong,Mark::Missing] {
+            std::sync::Arc::make_mut(&mut g.view.marks)[index(span,p)]=mark;
+            cache.patch(&g.view,&[p]);
+            assert_eq!(cache.tiles.len(),1);
+            assert_eq!(cache.tiles[&2].runs.as_ptr(),saved[2]);
+            let (lines,s)=cache.stage(&clip,map,cam,Some(&g.view),opt,None,4096);
+            assert_eq!(s.built,0);
+            assert_eq!(lines.len(),shell+if mark==Mark::Missing {0}else{12});
+            assert_eq!(lines.iter().filter(|l|l.color&0xffffff==COLORS[2]).count(),if mark==Mark::Wrong {12}else{0});
+        }
+        g.view.layer=Some(2);
+        let (lines,_)=cache.stage(&clip,map,cam,Some(&g.view),opt,None,4096);
+        assert_eq!(lines.len(),2*(35+6)+2*(35+6)-4);
+    }
+    #[test]
+    fn rotated_surface_keeps_material_seams_and_omitted_regions(){
+        let span=[5,5,5];
+        for center in [0,1,2] {
+            let mut data=vec![1;125];
+            data[index(span,[2;3])]=center;
+            let mut palette=vec!["minecraft:stone".into()];
+            if center==2 {palette.push("minecraft:glass".into());}
+            let c=Blueprint::new(span,palette,data).unwrap();
+            for turn in 0..24 {
+                let pose=Pose::new([10,11,12],turn,true).unwrap().with_span(span);
+                let map=Mapping::new(pose,false);
+                let cam=Camera{eye:[0.;3],min:pose.min.map(f64::from),frustum:None,solid:true};
+                let mut cache=Cache::default();
+                let (lines,s)=cache.stage(&c,map,cam,None,Options::default(),None,4096);
+                assert_eq!(s.submitted,c.count);
+                assert_eq!(lines.len(),if center==1 {60}else{72});
+                assert!(lines.iter().all(|l|l.color==0xff4295ff));
+            }
+        }
+    }
     #[test]
     fn stair_union_and_partial_overlaps() {
         let steps=contours(Some(StateCollision::Fixed(vec![[0.,0.,0.,1.,0.5,1.],[0.,0.5,0.5,1.,1.,1.]])));
