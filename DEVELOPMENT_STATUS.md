@@ -2,6 +2,7 @@
 
 ## Outline Rendering Fix · 29 de diciembre de 2026
 
+- [Prerelease `v0.9.8-beta.4.1`](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.4.1) en `dcf3df8e73af8806d3c7f78921f47999d51cc441`. [Actions 52428571678](https://github.com/Ignncc/FinterLab/actions/runs/52428571678) correcta para ese SHA: `build` (4 pruebas dirigidas, WASM de 18.093.863 bytes, SDK `c666da0`, `ci/check.py`) y `plan-checker` (`universal_plan`). [Paquete](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.4.1/finterlab-0.9.8-beta.4.1.hmod) de 4.498.551 bytes, SHA-256 `2c5b1a3c33477d21504a8755b73ecd7d823ea65c53e7f7b497272366e5c95742` cotejado con Actions. SHA-512 del WASM, notas y etiqueta verificados. Ambas descargas públicas coinciden byte a byte con el artefacto oficial y el plano universal de 514 bytes.
 - Base sincronizada `32a58e5`, código de `v0.9.8-beta.4` (`873a30e`). El usuario confirma 5/5 pruebas de Smart Materials y comunica contornos incompletos con `Partial preview` a 0/3.537. No se dispone de esa estructura ni de la captura en el entorno de pruebas.
 - [Diagnóstico y solución](docs/rendering.md#smart-outline-en-beta41): el tope compartido de 4.096 líneas detenía el recorrido aunque quedasen instancias de modelos. Se reproducía en beta.4 con tres celdas del plano universal y 20 líneas: dos aceptadas, una recortada. Ahora caben las tres. Tramos continuos por sección y entre secciones, reserva de controles, caras libres para el excedente y reparto estable por zonas. Sin cambios en Smart Materials ni en las reglas de construcción.
 - Codespaces: cuatro pruebas específicas y `universal_plan` correctas. Una única comprobación adicional autorizada con `dist/FinterLab-cubo-24.schem` ya existente, excluida de CI: 13.824 celdas, 1.875 tramos completos distintos en los tres ejes en lugar de 45.000 aristas unitarias, sin recorte. Sin benchmarks. [Cuatro preguntas en Minecraft](docs/0.9.8-beta.4.1.md) pendientes. Esperar autorización antes de beta.5 o estable.
@@ -378,9 +379,9 @@ git fetch origin --tags
 git branch -vv
 git log -5 --oneline --decorate
 git rev-list --left-right --count HEAD...origin/beta/0.9.8-smart-building
-git diff --stat v0.9.8-beta.4..HEAD
-gh run view 52421226116
-gh release view v0.9.8-beta.4
+git diff --stat v0.9.8-beta.4.1..HEAD
+gh run view 52428571678
+gh release view v0.9.8-beta.4.1
 ```
 
 En la rama activa, `0 0` indica que ambos extremos coinciden. Para recuperar
@@ -388,7 +389,7 @@ el mod y el `.schem` universal en un directorio nuevo:
 
 ```sh
 dest=$(mktemp -d)
-gh release download v0.9.8-beta.4 --repo Ignncc/FinterLab --dir "$dest"
+gh release download v0.9.8-beta.4.1 --repo Ignncc/FinterLab --dir "$dest"
 sha256sum "$dest"/*
 ```
 
