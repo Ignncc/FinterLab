@@ -1,6 +1,7 @@
 //! Headless check of the actual importer for private bug reports. No Horizon,
 //! directory access or file uploads. Read a plan on stdin and write Sponge v3.
 #![allow(dead_code)]
+#[path="../../finterlab/src/lang.rs"] mod lang;
 #[path="../../finterlab/src/blueprint.rs"] mod blueprint;
 #[path="../../finterlab/src/format.rs"] mod format;
 #[path="../../finterlab/src/gizmo.rs"] mod gizmo;
@@ -12,6 +13,22 @@ use std::{io::{Read,Write},collections::BTreeMap};
 use scene::{Operation,Pose,Pos};
 use blueprint::{Actor,Blueprint,Cargo};
 use placement::{World,Bounds,Task,History};
+
+#[test]
+fn universal_plan() {
+    let clip=format::decode(include_bytes!("FinterLab-Test.schem"),false).unwrap();
+    assert_eq!((clip.count,clip.ignored,clip.span),(16,0,[7,2,3]));
+    assert_eq!(clip.data.iter().filter(|&&id|id!=0).count(),16);
+    let mut guide=survival::Guide::new(clip.into(),[0;3],(-64,384)).unwrap();
+    guide.scan(|_,expected|survival::compare(expected,"minecraft:air"));
+    assert_eq!((guide.total.unknown,guide.total.done,guide.total.wrong),(0,0,0));
+    guide.scan(|_,expected|survival::compare(expected,expected));
+    assert_eq!(guide.total.done,16);
+    guide.change(1);
+    assert_eq!(guide.current().done,12);
+    guide.change(1);
+    assert_eq!(guide.current().done,4);
+}
 
 #[derive(Default)]
 struct Map {
@@ -72,7 +89,7 @@ fn main()->Result<(),String>{
     std::io::stdin().take(format::FILE_MAX as u64+1).read_to_end(&mut input).map_err(|e|e.to_string())?;
     let lite=std::env::args().nth(1).as_deref()==Some("litematic");
     let clip=format::decode(&input,lite)?;
-    let copy=Blueprint::unpack(&clip.pack())?;
+    let copy=Blueprint::unpack(&clip.pack_limited(blueprint::MAX_PLAN)?)?;
     assert!(clip.same_blocks(&copy));
     for turn in 0..4 {for mirror in [false,true] {
         check(&copy,Pose::new([0;3],turn,mirror).unwrap().with_span(copy.span))?;
@@ -93,7 +110,7 @@ fn main()->Result<(),String>{
             }
             assert_eq!(g.total.unknown,0);
             if mark==survival::Mark::Missing {assert_eq!(g.total.done,0);}
-            else {assert_eq!(g.total.done,copy.count);assert!(g.materials(None).is_empty());}
+            else {assert_eq!(g.total.done,copy.count);assert!(g.stock.all.iter().all(|m|m.pending()==0));}
         }
         eprintln!("survival={}/{}",g.total.done,g.total.total);
     }
@@ -101,6 +118,7 @@ fn main()->Result<(),String>{
     let bytes=format::encode(&copy,v)?;
     assert!(clip.same_blocks(&format::decode(&bytes,false)?));
     eprintln!("containers={} ignored={}",clip.cargo.len(),clip.ignored);
+    if clip.skipped_regions>0 {eprintln!("skipped_regions={}",clip.skipped_regions);}
     eprintln!("OK {:?} blocks={} palette={} actors={} skipped={} poses=8",clip.span,clip.count,
               clip.palette.len(),clip.actors.len(),clip.omitted);
     std::io::stdout().write_all(&bytes).map_err(|e|e.to_string())

@@ -7,14 +7,29 @@ pub const ID:&str="finterlab";
 pub const ROOT:&str="horizon-mod-data/finterlab/";
 pub type Rect=[f32;4];
 
+use crate::lang::Language;
+
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord)]
 pub enum Kind { Folder,Schem,Lite }
+
+#[derive(Clone,Copy,Default,Debug,PartialEq,Eq)]
+pub enum Order { #[default] Name, Largest, Smallest, Format }
+impl Order {
+    pub fn label(self,lang:Language)->&'static str {
+        match self {Self::Name=>"A–Z",Self::Largest=>lang.text("Mayor","Largest"),
+            Self::Smallest=>lang.text("Menor","Smallest"),Self::Format=>lang.text("Tipo","Type")}
+    }
+    fn next(self)->Self {
+        match self {Self::Name=>Self::Largest,Self::Largest=>Self::Smallest,
+            Self::Smallest=>Self::Format,Self::Format=>Self::Name}
+    }
+}
 
 impl Kind {
     fn of(file:&str)->Option<Self> {
         let (stem,ext)=file.rsplit_once('.')?;
         if stem.is_empty(){return None;}
-        if ext.eq_ignore_ascii_case("schem"){Some(Self::Schem)}
+        if ext.eq_ignore_ascii_case("schem") || ext.eq_ignore_ascii_case("schematic"){Some(Self::Schem)}
         else if ext.eq_ignore_ascii_case("litematic"){Some(Self::Lite)}
         else {None}
     }
@@ -78,6 +93,7 @@ pub struct Sample {
     pub name:String,
     pub clip:Arc<Blueprint>,
     pub model:mod_api::Scene,
+    pub chests:crate::special::Chests,
 }
 impl Sample {
     fn new(host:&dyn Host,name:String,clip:Blueprint)->Result<Arc<Self>,String> {
@@ -86,16 +102,25 @@ impl Sample {
     fn from_clip(host:&dyn Host,name:String,clip:Arc<Blueprint>)->Result<Arc<Self>,String> {
         let p=Pose::new([0;3],0,false).unwrap();
         let palette=clipboard::resolve_preview(host,&clip,p)?;
-        let blocks=clip.cells(p).step_by(clip.count.div_ceil(1024).max(1)).map(|(pos,m)|SceneBlock::new(pos,palette[m],None)).collect();
-        Ok(Arc::new(Self{name,clip,model:mod_api::Scene::new(blocks)}))
+        let mut chests=crate::special::Chests::default();
+        let blocks=clip.cells(p).step_by(clip.count.div_ceil(1024).max(1)).filter_map(|(pos,m)|{
+            let before=chests.faces.len();
+            crate::special::miniature(&mut chests.faces,pos,&clip.palette[m]);
+            (before==chests.faces.len()).then(||SceneBlock::new(pos,palette[m],None))
+        }).collect();
+        Ok(Arc::new(Self{name,clip,model:mod_api::Scene::new(blocks),chests}))
     }
 }
 
 #[derive(Debug,Copy,Clone,PartialEq,Eq)]
 pub enum Click {
-    Guide, Layer(i32), Materials, MatScope(bool), MatPrev, MatNext,
+    SmartBuilding, ToggleSmart, SmartSlot(i32), ToggleOrientation, ToggleVisual, ToggleStrict,
+    Graphics, RenderMode, Faces, Frustum, Strength(i32), GizmoSize(i32),
+    OutlinePage, Outline(crate::outline::Change),
+    Guide, Layer(i32), Navigate(i32), Materials, MatScope(bool), MatPrev, MatNext, MatSearch,
+    MatFilter, MatSort, MatStacks, MatExport, MatReset,
     Close, Files, Active, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
-    Filter(Option<Kind>), Prev, Next, View(i32), Model, Show, Save,
+    Filter(Option<Kind>), Sort, Prev, Next, View(i32), Model, Show, Save,
     Move, Rings, Rotate, Flip, Overlay, Check, Place, Cancel, Confirm, Hide, Paste, Undo, Redo,
 }
 
@@ -108,16 +133,39 @@ pub struct LayerSupplies {
 
 #[derive(Default,Clone)]
 pub struct Panel {
+    pub lang:Language,
+    pub graphics:bool,
+    pub smart_page:bool,
+    pub outline_page:bool,
+    pub outline_key:Option<String>,
+    pub smart:bool,
+    pub smart_slot:u8,
+    pub auto:bool,
+    pub strict:bool,
+    pub visual:bool,
+    pub smart_key:Option<String>,
+    pub rendering:crate::render::Settings,
     pub survival:bool,
     pub materials:bool,
     pub mat_layer:bool,
     pub layer_supplies:Option<LayerSupplies>,
     pub supplies:Arc<Vec<crate::survival::Material>>,
-    pub icons:Arc<std::collections::HashMap<String,Option<mod_api::ItemKey>>>,
+    pub icons:Arc<crate::supplies::Catalog>,
     pub progress:Option<String>,
+    pub mat_done:usize,
     pub unverified:usize,
     pub mat_offset:usize,
+    pub mat_query:String,
+    pub mat_filter:crate::supplies::Filter,
+    pub mat_sort:crate::supplies::Order,
+    pub mat_stacks:bool,
+    pub mat_save:u8,
+    pub mat_tick:u8,
+    pub bag:Option<Arc<std::collections::BTreeMap<usize,usize>>>,
+    pub mat_indices:Option<Arc<Vec<usize>>>,
     pub entries:Arc<Vec<Entry>>,
+    pub order:Order,
+    indices:Arc<Vec<usize>>,
     pub folder:String,
     pub active:bool,
     pub query:String,
@@ -134,6 +182,8 @@ pub struct Panel {
     pub overlay:bool,
     pub angle:i32,
     pub notice:Option<(String,bool)>,
+    pub key_warning:Option<Arc<str>>,
+    pub all_layers_key:Option<Arc<str>>,
     pub targets:Vec<(Rect,Click)>,
     pub pending:Option<Click>,
 }
@@ -152,13 +202,34 @@ impl Panel {
             (&layer.rows,layer.unverified)
         } else {(&self.supplies,self.unverified)}
     }
-
-    pub fn matches(&self)->Vec<usize> {
+    pub fn material_count(&self)->usize {
+        self.mat_indices.as_ref().map_or_else(||self.material_rows().0.len(),|v|v.len())
+    }
+    pub fn matches(&self)->&[usize] {&self.indices}
+    // Directory entries already have a stable alphabetical order. Sort a
+    // filtered index only on input, leaving file identities and ties intact.
+    pub(super) fn filter_files(&mut self) {
+        self.offset=0;
+        self.selected=None;
         let needle=self.query.trim().to_lowercase();
-        self.entries.iter().enumerate().filter_map(|(i,e)|{
+        let indices=Arc::make_mut(&mut self.indices);
+        indices.clear();
+        indices.extend(self.entries.iter().enumerate().filter_map(|(i,e)|{
             let kind=e.kind==Kind::Folder || self.filter.is_none() || self.filter==Some(e.kind);
             (kind && (needle.is_empty() || e.name.to_lowercase().contains(&needle))).then_some(i)
-        }).collect()
+        }));
+        if self.order!=Order::Name {
+            indices.sort_by_key(|&i|{
+                let e=&self.entries[i];
+                if e.kind==Kind::Folder {return (false,0);}
+                (true,match self.order {
+                    Order::Largest=>u64::MAX-e.bytes,
+                    Order::Smallest=>e.bytes,
+                    Order::Format=>e.kind as u64,
+                    Order::Name=>0,
+                })
+            });
+        }
     }
 
     fn scan(&mut self,host:&dyn Host,folder:String)->Result<(),String> {
@@ -166,9 +237,9 @@ impl Panel {
         if self.folder!=folder {self.filter=None;self.query.clear();}
         self.folder=folder;
         self.entries=Arc::new(items);
-        self.offset=0;
-        self.selected=None;
-        if more {self.notice=Some(("Se muestran las primeras 1024 entradas. Organízalas en subcarpetas.".into(),true));}
+        self.filter_files();
+        if more {self.notice=Some((self.lang.text("Se muestran las primeras 1024 entradas. Organízalas en subcarpetas.",
+            "Showing the first 1024 entries. Organize them in subfolders.").into(),true));}
         Ok(())
     }
 
@@ -181,13 +252,15 @@ impl Panel {
 
     pub fn push(&mut self,c:Option<char>) {
         use Click::*;
-        let field=match self.focus {Some(Search)=>&mut self.query,Some(Name)=>&mut self.filename,_=>return};
+        let field=match self.focus {Some(Search)=>&mut self.query,Some(Name)=>&mut self.filename,
+            Some(MatSearch) if self.materials=>&mut self.mat_query,_=>return};
         match c {
             None=>{field.pop();}
             Some(c) if !c.is_control() && c!='§' && field.chars().count()<48=>field.push(c),
             _=>return,
         }
-        if self.focus==Some(Search){self.offset=0;self.selected=None;}
+        if self.focus==Some(Search){self.filter_files();}
+        if self.focus==Some(MatSearch){self.filter_materials();self.mat_save=8;}
         self.targets.clear();
         self.notice=None;
     }
@@ -200,24 +273,44 @@ impl Panel {
         self.focus=None;
         self.targets.clear();
         match what {
-            Search|Name=>self.focus=Some(what),
-            Filter(k)=>{self.filter=k;self.offset=0;self.selected=None;}
-            Reset=>{self.offset=0;self.query.clear();self.selected=None;}
+            Search|Name|MatSearch=>self.focus=Some(what),
+            MatFilter=>{self.mat_filter=self.mat_filter.next();self.filter_materials();self.mat_save=1;}
+            MatSort=>{self.mat_sort=self.mat_sort.next();self.filter_materials();self.mat_save=1;}
+            MatStacks=>{self.mat_stacks=!self.mat_stacks;self.mat_save=1;}
+            MatReset=>{self.mat_query.clear();self.filter_materials();self.mat_save=1;}
+            Filter(k)=>{self.filter=k;self.filter_files();}
+            Sort=>{
+                let selected=self.selected.take();
+                self.order=self.order.next();
+                self.filter_files();
+                if let Some(sample)=selected {
+                    if let Some(row)=self.indices.iter().position(|&i|self.entries[i].name==sample.name) {
+                        let step=self.rows.max(1);
+                        self.offset=row/step*step;
+                        self.selected=Some(sample);
+                    }
+                }
+            }
+            Reset=>{self.query.clear();self.filter_files();}
             Prev|Next=>self.page(what==Next),
             View(step)=>self.angle=(self.angle+step).rem_euclid(8),
             Model=>self.angle=(self.angle+1)%8,
-            Active|Files=>{self.materials=false;self.active=what==Active;self.angle=0;}
-            Materials=>{self.materials=self.survival && self.progress.is_some();self.mat_offset=0;}
+            SmartBuilding=>self.smart_page=self.survival && self.active,
+            OutlinePage if self.graphics=>self.outline_page=!self.outline_page,
+            Graphics=>{self.graphics=!self.graphics || self.outline_page;self.outline_page=false;self.materials=false;self.smart_page=false;}
+            Active|Files=>{self.graphics=false;self.outline_page=false;self.smart_page=false;self.materials=false;self.active=what==Active;self.angle=0;}
+            Materials=>{self.materials=self.survival && self.progress.is_some();self.mat_offset=0;self.mat_tick=0;}
             MatScope(layer)=>{
                 if self.materials && (!layer || self.layer_supplies.is_some()) {
                     self.mat_layer=layer;
-                    self.mat_offset=0;
+                    self.filter_materials();
+                    self.mat_save=1;
                 }
             }
             MatPrev=>self.mat_offset=self.mat_offset.saturating_sub(self.rows.max(1)),
             MatNext=>{
                 let next=self.mat_offset+self.rows.max(1);
-                if next<self.material_rows().0.len(){self.mat_offset=next;}
+                if next<self.material_count(){self.mat_offset=next;}
             }
             Place if self.survival=>{},
             Place=>self.confirm=self.active && self.live.is_some(),
@@ -236,7 +329,13 @@ impl Panel {
     pub fn key(&mut self,key:&str)->bool {
         use Click::*;
         match key {
+            "key.keyboard.escape" if self.graphics=>self.queue(Graphics),
+            _ if self.graphics=>{},
+            "key.keyboard.escape" if self.smart_page=>self.queue(Active),
+            _ if self.smart_page=>{},
             "key.keyboard.escape" if self.materials=>self.queue(Active),
+            "key.keyboard.tab" if self.materials=>self.queue(MatSearch),
+            "key.keyboard.backspace" if self.materials=>self.push(None),
             "key.keyboard.page.down"|"key.keyboard.right" if self.materials=>self.queue(MatNext),
             "key.keyboard.page.up"|"key.keyboard.left" if self.materials=>self.queue(MatPrev),
             _ if self.materials=>{},
@@ -263,21 +362,31 @@ impl Panel {
 
 impl FinterLab {
     fn snapshot(&self,host:&dyn ClientHost,ui:&mut Panel)->Result<(),String> {
+        let bindings=crate::shortcuts::Bindings::read(host);
+        ui.key_warning=bindings.warning(ui.lang).map(Arc::from);
+        ui.all_layers_key=bindings.all_layers_label(ui.lang).map(Arc::from);
+        ui.smart_key=bindings.smart_label(ui.lang);
+        ui.outline_key=bindings.outline_label(ui.lang);
         let in_survival=crate::guide::mode(host)==Some(mod_api::GameMode::Survival);
-        let inventory=if in_survival {crate::guide::inventory(host)}else{None};
+        if in_survival {ui.load_preferences(host);}
         let (copy,name,p,serial,oriented)={
-            let state=self.state();
+            let mut state=self.state();
+            state.lang=ui.lang;
+            ui.rendering=state.rendering;
+            ui.smart=state.smart.enabled;
+            ui.smart_slot=state.smart.slot;
+            ui.auto=state.smart.auto;
+            ui.strict=state.smart.strict;
+            ui.visual=state.smart.visual;
+            if let Some(mode)=state.mode {
+                ui.rendering.solid=state.rendering.solid_for(mode,state.guide.is_some());
+            }
             ui.survival=in_survival;
             ui.overlay=state.overlay();
             let oriented=state.guide.as_ref().map(|g|{
-                ui.progress=Some(format!("{} · {}/{}",g.layer_name(),g.total.done,g.total.total));
-                ui.supplies=Arc::new(g.materials(inventory.as_ref()));
-                ui.unverified=g.total.unknown;
-                ui.layer_supplies=g.view.layer.and_then(|y|{
-                    Some(LayerSupplies{y:g.min[1]+y,rows:Arc::new(g.layer_materials(inventory.as_ref())?),
-                        unverified:g.current().unknown})
-                });
-                ui.mat_layer=ui.layer_supplies.is_some();
+                let label=g.layer_name(ui.lang);
+                let p=g.current();
+                ui.progress=Some(format!("{label} · {}/{}",p.done,p.total));
                 g.view.clip.clone()
             });
             let active=state.mode.is_some() && state.mode!=Some(Mode::Selection);
@@ -288,7 +397,7 @@ impl FinterLab {
         ui.serial=serial;
         ui.current=None;
         if let Some(clip)=oriented {
-            let name=if copy.is_none() {"Arco de prueba".to_owned()}else{name};
+            let name=if copy.is_none() {ui.lang.text("Arco de prueba","Test arch").to_owned()}else{name};
             ui.current=Some(Sample::from_clip(host,name,clip)?);
         } else if let Some(clip)=copy {
             let p=p.unwrap_or_else(||Pose::new([0;3],0,false).unwrap());
@@ -302,11 +411,77 @@ impl FinterLab {
     fn run_button(&self,host:&mut dyn ClientHost,ui:&mut Panel,button:Click)->Result<bool,String> {
         use Click::*;
         let confirmed=std::mem::take(&mut ui.confirm);
+        if !matches!(button,Close|RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_)|Outline(_)) {
+            let state=self.state();
+            if state.build.is_some(){return Err(state.busy().into());}
+        }
         match button {
             Close=>return Ok(true),
+            MatExport if ui.materials=>ui.export_materials(host)?,
+            Outline(change) if ui.outline_page=>{
+                let result=self.change_outline(host,ui.survival,change);
+                ui.rendering.outline=self.state().rendering.outline;
+                result?;
+            }
+            ToggleSmart if ui.active && ui.survival=>{
+                ui.smart=self.toggle_smart(host)?;
+                ui.notice=Some((if ui.smart {ui.lang.text("Colocación asistida activada","Smart Placement on")}
+                    else {ui.lang.text("Colocación asistida desactivada","Smart Placement off")}.into(),false));
+            }
+            ToggleOrientation|ToggleVisual|ToggleStrict if ui.smart_page && ui.survival=>{
+                let setting=|ui:&Panel|match button {
+                    ToggleOrientation=>(crate::smart::AUTO,ui.auto),
+                    ToggleStrict=>(crate::smart::STRICT,ui.strict),
+                    _=>(crate::smart::VISUAL,ui.visual),
+                };
+                let (key,old)=setting(ui);
+                let value=!old;
+                host.set_setting(ID,key,if value {"true"}else{"false"});
+                self.read_smart(host);
+                let st=self.state();
+                ui.auto=st.smart.auto;
+                ui.strict=st.smart.strict;
+                ui.visual=st.smart.visual;
+                if setting(ui).1!=value {
+                    return Err(ui.lang.text("No se pudo guardar el ajuste.","Could not save setting.").into());
+                }
+                ui.notice=None;
+            }
+            SmartSlot(delta) if ui.smart_page && ui.survival=>{
+                let slot=(i32::from(self.state().smart.slot)+delta).clamp(0,9) as u8;
+                host.set_setting(ID,crate::smart::SLOT,&slot.to_string());
+                self.read_smart(host);
+                ui.smart_slot=self.state().smart.slot;
+                if ui.smart_slot!=slot {return Err(ui.lang.text("No se pudo guardar el ajuste.","Could not save setting.").into());}
+            }
+            RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_) if ui.graphics=>{
+                let current=ui.rendering;
+                let (key,value)=match button {
+                    RenderMode=>("render_mode",u8::from(current.solid).to_string()),
+                    Faces=>("face_culling",(!current.faces).to_string()),
+                    Frustum=>("frustum_culling",(!current.frustum).to_string()),
+                    GizmoSize(delta)=>("gizmo_size",(current.gizmo_size as i32+delta).clamp(60,140).to_string()),
+                    Strength(delta) if !current.solid=>("ghost_strength",
+                        (current.strength() as i32+delta).clamp(25,150).to_string()),
+                    _=>return Ok(false),
+                };
+                host.set_setting(ID,key,&value);
+                let settings=crate::render::Settings::read(host);
+                let saved=match button {
+                    RenderMode=>settings.solid!=current.solid,
+                    Faces=>settings.faces!=current.faces,
+                    Frustum=>settings.frustum!=current.frustum,
+                    GizmoSize(_)=>settings.gizmo_size.to_string()==value,
+                    _=>settings.strength().to_string()==value,
+                };
+                if !saved {return Err(ui.lang.text("No se pudo guardar el ajuste.","Could not save setting.").into());}
+                self.state().apply_rendering(settings,button==RenderMode);
+                ui.rendering=settings;
+                if button!=RenderMode {ui.rendering.solid=current.solid;}
+            }
             OpenFolder=>{
-                if !host.open_folder(ClientFolder::Data){return Err(format!("Abre la carpeta {ROOT}"));}
-                ui.notice=Some(("Añade tus archivos y pulsa Actualizar.".into(),false));
+                if !host.open_folder(ClientFolder::Data){return Err(format!("{} {ROOT}",ui.lang.text("Abre la carpeta","Open folder")));}
+                ui.notice=Some((ui.lang.text("Añade tus archivos y pulsa Actualizar.","Add files and press Refresh.").into(),false));
             }
             Refresh=>ui.scan(host,ui.folder.clone())?,
             Parent=>{
@@ -314,40 +489,40 @@ impl FinterLab {
                 ui.scan(host,parent)?;
             }
             Select(index)=>{
-                let entry=ui.entries.get(index).ok_or("Actualiza la lista.")?;
+                let entry=ui.entries.get(index).ok_or(ui.lang.text("Actualiza la lista.","Refresh the list."))?;
                 let path=child(&ui.folder,&entry.name)?;
                 if entry.kind==Kind::Folder {ui.scan(host,path.as_str().to_owned())?;}
                 else {
                     ui.selected=None;
                     let clip=clipboard::read_plan(host,path.as_str(),entry.kind==Kind::Lite)?;
-                    let note=clip.cargo_notice();
-                    if !note.is_empty(){ui.notice=Some((note,clip.ignored>0));}
+                    let note=clip.cargo_notice(ui.lang);
+                    ui.notice=(!note.is_empty()).then_some((note,clip.ignored+clip.skipped_blocks+clip.adjusted_states+clip.skipped_regions>0));
                     ui.selected=Some(Sample::new(host,entry.name.clone(),clip)?);
                     ui.angle=0;
                 }
             }
             Show=>{
-                let chosen=ui.selected.as_ref().ok_or("Selecciona un plano.")?;
+                let chosen=ui.selected.as_ref().ok_or(ui.lang.text("Selecciona un plano.","Select a plan."))?;
                 self.show_clip(chosen.clip.clone(),chosen.name.clone());
                 return Ok(true);
             }
             Save=>{
-                let plan=ui.current.as_ref().ok_or("Primero copia o carga un plano.")?;
+                let plan=ui.current.as_ref().ok_or(ui.lang.text("Primero copia o carga un plano.","Copy or load a plan first."))?;
                 let dest=destination(&ui.folder,&ui.filename)?;
                 let fs=host.data_files();
                 if fs.stat(&dest).map_err(|e|e.to_string())?.is_some(){
-                    return Err("Ya existe. Elige otro nombre.".into());
+                    return Err(ui.lang.text("Ya existe. Elige otro nombre.","Already exists. Choose another name.").into());
                 }
                 clipboard::write_schem(host,&dest,&plan.clip,Pose::new([0;3],0,false).unwrap())?;
                 ui.filename.clear();
                 ui.query.clear();ui.filter=None;
                 ui.scan(host,ui.folder.clone())?;
                 ui.active=false;
-                ui.notice=Some((format!("Guardado · {}",dest.as_str()),false));
+                ui.notice=Some((format!("{} · {}",ui.lang.text("Guardado","Saved"),dest.as_str()),false));
             }
             Overlay=>{
                 let mut state=self.state();
-                if state.serial!=ui.serial || ui.live.is_none(){return Err("La vista cambió. Revisa el plano.".into());}
+                if state.serial!=ui.serial || ui.live.is_none(){return Err(ui.lang.text("La vista cambió. Revisa el plano.","The view changed. Check the plan.").into());}
                 let note=state.command(Action::Overlay(!ui.overlay));
                 ui.overlay=state.overlay();
                 ui.serial=state.serial;
@@ -359,23 +534,24 @@ impl FinterLab {
                     Rotate=>Action::Rotate(1),Flip=>Action::Flip(0),_=>Action::Clear,
                 };
                 let mut state=self.state();
-                if state.serial!=ui.serial || ui.live.is_none(){return Err("La vista cambió. Abre la biblioteca otra vez.".into());}
+                if state.serial!=ui.serial || ui.live.is_none(){return Err(ui.lang.text("La vista cambió. Abre la biblioteca otra vez.","The view changed. Reopen the library.").into());}
                 state.command(action);
                 return Ok(true);
             }
             Paste=>{self.library(host,Tool::Paste)?;return Ok(true);}
-            Guide|Layer(_)=>{
+            Guide|Layer(_)|Navigate(_)=>{
                 if !ui.survival || ui.live.is_none() || self.state().serial!=ui.serial {
-                    return Err("Revisa de nuevo el plano en supervivencia.".into());
+                    return Err(ui.lang.text("Revisa de nuevo el plano en supervivencia.","Check the plan again in survival.").into());
                 }
                 if let Layer(dir)=button {self.state().layer(dir)?;}
+                else if let Navigate(dir)=button {self.state().navigate(dir)?;}
                 else {self.start_guide(host,Operation::Check)?;}
                 return Ok(true);
             }
             Confirm|Check|Undo|Redo=>{
                 if button==Confirm && (!confirmed || !ui.active || ui.live.is_none()) {return Ok(false);}
                 if matches!(button,Check|Confirm) && self.state().serial!=ui.serial {
-                    return Err("El plano cambió. Revisa la vista previa.".into());
+                    return Err(ui.lang.text("El plano cambió. Revisa la vista previa.","The plan changed. Check the preview.").into());
                 }
                 self.request(host,match button {
                     Check=>Operation::Check,Undo=>Operation::Undo,Redo=>Operation::Redo,_=>Operation::Place
@@ -398,38 +574,47 @@ impl FinterLab {
         };
         if !opening && !visible {return;}
         if opening {
+            let lang=crate::language(host);
             if !host.client_session().client_server().is_some_and(|s|s.integrated_local){
                 self.desk().open=0;
-                let _=host.chat_line(crate::line("Abre un mundo local de un jugador.".into()));
+                let _=host.chat_line(crate::line(lang.text("Abre un mundo local de un jugador.","Open a local single-player world.").into()));
                 return;
             }
             if !host.mod_screen_open(ID) {
                 let done={let mut d=self.desk();d.open=d.open.saturating_sub(1);d.open==0};
-                if done {let _=host.chat_line(crate::line("Cierra el menú actual y pulsa F8.".into()));}
+                if done {let _=host.chat_line(crate::line(lang.text("Cierra el menú actual y pulsa F8.","Close the current menu and press F8.").into()));}
                 return;
             }
-            let mut ui=Panel::default();
+            let mut ui=Panel{lang,..Panel::default()};
             let folder=self.desk().folder.clone();
             if let Err(e)=ui.scan(host,folder.clone()) {
                 if !folder.is_empty(){let _=ui.scan(host,String::new());}
-                ui.notice=Some((e,true));
+                ui.notice=Some((lang.diagnostic(e),true));
             }
-            if let Err(e)=self.snapshot(host,&mut ui){ui.notice=Some((e,true));}
+            if let Err(e)=self.snapshot(host,&mut ui){ui.notice=Some((lang.diagnostic(e),true));}
             ui.active=ui.live.is_some() && (ui.current.is_some() || ui.survival);
             let mut d=self.desk();d.open=0;d.panel=Some(ui);
             return;
         }
-        if host.mod_screen()!=Some(ID) {self.desk().panel=None;return;}
+        let closed=host.mod_screen()!=Some(ID);
         let mut ui={
             let mut d=self.desk();
-            if d.panel.as_ref().and_then(|p|p.pending).is_none(){return;}
-            d.panel.take().unwrap()
+            if !closed && d.panel.as_ref().is_some_and(|p|!p.materials && p.mat_save==0 && p.pending.is_none()){return;}
+            let Some(ui)=d.panel.take() else{return};
+            ui
         };
-        let button=ui.pending.take().unwrap();
-        match self.run_button(host,&mut ui,button) {
-            Ok(true)=>{host.mod_screen_close(ID);return;}
-            Ok(false)=>{},
-            Err(e)=>ui.notice=Some((e,true)),
+        if ui.mat_save>0 {
+            ui.mat_save-=1;
+            if closed || ui.pending.is_some() || ui.mat_save==0 {ui.save_preferences(host);}
+        }
+        if closed {return;}
+        if ui.materials {self.refresh_materials(host,&mut ui);}
+        if let Some(button)=ui.pending.take() {
+            match self.run_button(host,&mut ui,button) {
+                Ok(true)=>{host.mod_screen_close(ID);return;}
+                Ok(false)=>{},
+                Err(e)=>ui.notice=Some((ui.lang.diagnostic(e),true)),
+            }
         }
         let mut d=self.desk();d.folder=ui.folder.clone();d.panel=Some(ui);
     }
@@ -438,6 +623,119 @@ impl FinterLab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[derive(Default)]
+    struct Prefs {
+        enabled:std::cell::Cell<bool>,
+        slot:std::cell::Cell<u8>,
+        auto:std::cell::Cell<Option<bool>>,
+        strict:std::cell::Cell<Option<bool>>,
+        visual:std::cell::Cell<Option<bool>>,
+        refuse:bool,
+    }
+    impl mod_api::Host for Prefs {}
+    mod_api::impl_host_areas!(Prefs,except(config));
+    impl mod_api::ClientHost for Prefs {}
+    mod_api::impl_client_host_areas!(Prefs,except(config));
+    impl mod_api::prelude::ConfigHost for Prefs {
+        fn set_setting(&self,id:&str,key:&str,value:&str){
+            assert_eq!(id,ID);
+            if self.refuse {return;}
+            match key {
+                "smart_placement"=>self.enabled.set(value.parse().unwrap()),
+                "smart_slot"=>self.slot.set(value.parse().unwrap()),
+                "smart_orientation"=>self.auto.set(Some(value.parse().unwrap())),
+                "smart_strict"=>self.strict.set(Some(value.parse().unwrap())),
+                "smart_visual"=>self.visual.set(Some(value.parse().unwrap())),
+                _=>panic!("unexpected preference"),
+            }
+        }
+    }
+    impl mod_api::prelude::ConfigClientHost for Prefs {
+        fn setting_bool(&self,key:&str)->Option<bool>{
+            match key {
+                "smart_placement"=>Some(self.enabled.get()),
+                "smart_orientation"=>self.auto.get(),
+                "smart_strict"=>self.strict.get(),
+                "smart_visual"=>self.visual.get(),
+                _=>None,
+            }
+        }
+        fn setting_f64(&self,key:&str)->Option<f64>{
+            (key=="smart_slot").then(||f64::from(self.slot.get()))
+        }
+    }
+    #[test]
+    fn orientation_preferences_survive_reconnect_independently_of_refill_and_activation(){
+        let app=FinterLab::default();
+        let mut host=Prefs::default();
+        host.enabled.set(true);
+        host.slot.set(3);
+        assert!(app.read_smart(&host));
+        let mut ui=Panel{survival:true,active:true,smart_page:true,auto:true,visual:true,..Default::default()};
+        assert!(app.state().smart.auto);
+        assert!(app.state().smart.visual);
+        assert!(!app.state().smart.strict);
+        app.run_button(&mut host,&mut ui,Click::ToggleStrict).unwrap();
+        assert!(ui.strict);
+        for (click,auto,visual) in [(Click::ToggleVisual,true,false),(Click::ToggleOrientation,false,false),
+            (Click::ToggleVisual,false,true)] {
+            app.run_button(&mut host,&mut ui,click).unwrap();
+            assert_eq!((ui.auto,ui.visual),(auto,visual));
+            app.state().leave_world();
+            let fresh=FinterLab::default();
+            assert!(fresh.read_smart(&host));
+            let st=fresh.state();
+            assert!(st.smart.strict);
+            assert_eq!((st.smart.auto,st.smart.visual,st.smart.slot),(auto,visual,3));
+        }
+        host.refuse=true;
+        assert!(app.run_button(&mut host,&mut ui,Click::ToggleOrientation).is_err());
+        assert!(!ui.auto && ui.visual);
+    }
+    #[test]
+    fn f8_toggles_with_a_key_conflict_and_restores_slot_preferences(){
+        let app=FinterLab::default();
+        let mut host=Prefs::default();
+        host.slot.set(9);
+        assert!(!app.read_smart(&host));
+        let mut ui=Panel{active:true,survival:true,key_warning:Some("K conflict".into()),..Default::default()};
+        ui.queue(Click::ToggleSmart);
+        let click=ui.pending.take().unwrap();
+        assert!(!app.run_button(&mut host,&mut ui,click).unwrap());
+        assert!(ui.smart && app.state().smart.enabled);
+        ui.queue(Click::SmartBuilding);
+        app.run_button(&mut host,&mut ui,Click::SmartSlot(-1)).unwrap();
+        assert_eq!(ui.smart_slot,8);
+        let restored=FinterLab::default();
+        assert!(restored.read_smart(&host));
+        assert_eq!(restored.state().smart.slot,8);
+        // Keyboard path and both F8 buttons share the same persisted state.
+        assert!(!restored.toggle_smart(&mut host).unwrap());
+        restored.run_button(&mut host,&mut ui,Click::ToggleSmart).unwrap();
+        assert!(ui.smart && restored.state().smart.enabled);
+        host.refuse=true;
+        assert!(restored.run_button(&mut host,&mut ui,Click::ToggleSmart).is_err());
+        assert!(ui.smart && restored.state().smart.enabled);
+    }
+    #[test]
+    fn material_search_is_cached_separate_from_files_and_resets_paging(){
+        use Click::*;
+        let mut p=Panel{survival:true,materials:true,query:"casa".into(),mat_offset:50,..Default::default()};
+        p.supplies=Arc::new([("oak_log",Some(2)),("dark_oak_log",Some(0)),("glass",None)].map(|(name,have)|
+            crate::survival::Material{id:format!("minecraft:{name}"),total:2,placed:0,need:2,have}).to_vec());
+        p.queue(MatSearch);
+        for c in "OAK LOG".chars(){p.push(Some(c));}
+        assert_eq!(p.mat_offset,0);
+        assert_eq!(p.material_count(),2);
+        p.queue(MatFilter);
+        assert_eq!(p.mat_indices.as_ref().unwrap().as_slice(),[1]);
+        p.queue(MatNext);
+        assert_eq!(p.mat_offset,0);
+        assert_eq!(p.query,"casa");
+        p.queue(MatSearch);
+        p.key("key.keyboard.backspace");
+        assert_eq!(p.mat_query,"OAK LO");
+    }
     #[test]
     fn names_allow_spaces_unicode_and_folders_but_cannot_escape() {
         assert_eq!(destination("Casas"," Cabaña del sur.SCHEM ").unwrap().as_str(),"Casas/Cabaña del sur.schem");
@@ -446,7 +744,8 @@ mod tests {
         }
         assert_eq!(Kind::of("castillo.v2.LITEMATIC"),Some(Kind::Lite));
         assert_eq!(Kind::of("slot-1.schem"),Some(Kind::Schem));
-        for other in ["foo.schematic","x.schem.old","x.txt","schem"]{assert_eq!(Kind::of(other),None);}
+        assert_eq!(Kind::of("foo.SCHEMATIC"),Some(Kind::Schem));
+        for other in ["x.schem.old","x.txt","schem"]{assert_eq!(Kind::of(other),None);}
     }
     #[test]
     fn search_filters_paging_and_unicode_edits_preserve_entry_identity() {
@@ -454,6 +753,7 @@ mod tests {
         p.rows=2;
         p.entries=Arc::new(["Río","Casa.SCHEM","Bote.schem","Casa Azul.litematic","CASA 2.schem"]
             .into_iter().map(|name|Entry{name:name.to_owned(),kind:Kind::of(name).unwrap_or(Kind::Folder),bytes:0}).collect());
+        p.filter_files();
         p.queue(Click::Next);p.queue(Click::Next);p.queue(Click::Next);
         assert_eq!(p.offset,4);
         p.queue(Click::Filter(Some(Kind::Lite)));
@@ -463,6 +763,40 @@ mod tests {
         assert!(p.matches().is_empty());
         p.key("key.keyboard.backspace");p.push(Some('a'));
         assert_eq!(p.matches(),vec![3]);
+        p.key("key.keyboard.enter");
+        assert_eq!(p.pending,Some(Click::Select(3)));
+    }
+    #[test]
+    fn library_language_follows_applied_english_locales_and_defaults_to_spanish(){
+        for code in ["en_US","EN-gb","en"]{
+            assert_eq!(Order::Format.label(Language::from_code(Some(code))),"Type");
+        }
+        for code in [None,Some("es_cl"),Some("fr_fr"),Some("english")]{
+            assert_eq!(Order::Format.label(Language::from_code(code)),"Tipo");
+        }
+    }
+    #[test]
+    fn ordering_is_stable_across_search_pages_and_clicks(){
+        let mut p=Panel::default();
+        p.entries=Arc::new([("Carpeta",0),("A.litematic",17),("B.schem",5),("C.schem",17)]
+            .map(|(name,bytes)|Entry{name:name.into(),bytes,kind:Kind::of(name).unwrap_or(Kind::Folder)}).to_vec());
+        p.filter_files();
+        let original=p.clone();
+        p.offset=2;
+        p.queue(Click::Sort);
+        assert_eq!(p.matches(),[0,1,3,2]);
+        assert_eq!(p.offset,0);
+        assert_eq!(original.matches(),[0,1,2,3]);
+        p.queue(Click::Sort);
+        assert_eq!(p.matches(),[0,2,1,3]);
+        p.queue(Click::Sort);
+        assert_eq!(p.matches(),[0,2,3,1]);
+        p.queue(Click::Sort);
+        assert_eq!(p.matches(),original.matches());
+        p.queue(Click::Sort);
+        p.queue(Click::Search);
+        for c in "schem".chars(){p.push(Some(c));}
+        assert_eq!(p.matches(),[3,2]);
         p.key("key.keyboard.enter");
         assert_eq!(p.pending,Some(Click::Select(3)));
     }
@@ -478,6 +812,7 @@ mod tests {
         p.queue(Click::Undo);assert!(p.pending.is_none());
         assert!(p.key("key.keyboard.escape"));assert!(!p.confirm);
         p.queue(Click::Place);p.queue(Click::Confirm);
+        p.queue(Click::Confirm);p.queue(Click::Place);
         assert_eq!(p.pending,Some(Click::Confirm));
     }
 }

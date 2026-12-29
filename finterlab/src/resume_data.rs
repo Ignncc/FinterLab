@@ -5,7 +5,8 @@ use flate2::{Compression,bufread::GzDecoder,write::GzEncoder};
 use std::{io::{Read,Write},sync::Arc};
 
 const MAGIC:&[u8]=b"FLAB-GUIDE\x01";
-pub const MAX:usize=64*1024*1024;
+const WITH_NOTICES:&[u8]=b"FLAB-GUIDE\x02";
+pub const MAX:usize=crate::blueprint::MAX_PLAN;
 const BAD:&str="Guía guardada incompleta o incompatible.";
 
 #[derive(Clone,Debug,PartialEq,Eq)]
@@ -69,8 +70,13 @@ fn get_text(r:&mut &[u8])->Result<String,&'static str> {
     Ok(std::str::from_utf8(take(r,len)?).map_err(|_|BAD)?.into())
 }
 
+fn version(bytes:&mut &[u8])->Result<bool,&'static str> {
+    match take(bytes,MAGIC.len())? {
+        MAGIC=>Ok(false), WITH_NOTICES=>Ok(true), _=>Err(BAD),
+    }
+}
 pub fn owner(mut bytes:&[u8])->Result<WorldKey,&'static str> {
-    if take(&mut bytes,MAGIC.len())?!=MAGIC{return Err(BAD);}
+    version(&mut bytes)?;
     let folder=get_text(&mut bytes)?;
     let dimension=get_text(&mut bytes)?;
     WorldKey::new(&folder,&dimension).ok_or(BAD)
@@ -79,11 +85,7 @@ pub fn owner(mut bytes:&[u8])->Result<WorldKey,&'static str> {
 pub fn encode(key:&WorldKey,s:&Snapshot)->Result<Vec<u8>,&'static str> {
     if !s.valid(){return Err(BAD);}
     let payload=if let Some(source)=&s.source {
-        // Volume is bounded before the pack allocates; all remaining bytes
-        // are bounded immediately after serialization.
-        if source.data.len()>MAX/2{return Err("El plano es demasiado grande para guardado automático.");}
-        let raw=source.pack();
-        if raw.len()>MAX{return Err("El plano es demasiado grande para guardado automático.");}
+        let raw=source.pack_limited(MAX)?;
         let mut z=GzEncoder::new(Vec::new(),Compression::fast());
         z.write_all(&raw).map_err(|_|BAD)?;
         z.finish().map_err(|_|BAD)?
@@ -93,7 +95,9 @@ pub fn encode(key:&WorldKey,s:&Snapshot)->Result<Vec<u8>,&'static str> {
 
 fn with_payload(key:&WorldKey,s:&Snapshot,payload:&[u8])->Result<Vec<u8>,&'static str> {
     let mut bytes=Vec::new();
-    bytes.extend(MAGIC);
+    let notices=s.source.as_ref().filter(|c|c.skipped_blocks!=0 || c.skipped_regions!=0 ||
+        c.adjusted_states!=0 || c.first_unknown.is_some());
+    bytes.extend(if notices.is_some(){WITH_NOTICES}else{MAGIC});
     put_text(&mut bytes,&key.folder);
     put_text(&mut bytes,&key.dimension);
     put_text(&mut bytes,&s.name);
@@ -103,12 +107,22 @@ fn with_payload(key:&WorldKey,s:&Snapshot,payload:&[u8])->Result<Vec<u8>,&'stati
     let (omitted,ignored)=s.source.as_ref().map_or((0,0),|b|(b.omitted,b.ignored));
     bytes.extend(u32::try_from(omitted).map_err(|_|BAD)?.to_le_bytes());
     bytes.extend(u32::try_from(ignored).map_err(|_|BAD)?.to_le_bytes());
+    if let Some(c)=notices {
+        for n in [c.skipped_blocks,c.skipped_regions,c.adjusted_states] {
+            bytes.extend(u32::try_from(n).map_err(|_|BAD)?.to_le_bytes());
+        }
+        put_text(&mut bytes,c.first_unknown.as_deref().unwrap_or(""));
+    }
     if bytes.len()+payload.len()>MAX{return Err(BAD);}
     bytes.extend(payload);Ok(bytes)
 }
 
-fn split<'a>(key:&WorldKey,mut bytes:&'a [u8])->Result<(String,Pose,Option<i32>,u32,u32,&'a [u8]),&'static str> {
-    if bytes.len()>MAX || take(&mut bytes,MAGIC.len())?!=MAGIC{return Err(BAD);}
+struct Record<'a> {
+    name:String,pose:Pose,layer:Option<i32>,counts:[usize;5],example:Option<String>,payload:&'a [u8],
+}
+fn split<'a>(key:&WorldKey,mut bytes:&'a [u8])->Result<Record<'a>,&'static str> {
+    if bytes.len()>MAX{return Err(BAD);}
+    let extended=version(&mut bytes)?;
     let folder=get_text(&mut bytes)?;
     let dimension=get_text(&mut bytes)?;
     if key.folder!=folder || key.dimension!=dimension{return Err("La guía guardada pertenece a otro mundo o dimensión.");}
@@ -118,16 +132,22 @@ fn split<'a>(key:&WorldKey,mut bytes:&'a [u8])->Result<(String,Pose,Option<i32>,
     if flags[1]>1 || flags[2]>1{return Err(BAD);}
     let pose=Pose::new(min,flags[0].into(),flags[1]==1).ok_or(BAD)?;
     let layer=match number(&mut bytes)? as i32 {-1=>None,y if y>=0=>Some(y),_=>return Err(BAD)};
-    let omitted=number(&mut bytes)?;
-    let ignored=number(&mut bytes)?;
+    let mut counts=[0;5];
+    for n in &mut counts[..if extended {5}else{2}] {*n=number(&mut bytes)? as usize;}
+    let example=if extended {
+        let text=get_text(&mut bytes)?;
+        if flags[2]==0 || text.len()>48 ||
+            !text.bytes().all(|b|b.is_ascii_alphanumeric() || b":/_.-[]=,".contains(&b)) {return Err(BAD);}
+        (!text.is_empty()).then_some(text)
+    }else{None};
     if (flags[2]==1)==bytes.is_empty(){return Err(BAD);}
-    Ok((name,pose,layer,omitted,ignored,bytes))
+    Ok(Record{name,pose,layer,counts,example,payload:bytes})
 }
 
 pub fn decode(key:&WorldKey,bytes:&[u8])->Result<Snapshot,&'static str> {
-    let (name,mut pose,layer,omitted,ignored,payload)=split(key,bytes)?;
+    let Record{name,mut pose,layer,counts,example,payload}=split(key,bytes)?;
     let source=if payload.is_empty(){
-        if omitted!=0 || ignored!=0{return Err(BAD);}
+        if counts!=[0;5]{return Err(BAD);}
         None
     }else{
         let mut z=GzDecoder::new(payload).take(MAX as u64+1);
@@ -135,8 +155,8 @@ pub fn decode(key:&WorldKey,bytes:&[u8])->Result<Snapshot,&'static str> {
         z.read_to_end(&mut raw).map_err(|_|BAD)?;
         if raw.len()>MAX || !z.into_inner().into_inner().is_empty(){return Err(BAD);}
         let mut clip=Blueprint::unpack(&raw)?;
-        clip.omitted=omitted as usize;
-        clip.ignored=ignored as usize;
+        [clip.omitted,clip.ignored,clip.skipped_blocks,clip.skipped_regions,clip.adjusted_states]=counts;
+        clip.first_unknown=example;
         pose=pose.with_span(clip.span);
         Some(Arc::new(clip))
     };
@@ -149,8 +169,7 @@ pub fn decode(key:&WorldKey,bytes:&[u8])->Result<Snapshot,&'static str> {
 // recompress a large clipboard. The caller validates the source identity.
 pub fn relayer(key:&WorldKey,s:&Snapshot,previous:&[u8])->Result<Vec<u8>,&'static str> {
     if !s.valid(){return Err(BAD);}
-    let (_,_,_,_,_,payload)=split(key,previous)?;
-    with_payload(key,s,payload)
+    with_payload(key,s,split(key,previous)?.payload)
 }
 
 #[cfg(test)]
@@ -189,10 +208,31 @@ mod tests {
         assert_eq!((b.omitted,b.ignored),(2,3));
         let mut changed=s.clone();changed.layer=None;
         let bytes2=relayer(&key,&changed,&bytes).unwrap();
-        assert_eq!(split(&key,&bytes).unwrap().5,split(&key,&bytes2).unwrap().5);
+        assert!(bytes.starts_with(MAGIC));
+        assert_eq!(split(&key,&bytes).unwrap().payload,split(&key,&bytes2).unwrap().payload);
         assert_eq!(decode(&key,&bytes2).unwrap().layer,None);
     }
 
+    #[test]
+    fn partial_import_notices_survive_relayer_and_corruption_is_rejected() {
+        let k=key("Casa","minecraft:overworld");
+        let mut s=fixture();
+        let b=Arc::make_mut(s.source.as_mut().unwrap());
+        b.skipped_blocks=3;b.skipped_regions=1;b.adjusted_states=5;b.first_unknown=Some("mod:tile".into());
+        let notice=b.cargo_notice(crate::lang::Language::Spanish);
+        let mut bytes=encode(&k,&s).unwrap();
+        assert!(bytes.starts_with(WITH_NOTICES));
+        assert_eq!(owner(&bytes).unwrap(),k);
+        s.layer=None;
+        let changed=relayer(&k,&s,&bytes).unwrap();
+        let restored=decode(&k,&changed).unwrap().source.unwrap();
+        assert_eq!(restored.cargo_notice(crate::lang::Language::Spanish),notice);
+        assert!(restored.cargo_notice(crate::lang::Language::English).contains("blocks skipped"));
+        let end=bytes.len()-split(&k,&bytes).unwrap().payload.len();
+        for n in 0..=end {assert!(decode(&k,&bytes[..n]).is_err());}
+        bytes[end-1]=b'\n';
+        assert!(decode(&k,&bytes).is_err());
+    }
     #[test]
     fn demo_and_bad_or_cross_world_records() {
         let k=key("Casa","minecraft:overworld");
@@ -204,7 +244,7 @@ mod tests {
         for end in 0..bytes.len() {assert!(decode(&k,&bytes[..end]).is_err());}
         let mut s=fixture();s.layer=Some(99);assert!(encode(&k,&s).is_err());
         let mut invalid=encode(&k,&fixture()).unwrap();
-        let header_len=invalid.len()-split(&k,&invalid).unwrap().5.len();
+        let header_len=invalid.len()-split(&k,&invalid).unwrap().payload.len();
         assert!(decode(&k,&invalid[..header_len]).is_err());
         invalid.push(42);
         assert!(decode(&k,&invalid).is_err());

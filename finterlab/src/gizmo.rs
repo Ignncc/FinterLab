@@ -16,12 +16,12 @@ pub fn point(pivot:V,axis:usize,angle:f64,radius:f64)->V {
     p
 }
 
-pub fn vertex(pivot:V,axis:usize,k:usize)->V {
+pub fn vertex(pivot:V,axis:usize,k:usize,radius:f64)->V {
     static CIRCLE:OnceLock<[(f64,f64);SEGMENTS]>=OnceLock::new();
     let (sin,cos)=CIRCLE.get_or_init(||std::array::from_fn(|i|(i as f64*STEP).sin_cos()))[k%SEGMENTS];
     let mut p=pivot;
-    p[(axis+2)%3]+=cos*RADIUS;
-    p[(axis+1)%3]+=sin*RADIUS;
+    p[(axis+2)%3]+=cos*radius;
+    p[(axis+1)%3]+=sin*radius;
     p
 }
 
@@ -39,10 +39,10 @@ fn closest(ray:Ray,pivot:V,only:Option<usize>,previous:Option<f64>)->Option<Ring
     let mut score=f64::INFINITY;
     for axis in 0..3 {
         if only.is_some_and(|a|a!=axis) {continue;}
-        let mut end=vertex(pivot,axis,0);
+        let mut end=vertex(pivot,axis,0,RADIUS);
         for k in 0..SEGMENTS {
             let start=end;
-            end=vertex(pivot,axis,k+1);
+            end=vertex(pivot,axis,k+1,RADIUS);
             let v=minus(end,start);
             let p=minus(start,ray.eye);
             // Project the segment into a plane perpendicular to the view ray.
@@ -54,7 +54,7 @@ fn closest(ray:Ray,pivot:V,only:Option<usize>,previous:Option<f64>)->Option<Ring
             let depth=dot(delta,ray.dir);
             if depth<=0.1 {continue;}
             let miss=(dot(delta,delta)-depth*depth).max(0.).sqrt();
-            let tolerance=if previous.is_some() {0.72} else {(depth*0.014).clamp(0.08,0.23)};
+            let tolerance=if previous.is_some() {0.72} else {0.13};
             if miss>tolerance {continue;}
             let angle=(k as f64+t)*STEP;
             let bias=previous.map_or(depth*0.00002,|last|wrapped(angle-last).abs()*0.003);
@@ -83,22 +83,22 @@ impl Spin {
         Self{hit,base,pivot,moved:false,steps:0,angle:hit.angle}
     }
 
-    pub fn track(&mut self,ray:Ray)->Option<Pose> {
+    pub fn track_local(&mut self,ray:Ray)->Option<Pose> {
         let axis=self.hit.axis;
         let dir=ray.dir[axis];
         if dot(self.hit.dir,ray.dir)<0.99955 {self.moved=true;}
         // A ray nearly parallel to the plane would intersect very far away.
         // In that view follow the closest visible arc instead.
-        let angle=if dir.abs()>0.06 && (self.pivot[axis]-ray.eye[axis]).abs()>0.15 {
-            let t=(self.pivot[axis]-ray.eye[axis])/dir;
+        let angle=if dir.abs()>0.06 && ray.eye[axis].abs()>0.15 {
+            let t=-ray.eye[axis]/dir;
             if t<=0.1 {return None;}
-            let at=|i:usize|ray.eye[i]+t*ray.dir[i]-self.pivot[i];
+            let at=|i:usize|ray.eye[i]+t*ray.dir[i];
             let u=at((axis+2)%3);
             let v=at((axis+1)%3);
             if !(0.45..=RADIUS*3.).contains(&u.hypot(v)) {return None;}
             v.atan2(u)
         } else {
-            closest(ray,self.pivot,Some(axis),Some(self.angle))?.angle
+            closest(ray,[0.;3],Some(axis),Some(self.angle))?.angle
         };
         self.angle=angle;
         if wrapped(angle-self.hit.angle).abs()>0.09 {self.moved=true;}
@@ -127,7 +127,7 @@ mod tests {
     fn closed_rotation_rings_can_be_picked_from_either_side() {
         let pivot=fixture().pivot();
         for a in 0..3 {
-            assert_eq!(vertex(pivot,a,0),vertex(pivot,a,SEGMENTS));
+            assert_eq!(vertex(pivot,a,0,RADIUS),vertex(pivot,a,SEGMENTS,RADIUS));
             for side in [-9.,9.] {
                 let ray=aim(pivot,a,32.,side);
                 assert_eq!(pick(ray,pivot,None).unwrap().axis,a);

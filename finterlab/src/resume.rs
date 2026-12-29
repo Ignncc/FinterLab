@@ -1,7 +1,7 @@
 //! Client-side persistence for pinned survival guides. Creative placement and
 //! history do not pass through this module.
 use crate::{FinterLab,State,clipboard,guide,scene::{Mode,Scene},survival::{self,Guide},resume_data::{self,Snapshot,WorldKey}};
-use mod_api::{ClientHost,GameMode,ConfigPath};
+use mod_api::{ClientHost,GameMode,ConfigPath,ConfigEntryKind};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -23,12 +23,25 @@ fn world(host:&dyn ClientHost)->Option<WorldKey>{
 }
 fn path(key:&WorldKey)->Result<ConfigPath,String> {ConfigPath::new(&key.path()).map_err(|e|e.to_string())}
 fn notice(host:&mut dyn ClientHost,message:String) {let _=host.chat_line(crate::line(message));}
+fn restored(lang:crate::lang::Language)->String {
+    lang.text("Guía recuperada · Comprobando bloques del mundo.","Guide restored · Checking world blocks.").into()
+}
+
+fn read_checkpoint(kind:ConfigEntryKind,len:u64,read:impl FnOnce()->Result<Vec<u8>,String>)->Result<Vec<u8>,String>{
+    if kind!=ConfigEntryKind::File || len==0 {return Err("Archivo de recuperación no válido.".into());}
+    if len>resume_data::MAX as u64 {return Err("La guía guardada supera 64 MiB.".into());}
+    let bytes=read()?;
+    // The file can change between stat and read. Never trust a changed
+    // payload for restore or the ownership check before deletion.
+    if bytes.len() as u64!=len {return Err("La guía guardada cambió durante la lectura.".into());}
+    Ok(bytes)
+}
 
 fn saved(host:&dyn ClientHost,key:&WorldKey)->Result<Option<Vec<u8>>,String>{
     let path=path(key)?;
     let fs=host.data_files();
-    if fs.stat(&path).map_err(|e|e.to_string())?.is_none(){return Ok(None);}
-    let bytes=fs.read(&path).map_err(|e|e.to_string())?;
+    let Some(stat)=fs.stat(&path).map_err(|e|e.to_string())? else {return Ok(None)};
+    let bytes=read_checkpoint(stat.kind,stat.len,||fs.read(&path).map_err(|e|e.to_string()))?;
     if resume_data::owner(&bytes)?!=*key {return Err("El archivo de guardado corresponde a otro mundo.".into());}
     Ok(Some(bytes))
 }
@@ -72,13 +85,15 @@ impl FinterLab {
     }
 
     pub fn resume_command(&self,host:&dyn ClientHost)->Result<String,String>{
-        if guide::mode(host)!=Some(GameMode::Survival){return Err("La guía guardada se recupera en supervivencia.".into());}
-        let key=world(host).ok_or("Abre un mundo local.")?;
+        let lang=self.state().lang;
+        if guide::mode(host)!=Some(GameMode::Survival){return Err(lang.text("La guía guardada se recupera en supervivencia.","Resume saved guides in survival.").into());}
+        let key=world(host).ok_or(lang.text("Abre un mundo local.","Open a local world."))?;
         let mut tracker=Tracker{world:Some(key.clone()),attempted:true,..Default::default()};
         let result=self.restore_checkpoint(host,&key,&mut tracker);
         if result.is_err(){tracker.blocked=true;}
         *self.resume.lock().unwrap_or_else(|e|e.into_inner())=tracker;
-        result.map(|found|if found {"Guía recuperada · Comprobando bloques del mundo.".into()}else{"No hay una guía guardada en este mundo y dimensión.".into()})
+        result.map(|found|if found {restored(lang)}else{lang.text("No hay una guía guardada en este mundo y dimensión.",
+            "No saved guide in this world and dimension.").into()})
     }
 
     pub fn tick_resume(&self,host:&mut dyn ClientHost){
@@ -104,9 +119,17 @@ impl FinterLab {
             tracker.attempted=true;
             if self.state().mode.is_none() {
                 match self.restore_checkpoint(host,&key,&mut tracker){
-                    Ok(true)=>notice(host,"Guía recuperada · Comprobando bloques del mundo.".into()),
+                    Ok(true)=>{
+                        let message=restored(crate::language(host));
+                        notice(host,message);
+                    }
                     Ok(false)=>{},
-                    Err(e)=>{tracker.blocked=true;notice(host,format!("No se pudo recuperar la guía · {e}"));}
+                    Err(e)=>{
+                        tracker.blocked=true;
+                        let lang=crate::language(host);
+                        let message=lang.text("No se pudo recuperar la guía","Could not restore the guide");
+                        notice(host,format!("{message} · {}",lang.diagnostic(e)));
+                    }
                 }
             }
         }
@@ -129,7 +152,12 @@ impl FinterLab {
                 })();
                 match result {
                     Ok(bytes)=>{tracker.encoded=Some(bytes);tracker.blocked=false;}
-                    Err(e)=>{tracker.encoded=None;tracker.blocked=true;notice(host,format!("No se pudo guardar la guía · {e}"));}
+                    Err(e)=>{
+                        tracker.encoded=None;tracker.blocked=true;
+                        let lang=crate::language(host);
+                        let message=lang.text("No se pudo guardar la guía","Could not save the guide");
+                        notice(host,format!("{message} · {}",lang.diagnostic(e)));
+                    }
                 }
                 // Don't retry a failed disk write on every tick. Another
                 // position/layer change or a new pin can try again.
@@ -142,7 +170,11 @@ impl FinterLab {
                 if saved(host,&key)?.is_some(){host.data_files().delete(&path(&key)?).map_err(|e|e.to_string())?;}
                 Ok(())
             })();
-            if let Err(e)=result {notice(host,format!("No se pudo quitar la guía guardada · {e}"));}
+            if let Err(e)=result {
+                let lang=crate::language(host);
+                let message=lang.text("No se pudo quitar la guía guardada","Could not remove the saved guide");
+                notice(host,format!("{message} · {}",lang.diagnostic(e)));
+            }
             tracker.encoded=None;
         }
         *self.resume.lock().unwrap_or_else(|e|e.into_inner())=tracker;
@@ -155,6 +187,18 @@ mod tests {
     use super::*;
     use crate::{blueprint::Blueprint,scene::Pose};
     #[test]
+    fn recovery_checks_size_before_read_and_detects_changes(){
+        use ConfigEntryKind::{File,Folder};
+        let max=resume_data::MAX as u64;
+        for (kind,size) in [(Folder,1),(File,0),(File,max+1),(File,u64::MAX)]{
+            assert!(read_checkpoint(kind,size,||panic!("invalid file must not be read")).is_err());
+        }
+        assert_eq!(read_checkpoint(File,max,||Err("read".into())).unwrap_err(),"read");
+        assert!(read_checkpoint(File,1,||Ok(vec![1,2])).is_err());
+        assert!(read_checkpoint(File,2,||Ok(vec![1])).is_err());
+        assert_eq!(read_checkpoint(File,2,||Ok(vec![1,2])).unwrap(),[1,2]);
+    }
+    #[test]
     fn saved_scene_recreates_pose_and_layer_but_never_edit_history() {
         let source=Arc::new(Blueprint::new([3,2,1],vec!["minecraft:stone".into()],vec![1;6]).unwrap());
         let pose=Pose::new([17,64,-25],1,true).unwrap().with_span(source.span);
@@ -163,7 +207,7 @@ mod tests {
         let oriented=Arc::new(source.oriented(pose,source.palette.clone()).unwrap());
         let mut guide=Guide::new(oriented,pose.min,(-64,384)).unwrap();
         guide.restore_layer(Some(1));
-        assert_eq!(guide.layer_name(),"Y 65");
+        assert_eq!(guide.layer_name(crate::lang::Language::Spanish),"Y 65");
         assert_eq!(guide.total.done,0);
         assert_eq!(guide.total.unknown,6);
         let mut state=State::default();
@@ -171,6 +215,14 @@ mod tests {
         state.guide=Some(guide);
         let checkpoint=state.checkpoint().unwrap();
         assert_eq!(checkpoint.pose,pose);assert_eq!(checkpoint.layer,Some(1));
+        let key=WorldKey::new("Test","minecraft:overworld").unwrap();
+        let bytes=resume_data::encode(&key,&checkpoint).unwrap();
+        state.shortcut(crate::shortcuts::Shortcut::AllLayers);
+        let all=state.checkpoint().unwrap();
+        let updated=resume_data::relayer(&key,&all,&bytes).unwrap();
+        let restored=resume_data::decode(&key,&updated).unwrap();
+        assert_eq!((restored.pose,restored.layer),(pose,None));
+        assert!(restored.source.unwrap().same_blocks(checkpoint.source.as_ref().unwrap()));
         assert!(state.prepare(crate::scene::Operation::Place).is_err());
         state.clear();
         assert!(state.checkpoint().is_none());

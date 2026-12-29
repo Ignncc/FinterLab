@@ -9,4 +9,6 @@ name = "check-plan"
 path = "main.rs"
 
 [dependencies]
+cesu8 = "1.1"
+serde_json = "1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
