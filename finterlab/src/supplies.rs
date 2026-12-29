@@ -4,18 +4,18 @@ use mod_api::{ClientHost, ConfigPath, DrawContext, Identifier, ItemKey, ItemStac
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, fmt::Write, sync::{Arc, OnceLock}};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
-pub enum Filter { #[default] All, Missing, Pending }
+pub enum Filter { #[default] All, Missing, Pending, Enough, Complete }
 impl Filter {
     pub fn next(self) -> Self {
-        match self { Self::All => Self::Missing, Self::Missing => Self::Pending, Self::Pending => Self::All }
+        match self { Self::All => Self::Missing, Self::Missing => Self::Pending, Self::Pending => Self::Enough, Self::Enough => Self::Complete, Self::Complete => Self::All }
     }
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
-pub enum Order { #[default] Missing, Name, Total }
+pub enum Order { #[default] Missing, Name, Total, Reverse, Pending }
 impl Order {
     pub fn next(self) -> Self {
-        match self { Self::Missing => Self::Name, Self::Name => Self::Total, Self::Total => Self::Missing }
+        match self { Self::Missing => Self::Name, Self::Name => Self::Reverse, Self::Reverse => Self::Pending, Self::Pending => Self::Total, Self::Total => Self::Missing }
     }
 }
 
@@ -91,12 +91,12 @@ impl Catalog {
     }
 }
 
-// S marks full stacks. Below one stack, for non-stackables or absent registry
-// metadata, keep exact units. Never invent a stack size.
+// Only the shopping deficit is converted. Unknown registry limits stay unknown.
 fn quantity(n: usize, limit: Option<usize>) -> String {
-    let Some(size) = limit.filter(|&s| s>1 && n>=s) else { return n.to_string() };
-    let (full, rest) = (n/size, n%size);
-    if rest == 0 { format!("{full}S") } else { format!("{full}S+{rest}") }
+    match limit.filter(|&s|s>0) {
+        Some(size)=>format!("{} + {}",n/size,n%size),
+        None=>"–".into(),
+    }
 }
 
 type Bag = BTreeMap<usize, usize>;
@@ -113,7 +113,7 @@ fn count_slots(slots: impl ExactSizeIterator<Item=Option<(usize,usize)>>) -> Opt
 
 impl Panel {
     pub fn quantity(&self, id: &str, n: Option<usize>) -> String {
-        n.map_or_else(|| "–".into(), |n| quantity(n, self.mat_stacks.then(|| self.icons.limit(id)).flatten()))
+        n.map_or_else(|| "–".into(), |n| quantity(n, self.icons.limit(id)))
     }
 
     fn matches_material(&self, m: &Material, needle: &str) -> bool {
@@ -121,6 +121,8 @@ impl Panel {
             Filter::All => true,
             Filter::Missing => m.missing().is_some_and(|n| n>0),
             Filter::Pending => m.pending()>0,
+            Filter::Enough => m.pending()>0 && m.missing()==Some(0),
+            Filter::Complete => m.pending()==0,
         } && (needle.is_empty() || m.id.contains(needle) ||
             self.icons.name(&m.id).to_lowercase().replace(' ', "_").contains(needle))
     }
@@ -129,6 +131,8 @@ impl Panel {
         let (x, y) = (&rows[a], &rows[b]);
         match self.mat_sort {
             Order::Name => std::cmp::Ordering::Equal,
+            Order::Pending => y.pending().cmp(&x.pending()),
+            Order::Reverse => self.icons.name(&y.id).cmp(self.icons.name(&x.id)),
             Order::Total => y.total.cmp(&x.total),
             Order::Missing => y.missing().cmp(&x.missing()),
         }.then_with(|| self.icons.name(&x.id).cmp(self.icons.name(&y.id))).then(a.cmp(&b))
@@ -199,10 +203,10 @@ impl Panel {
         self.mat_layer = v["layer"].as_bool().unwrap_or(true);
         self.mat_stacks = v["stacks"].as_bool().unwrap_or(false);
         self.mat_filter = match v["filter"].as_str() {
-            Some("pending") => Filter::Pending, Some("missing") => Filter::Missing, _ => Filter::All,
+            Some("enough")=>Filter::Enough, Some("complete")=>Filter::Complete, Some("pending") => Filter::Pending, Some("missing") => Filter::Missing, _ => Filter::All,
         };
         self.mat_sort = match v["order"].as_str() {
-            Some("name") => Order::Name, Some("total") => Order::Total, _ => Order::Missing,
+            Some("reverse")=>Order::Reverse, Some("pending")=>Order::Pending, Some("name") => Order::Name, Some("total") => Order::Total, _ => Order::Missing,
         };
         self.mat_query = v["query"].as_str().unwrap_or_default().chars()
             .filter(|&c| !c.is_control() && c!='§').take(48).collect();
@@ -211,8 +215,8 @@ impl Panel {
     pub fn save_preferences(&mut self, host: &dyn ClientHost) {
         self.mat_save = 0;
         let Ok(path) = ConfigPath::new("materials-v1.json") else { return };
-        let filter = match self.mat_filter { Filter::All=>"all", Filter::Pending=>"pending", Filter::Missing=>"missing" };
-        let order = match self.mat_sort { Order::Name=>"name", Order::Total=>"total", Order::Missing=>"missing" };
+        let filter = match self.mat_filter { Filter::Enough=>"enough", Filter::Complete=>"complete", Filter::All=>"all", Filter::Pending=>"pending", Filter::Missing=>"missing" };
+        let order = match self.mat_sort { Order::Reverse=>"reverse", Order::Pending=>"pending", Order::Name=>"name", Order::Total=>"total", Order::Missing=>"missing" };
         let data = serde_json::json!({"layer":self.mat_layer, "stacks":self.mat_stacks,
             "filter":filter, "order":order, "query":self.mat_query});
         if host.data_files().write(&path, data.to_string().as_bytes()).is_err() {
@@ -305,7 +309,7 @@ impl FinterLab {
         } else { ui.mat_tick -= 1; }
         if !changed.is_empty() { ui.apply_counts(&changed); }
         if reset { ui.filter_materials(); }
-        else if !changed.is_empty() && (ui.mat_filter!=Filter::All || ui.mat_sort==Order::Missing) {
+        else if !changed.is_empty() && (ui.mat_filter!=Filter::All || matches!(ui.mat_sort,Order::Missing|Order::Pending)) {
             ui.index_materials(Some(&changed));
         }
     }
@@ -340,9 +344,10 @@ mod tests {
 
     #[test]
     fn smart_materials_stack_limits() {
-        assert_eq!([64,150,300,12].map(|n| quantity(n,Some(64))), ["1S","2S+22","4S+44","12"]);
-        assert_eq!(quantity(33,Some(16)), "2S+1");
-        for limit in [None,Some(0),Some(1)] { assert_eq!(quantity(64,limit),"64"); }
+        assert_eq!([74,150,320,32].map(|n| quantity(n,Some(64))), ["1 + 10","2 + 22","5 + 0","0 + 32"]);
+        assert_eq!(quantity(33,Some(16)), "2 + 1");
+        assert_eq!(quantity(64,Some(1)),"64 + 0");
+        for limit in [None,Some(0)] { assert_eq!(quantity(64,limit),"–"); }
     }
 
     #[test]

@@ -151,23 +151,24 @@ impl Ui<'_> {
         if extra>0. {self.button([x+w-199.,y,16.,17.],"×",MatReset,TILE);}
         let filter=match p.mat_filter {
             Filter::All=>tr("Todos","All"),Filter::Missing=>tr("Faltantes","Missing"),
-            Filter::Pending=>tr("Pendientes","Pending"),
+            Filter::Pending=>tr("Pendientes","Pending"),Filter::Enough=>tr("Suficientes","Enough"),Filter::Complete=>tr("Completos","Complete"),
         };
         let order=match p.mat_sort {
-            Order::Missing=>tr("↓ Falta","↓ Missing"),Order::Name=>"A–Z",Order::Total=>"↓ Total",
+            Order::Pending=>tr("↓ Pendiente","↓ Pending"),Order::Reverse=>"Z–A",Order::Missing=>tr("↓ Falta","↓ Missing"),Order::Name=>"A–Z",Order::Total=>"↓ Total",
         };
-        self.button([x+w-179.,y,67.,17.],filter,MatFilter,if p.mat_filter==Filter::All{TILE}else{ACTIVE});
-        self.button([x+w-109.,y,57.,17.],order,MatSort,TILE);
-        self.button([x+w-49.,y,49.,17.],if p.mat_stacks {"Stacks"}else{tr("Unid.","Units")},
-            MatStacks,if p.mat_stacks{ACTIVE}else{TILE});
+        self.button([x+w-179.,y,88.,17.],filter,MatFilter,if p.mat_filter==Filter::All{TILE}else{ACTIVE});
+        self.button([x+w-88.,y,88.,17.],order,MatSort,TILE);
         let (y,h)=(y+20.,h-20.);
         let rows=(((h-40.)/ROW).floor() as usize).max(1);
         let total=p.material_count();
         let offset=p.mat_offset.min(total.saturating_sub(1));
-        let step=(w-26.)/5.;
+        let stack_width=100.;
+        let step=(w-26.-stack_width)/4.;
+        let column=|i:usize|if i==4 {(x+w-stack_width,stack_width)}else{(x+26.+i as f32*step,step)};
         self.fill([x,y,w,16.],ACTIVE);
-        for (i,title) in ["Total",tr("Puesto","Placed"),tr("Pend.","Pending"),tr("Llevas","Have"),tr("Falta","Missing")].into_iter().enumerate(){
-            self.label(title,[x+26.+i as f32*step,y,step,16.],PAPER,true);
+        for (i,title) in ["Total",tr("Pend.","Pending"),tr("Llevas","Have"),tr("Falta","Missing"),tr("Stacks + sueltos","Stacks + loose")].into_iter().enumerate(){
+            let (left,width)=column(i);
+            self.label(title,[left,y,width,16.],if i>=3 {GOLD}else{PAPER},true);
         }
         let mut detail=None;
         for (i,j) in (offset..total).take(rows).enumerate() {
@@ -178,14 +179,14 @@ impl Ui<'_> {
                 else if m.need==0 {(GREEN,tr("Corregir","Adjust"))}
                 else {match m.missing() {
                     Some(0)=>(GREEN,tr("Suficiente","Enough")),
-                    Some(_) if m.have==Some(0)=>(0xffff777e,tr("Sin stock","None")),
-                    Some(_)=>(0xffffdc64,tr("Parcial","Partial")),
+                    Some(_) if m.have==Some(0)=>(RED,tr("Sin stock","None")),
+                    Some(_)=>(GOLD,tr("Parcial","Partial")),
                     None=>(MUTED,"–"),
                 }};
-            self.fill([x,top,w,ROW-1.],if i%2==0 {TILE}else{0xff1e2236});
+            self.fill([x,top,w,ROW-1.],if i%2==0 {TILE}else{0xff191e26});
             self.fill([x,top,2.,ROW-1.],tint);
             let slot=[x+4.,top+5.,19.,19.];
-            self.fill(slot,0xff3a415e);
+            self.fill(slot,EDGE);
             self.fill([slot[0]+1.,slot[1]+1.,slot[2]-2.,slot[3]-2.],DARK);
             // Native inventory model, including non-block ingredients.
             if !icon(&m.id,self.d,[slot[0]*self.scale,slot[1]*self.scale],19.*self.scale) {
@@ -194,11 +195,11 @@ impl Ui<'_> {
             let title=p.icons.name(&m.id);
             self.label(title,[x+28.,top,w-106.,14.],PAPER,false);
             self.label(status,[x+w-76.,top,74.,14.],tint,true);
-            let values=[Some(m.total),Some(m.placed),Some(m.pending()),m.have,m.missing()];
+            let values=[Some(m.total),Some(m.pending()),m.have,m.missing(),m.missing()];
             for (col,n) in values.into_iter().enumerate() {
-                let text=p.quantity(&m.id,n);
-                let left=x+26.+col as f32*step;
-                let color=if col==4 {tint}else{LILAC};
+                let text=if col==4 {p.quantity(&m.id,n)}else{n.map_or_else(||"–".into(),|v|v.to_string())};
+                let (left,step)=column(col);
+                let color=if col>=3 {tint}else{LILAC};
                 let width=self.d.text_width(&text);
                 if width>step-2. {
                     let scale=(step-2.)/width;
@@ -211,7 +212,7 @@ impl Ui<'_> {
             if m.placed>0 {self.fill([x+27.,top+28.,(w-30.)*m.placed as f32/m.total as f32,2.],tint);}
             if inside([x,top,w,ROW],self.mouse) {
                 let size=p.icons.limit(&m.id).map_or_else(||"–".into(),|n|n.to_string());
-                detail=Some(format!("1S = {size} · {title}"));
+                detail=Some(format!("{title} · Stack: {size} · {}: {}",tr("Colocado","Placed"),m.placed));
             }
         }
         if total==0 {
@@ -253,7 +254,7 @@ impl Ui<'_> {
             let r=[x,top,w,18.];
             let selected=p.selected.as_ref().is_some_and(|v|v.name==item.name);
             let hover=inside(r,self.mouse);
-            self.fill(r,if hover {HOVER}else if selected {ACTIVE}else{0xff1e2236});
+            self.fill(r,if hover {HOVER}else if selected {ACTIVE}else{0xff191e26});
             let (icon,tint)=match item.kind {
                 Kind::Folder=>(">",GOLD),Kind::Schem=>("S",LILAC),Kind::Lite=>("L",GREEN),
             };
@@ -337,14 +338,14 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     let bottom=top+body;
     let hint;
     if p.page==Page::Building && p.survival && p.confirm.is_none() {
-        u.label(tr("Construcción asistida","Smart Building"),[left,y+33.,w-112.,17.],LILAC,false);
+        u.label(tr("Supervivencia · Smart","Survival · Smart"),[left,y+33.,w-112.,17.],LILAC,false);
         u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Tab(Page::Project),TILE);
         u.label(tr("Colocación asistida","Smart Placement"),[left,top,w-126.,20.],PAPER,false);
         u.button([right-111.,top,102.,20.],if p.smart {tr("Activada","On")}else{tr("Desactivada","Off")},
             ToggleSmart,if p.smart {ACTIVE}else{TILE});
         let key=p.smart_key.as_deref().unwrap_or(tr("Sin tecla disponible","No available key"));
         let slot=if p.smart_slot==0 {tr("Manual","Manual").into()}else{p.smart_slot.to_string()};
-        u.label(tr("Ranura de reposición","Refill slot"),[left,top+24.,w-126.,20.],PAPER,false);
+        u.label(tr("Smart Inventory · Ranura","Smart Inventory · Slot"),[left,top+24.,w-126.,20.],PAPER,false);
         u.button([right-111.,top+24.,23.,20.],"-",SmartSlot(-1),TILE);
         u.label(&slot,[right-88.,top+24.,56.,20.],LILAC,true);
         u.button([right-32.,top+24.,23.,20.],"+",SmartSlot(1),TILE);
@@ -361,14 +362,27 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
             u.button([right-111.,row,102.,20.],value,
                 action,if on {ACTIVE}else{TILE});
         }
-        if body>=160. {
-            let info=if !p.auto {tr("Orienta a mano con el objeto seleccionado.","Place directional blocks by hand.")}
-                else if p.strict {tr("Bloquea orientaciones no admitidas.","Blocks unsupported orientations.")}
-                else {tr("Sin asistencia se usa el objeto en mano.","Manual clicks use the held item.")};
-            u.label(info,[left,top+120.,w-18.,16.],MUTED,false);
+        if p.progress.is_some() {
+            u.label(&p.guidance,[left,top+119.,w-18.,17.],GOLD,false);
+            u.button([left,bottom-22.,lw,20.],tr("Materiales","Materials"),Tab(Page::Materials),TILE);
+            u.button([rx,bottom-22.,rw/2.-1.,20.],"< Error",Navigate(-1),TILE);
+            u.button([rx+rw/2.+1.,bottom-22.,rw/2.-1.,20.],"Error >",Navigate(1),TILE);
         }
-        if body>=137. {u.label(&format!("{} · {key}",tr("Atajo","Shortcut")),[left,bottom-21.,w-18.,18.],LILAC,false);}
-        hint=tr("Manual: usa solo la barra. Atajo en Controles.","Manual: hotbar only. Rebind in Controls.").into();
+        hint=format!("{key} · {}",tr("Manual: solo barra. 1–9: reposición automática.","Manual: hotbar only. 1–9: automatic refill."));
+    } else if p.page==Page::Building && p.confirm.is_none() {
+        u.label(tr("Creativo · Servidor local","Creative · Local server"),[left,y+32.,w-18.,18.],LILAC,false);
+        if p.busy {
+            u.button([left,top,w-18.,22.],tr("Cancelar operación","Cancel operation"),StopBuild,PURPLE);
+        }else {
+            u.button([left,top,lw,22.],tr("Deshacer","Undo"),Undo,TILE);
+            u.button([rx,top,rw,22.],tr("Rehacer","Redo"),Redo,TILE);
+            if p.live.is_some() {
+                u.button([left,top+28.,lw,22.],tr("Comprobar","Check"),Check,TILE);
+                u.button([rx,top+28.,rw,22.],tr("Colocar...","Place..."),Place,PURPLE);
+                u.button([left,top+56.,w-18.,22.],if p.overlay {tr("Superponer · Sí","Overlay · On")}else{tr("Superponer · No","Overlay · Off")},Overlay,if p.overlay{ACTIVE}else{TILE});
+            }else {u.button([left,top+28.,w-18.,22.],tr("Elegir plano","Choose plan"),Tab(Page::Builds),TILE);}
+        }
+        hint=tr("El servidor comprueba permisos y confirma los cambios.","Server checks permissions and confirms edits.").into();
     } else if p.page==Page::Outline {
         use crate::outline::Change as C;
         let v=p.rendering.outline;
@@ -444,6 +458,10 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
             u.button([right-32.,row,23.,step-4.],"+",more,TILE);
         }
         hint=tr("Solo cambia la vista. El mundo se conserva.","Preview only. World blocks stay unchanged.").into();
+    } else if p.page==Page::Materials && p.progress.is_none() && p.supplies.is_empty() {
+        hint=tr("Fija una guía en supervivencia para ver materiales.","Pin a survival guide to see materials.").into();
+        u.placeholder([left,top,w-18.,body-26.],tr("Sin guía fija","No pinned guide"),tr("Construye en supervivencia","Build in Survival"));
+        u.button([left,bottom-22.,w-18.,20.],tr("Guía y capas","Guide & layers"),Tab(Page::Guide),TILE);
     } else if p.page==Page::Materials {
         u.button([left,y+33.,40.,17.],"TSV",MatExport,TILE);
         if let Some(layer)=&p.layer_supplies {
@@ -459,7 +477,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         let (_,unknown)=p.material_rows();
         hint=if unknown>0 {format!("{unknown} {}",tr("bloques sin verificar. Acércate al plano.","unchecked blocks. Move closer to the plan."))}
             else if p.bag.is_none() {tr("Inventario no disponible","Inventory unavailable").into()}
-            else {tr("S = stack · TSV exporta la lista filtrada.","S = stack · TSV exports the filtered list.").into()};
+            else {tr("Stacks + sueltos: solo lo que falta conseguir.","Stacks + loose: amount still to collect.").into()};
     } else if let Some(action)=p.confirm {
         u.targets.retain(|&(_,a)|a==Close);
         let mid=y+(h+24.)*0.5;

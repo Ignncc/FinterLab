@@ -143,7 +143,7 @@ pub enum Click {
     RenderMode, Faces, Frustum, Strength(i32), GizmoSize(i32),
     Outline(crate::outline::Change),
     Guide, Layer(i32), Navigate(i32), MatScope(bool), MatPrev, MatNext, MatSearch,
-    MatFilter, MatSort, MatStacks, MatExport, MatReset,
+    MatFilter, MatSort, StopBuild, MatExport, MatReset,
     Close, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
     Filter(Option<Kind>), Sort, Prev, Next, View(i32), Model, Show, Save,
     Move, Rings, Rotate, Flip, Overlay, Check, Place, Cancel, Confirm, Hide, Paste, Undo, Redo,
@@ -344,7 +344,6 @@ impl Panel {
             Search|Name|MatSearch=>self.focus=Some(what),
             MatFilter=>{self.mat_filter=self.mat_filter.next();self.filter_materials();self.mat_save=1;}
             MatSort=>{self.mat_sort=self.mat_sort.next();self.filter_materials();self.mat_save=1;}
-            MatStacks=>{self.mat_stacks=!self.mat_stacks;self.mat_save=1;}
             MatReset=>{self.mat_query.clear();self.filter_materials();self.mat_save=1;}
             Filter(k)=>{self.filter=k;self.filter_files();}
             Sort=>{self.order=self.order.next();self.reorder();}
@@ -472,12 +471,13 @@ impl FinterLab {
             (Confirm,_)=>return Ok(false),
             (other,_)=>other,
         };
-        if !matches!(button,Close|RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_)|Outline(_)) {
+        if !matches!(button,Close|StopBuild|RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_)|Outline(_)) {
             let state=self.state();
             if state.build.is_some(){return Err(state.busy().into());}
         }
         match button {
             Close=>return Ok(true),
+            StopBuild=>{let message=self.cancel_build(host)?;ui.notice=Some((message,false));}
             MatExport if ui.page==Page::Materials=>ui.export_materials(host)?,
             Outline(change) if ui.page==Page::Outline=>{
                 let result=self.change_outline(host,ui.survival,change);
