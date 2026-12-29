@@ -1,4 +1,11 @@
-# FinterLab · continuidad de 0.9.8-beta.3.2
+# FinterLab · continuidad de 0.9.8-beta.4
+
+## Smart Materials Update · 29 de diciembre de 2026
+
+- El usuario confirma la validación manual de beta.3.2 sin desglose y autoriza beta.4 sobre `74864d6`. [Prerelease y etiqueta `v0.9.8-beta.4`](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.4) en `873a30ed3250bf87655227cb424f8c3e90e4972f` de `beta/0.9.8-smart-building`.
+- [Actions 52421226116](https://github.com/Ignncc/FinterLab/actions/runs/52421226116) correcta para ese SHA: `build` (5 pruebas específicas, WASM de 18.053.272 bytes, SDK `c666da0`, `ci/check.py`) y `plan-checker` (`universal_plan`). [Paquete](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.4/finterlab-0.9.8-beta.4.hmod) de 4.479.642 bytes, SHA-256 `855c314afeef91bbd0fccf568bcc999b39f45a28a45eb7ce2ca72c71a69bbbb6` cotejado con Actions. [Plano universal](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.4/FinterLab-Test.schem) de 514 bytes sin cambios. Notas verificadas. Ambas descargas públicas coinciden byte a byte con los originales.
+- [Smart Materials](wiki.md#smart-materials): la guía mantiene contadores por objeto y una capa a demanda; la lista compara existencias de barra y mochila con la necesidad restante. Se aplaza la consulta durante Smart Inventory. Los iconos nativos y sus alternativas se reutilizan; nombres y límites provienen del cliente. El SDK WASM excluye el portapapeles, por lo que F8 exporta un TSV filtrado.
+- Codespaces: `cargo check --locked --tests`, cinco pruebas `smart_materials_` y `universal_plan` correctas. Único archivo: el plano existente de 16 bloques. [Prueba en juego pendiente](docs/0.9.8-beta.4.md): aspecto, actualizaciones reales, reposición, capas y preferencias. Esperar resultados y autorización antes de beta.5 o de una estable.
 
 ## Special Blocks Fix · 29 de diciembre de 2026
 
@@ -365,9 +372,9 @@ git fetch origin --tags
 git branch -vv
 git log -5 --oneline --decorate
 git rev-list --left-right --count HEAD...origin/beta/0.9.8-smart-building
-git diff --stat v0.9.8-beta.3.2..HEAD
-gh run view 52417941996
-gh release view v0.9.8-beta.3.2
+git diff --stat v0.9.8-beta.4..HEAD
+gh run view 52421226116
+gh release view v0.9.8-beta.4
 ```
 
 En la rama activa, `0 0` indica que ambos extremos coinciden. Para recuperar
@@ -375,7 +382,7 @@ el mod y el `.schem` universal en un directorio nuevo:
 
 ```sh
 dest=$(mktemp -d)
-gh release download v0.9.8-beta.3.2 --repo Ignncc/FinterLab --dir "$dest"
+gh release download v0.9.8-beta.4 --repo Ignncc/FinterLab --dir "$dest"
 sha256sum "$dest"/*
 ```
 
@@ -422,7 +429,7 @@ PY
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo check --locked --manifest-path finterlab/Cargo.toml
-cargo test --locked --manifest-path finterlab/Cargo.toml --lib special_blocks_
+cargo test --locked --manifest-path finterlab/Cargo.toml --lib smart_materials_
 cargo test --locked --manifest-path ci/plan/Cargo.toml universal_plan
 git diff --check
 git diff --cached --check

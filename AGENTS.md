@@ -19,13 +19,19 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 
 ### Smart Building · 29 de diciembre de 2026
 
+- [0.9.8-beta.4 · Smart Materials Update](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.4)
+  publicada como prerelease en `873a30e`. [Actions 52421226116](https://github.com/Ignncc/FinterLab/actions/runs/52421226116)
+  correcta (5 pruebas específicas y una de importación). Paquete y plano
+  verificados por descarga pública. El usuario confirmó beta.3.2.
+  [Cinco preguntas en Minecraft](docs/0.9.8-beta.4.md) pendientes.
+  Detenerse aquí. Beta.5 y la estable requieren autorización.
 - [0.9.8-beta.3.2 · Special Blocks Fix](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.3.2)
   publicada como prerelease en `5f683f1`. [Actions 52417941996](https://github.com/Ignncc/FinterLab/actions/runs/52417941996)
   correcta (4 pruebas específicas y una de importación). Descargas verificadas.
   `special.rs` comparte la geometría cerrada del cofre entre F8 y holograma.
   Atril y cofre normal individual: solo `facing`; comprobar los laterales antes
-  del intercambio y al usar. [Prueba en juego pendiente](docs/0.9.8-beta.3.2.md).
-  Esperar autorización antes de beta.4.
+  del intercambio y al usar. [Prueba en juego](docs/0.9.8-beta.3.2.md)
+  validada por el usuario, sin desglose.
 - [0.9.8-beta.3.1 · Smart Outline Improvements](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.3.1)
   publicada como prerelease en `2019b56`. [Actions 52411345020](https://github.com/Ignncc/FinterLab/actions/runs/52411345020)
   correcta (2 pruebas específicas y una de importación). Descargas verificadas.
@@ -112,7 +118,8 @@ Rust 2024, mod WASM con cliente y servidor integrado. Archivos en `finterlab/src
 | Planos | `format.rs` lee NBT acotado: Litematica multirregión, Sponge v1–3 y Alpha parcial; exporta Sponge v3. `clipboard.rs` captura selecciones y resuelve estados. `blueprint.rs` conserva paleta portátil, celdas en orden X, Z, Y, avisos, entidades y datos admitidos. |
 | Vista y controles | `scene.rs` transforma posiciones, giros y reflejos con `Pose`. `gizmo.rs` y `render.rs` comparten la geometría de dibujo y selección. V mueve, R gira. `sections.rs` calcula superficies; `render.rs` agrupa los modelos y los entrega por vista. |
 | Smart Outline | `outline.rs` reúne opciones, plantillas de aristas de la paleta y lote de líneas. `sections.rs` mantiene la visibilidad por celda. O reasignable, F8 → Render 3D. Solo las marcas de la guía determinan el color y la retirada. |
-| Supervivencia | `guide.rs` lee terreno e inventario. `survival.rs` calcula progreso, capas, conflictos, navegación y materiales. `resume.rs` y `resume_data.rs` guardan la guía comprimida por carpeta del mundo y dimensión. Al reanudar se vuelve a observar el mundo. |
+| Supervivencia | `guide.rs` lee terreno. `survival.rs` calcula progreso, capas, conflictos y navegación. `resume.rs` y `resume_data.rs` guardan la guía comprimida por carpeta del mundo y dimensión. Al reanudar se vuelve a observar el mundo. |
+| Smart Materials | `materials.rs` mantiene los ingredientes por paleta y actualiza el plano y una capa con las marcas de `Guide::walk`. `supplies.rs` consulta las 36 ranuras al ver la lista, conserva el recuento durante intercambios y gestiona iconos, búsqueda, orden, preferencias y TSV. [Contratos](wiki.md#smart-materials). |
 | Colocación asistida | `smart.rs` vincula la mira del juego con la celda adyacente, elige la ranura e intenta un solo uso voluntario. `Guide::scan_priority` relee hasta ocho destinos distintos. J reasignable, `smart_placement` apagada inicialmente. |
 | Orientación | `orientation.rs` clasifica la paleta transformada. `orient_use.rs` confirma `finterlab:orientation` v1 y propone propiedades mediante `BlockPart::state_for_placement` solo durante el clic real del propietario local. `smart_orientation` y `smart_visual` activadas inicialmente bajo Smart, `smart_strict` apagada. [Contratos y límites](wiki.md#orientación-automática-de-beta21). |
 | Reposición | `inventory.rs` compara ambas ranuras y el cursor en el servidor integrado mediante `finterlab:inventory` v1. `smart_slot`: 1–9, inicialmente 9; 0 desactiva el intercambio. Las lecturas del menú se realizan al final del ciclo de servidor. |
