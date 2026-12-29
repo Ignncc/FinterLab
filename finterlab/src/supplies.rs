@@ -246,9 +246,10 @@ impl Panel {
 impl FinterLab {
     pub fn refresh_materials(&self, host: &dyn ClientHost, ui: &mut Panel) {
         let mut reset = !ui.icons.ready;
-        let (mut changed, exchanging) = {
+        let (mut changed, exchanging, uncertain) = {
             let mut st = self.state();
             let exchanging = st.smart.exchanging();
+            let uncertain = st.smart.inventory_uncertain();
             let Some(g) = st.guide.as_mut() else { ui.materials = false; ui.progress = None; return };
             if ui.current.as_ref().is_some_and(|s| !Arc::ptr_eq(&s.clip, &g.view.clip)) {
                 ui.materials = false;
@@ -277,17 +278,23 @@ impl FinterLab {
                 }
                 if let Some(layer) = &mut ui.layer_supplies { layer.unverified = p.unknown; }
             }
-            if reset || !dirty.is_empty() {
+            // A secondary half can change cell progress without changing
+            // the ingredient attributed to the foot or lower half.
+            if reset || ui.mat_done != p.done {
                 ui.progress = Some(format!("{} · {}/{}", g.layer_name(ui.lang), p.done, p.total));
+                ui.mat_done = p.done;
             }
-            (dirty, exchanging)
+            (dirty, exchanging, uncertain)
         };
         if !ui.icons.ready {
             ui.icons = Arc::new(Catalog::read(host, &ui.supplies));
             ui.bag = None;
         }
         if reset { changed.extend(ui.icons.by_key.values().copied()); }
-        if exchanging {
+        if uncertain {
+            ui.update_bag(None, &mut changed);
+            ui.mat_tick = 0;
+        } else if exchanging {
             ui.mat_tick = 0;
         } else if reset || ui.mat_tick==0 || ui.pending==Some(Click::MatExport) {
             let bag = host.local_inventory().and_then(|v| count_slots(v.iter().map(|slot| {
@@ -308,6 +315,29 @@ impl FinterLab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stability_material_progress_refreshes_even_with_unchanged_rows() {
+        struct Client;
+        impl mod_api::Host for Client {}
+        mod_api::impl_host_areas!(Client);
+        impl mod_api::ClientHost for Client {}
+        mod_api::impl_client_host_areas!(Client);
+        let clip = crate::format::decode(include_bytes!("../../ci/plan/FinterLab-Test.schem"),false).unwrap();
+        let mut g = crate::survival::Guide::new(clip.into(),[0;3],(-64,384)).unwrap();
+        g.scan(|_,_| crate::survival::Mark::Done);
+        let mut ui = Panel::default();
+        ui.supplies = Arc::new(g.stock.all.clone());
+        ui.bag = Some(Arc::new(Bag::new()));
+        ui.mat_tick = 2;
+        ui.icons = Arc::new(Catalog{ready:true,..Default::default()});
+        g.stock.dirty.clear();
+        let app = FinterLab::default();
+        app.state().guide = Some(g);
+        app.refresh_materials(&Client, &mut ui);
+        assert!(ui.progress.as_deref().unwrap().ends_with("16/16"));
+        assert!(ui.bag.is_some());
+    }
 
     #[test]
     fn smart_materials_stack_limits() {
@@ -353,5 +383,8 @@ mod tests {
         ui.index_materials(Some(&dirty));
         assert_eq!(ui.supplies[0].missing(),Some(0));
         assert_eq!(ui.mat_indices.as_deref().unwrap(), &[1]);
+        dirty.clear();
+        ui.update_bag(None, &mut dirty);
+        assert!(ui.bag.is_none());
     }
 }

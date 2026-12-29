@@ -2,6 +2,13 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.8-beta.5 — Stability & Optimization
+
+- Al desactivar Smart se cancela el uso, se conserva la verificación de un intercambio enviado y se ignoran repeticiones de la misma pulsación. Una comprobación previa obsoleta puede ceder el turno a la nueva.
+- Se omiten pilas modificadas y se vuelve a revisar la barra antes del intercambio. F8 deja en blanco los datos de inventario del TSV si el resultado es incierto.
+- Materiales distingue las uniones incorrectas de cofres y el exceso de losas. El progreso de celdas se actualiza aunque no cambien los ingredientes.
+- Una lectura por celda en el recorrido de la guía. Reutilización de lotes del holograma con actualización de opacidad al cambiar la verificación. Se conserva Smart Outline de beta.4.1. [Límites y prueba manual](docs/0.9.8-beta.5.md).
+
 ## 0.9.8-beta.4.1 — Outline Rendering Fix
 
 - Smart Outline reúne aristas contiguas por estilo, comparte los bordes entre secciones y conserva la geometría de secciones sin cambios.

@@ -1,8 +1,12 @@
-# FinterLab 0.9.8-beta.4.1 — Outline Rendering Fix
+# FinterLab 0.9.8-beta.5 — Stability & Optimization
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, instala solo [finterlab-0.9.8-beta.4.1.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.4.1/finterlab-0.9.8-beta.4.1.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+Con Horizon cerrado, instala solo [finterlab-0.9.8-beta.5.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.5/finterlab-0.9.8-beta.5.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+
+**En beta.5:** apagar Smart cancela el uso pendiente y permite terminar la comprobación de un intercambio ya enviado. Suelta **Usar** y vuelve a pulsar para iniciar otra acción. Si aparece material apto en la barra durante la comprobación previa, se cancela la reposición. Smart deja las pilas modificadas para uso manual. Si el intercambio queda sin verificar, **Llevas** y **Falta** muestran guiones hasta volver a entrar al mundo.
+
+Una losa doble donde basta una simple o un cofre del mismo tipo con la unión equivocada siguen pendientes de corrección sin pedir otra unidad. Se conservan los controles, planos, preferencias y contornos de beta.4.1. [Cinco comprobaciones en Minecraft](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.5).
 
 ## Smart Materials
 
@@ -21,7 +25,7 @@ Con la guía fijada en supervivencia, abre **F8 → Plano actual → Materiales*
 
 ## Smart Outline
 
-1. Copia [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.4.1/FinterLab-Test.schem) en `horizon-mod-data/finterlab/`. Abre **F8 → Ver en mundo** en supervivencia local. Ajusta el plano con **V** y **R**. **Enter** fija la guía; en creativo coloca bloques reales.
+1. Copia [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.5/FinterLab-Test.schem) en `horizon-mod-data/finterlab/`. Abre **F8 → Ver en mundo** en supervivencia local. Ajusta el plano con **V** y **R**. **Enter** fija la guía; en creativo coloca bloques reales.
 2. Pulsa **O** para alternar **Combinado**, **Holograma** y **Outline**. Sin elección guardada, supervivencia empieza en Combinado y creativo en Holograma. Se conservan los ajustes de beta.3. Puedes reasignar O en Controles → FinterLab o cambiar la vista en **F8 → Render 3D → Smart Outline**.
 3. En Combinado ves las texturas del holograma y los contornos a la vez. Con la guía fijada, azul indica pendiente o sin verificar, amarillo orientación incorrecta y rojo material o cantidad incorrectos. Al verificar el bloque correcto desaparecen tanto el holograma como el contorno. Ambos vuelven al detectar que falta, salvo si activaste «Solo errores». El HUD muestra progreso, pendientes y errores de la vista activa. **Inicio** vuelve a todas las capas. El avance opcional solo actúa al completar una capa seleccionada.
 4. En Smart Outline pulsa las muestras para cambiar de color o elige RGB libre en los ajustes de mods de Horizon. Ajusta grosor, opacidad, visión a través de bloques, filtro de errores, resaltado y avance. Restaurar valores recupera también los dos modos iniciales. Sólido/Holograma en Render 3D controla el acabado de los modelos.

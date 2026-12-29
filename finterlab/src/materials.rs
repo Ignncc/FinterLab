@@ -55,7 +55,7 @@ impl Recipe {
             Self::Item(i, units) => {
                 let (placed, need) = match mark {
                     Mark::Done => (units, 0),
-                    Mark::Excess | Mark::Reorient => (0, 0),
+                    Mark::Excess | Mark::Reorient | Mark::Reconnect => (0, 0),
                     m if m.partial() > 0 => {
                         let n = m.partial().min(units);
                         (units-n, n)
@@ -200,6 +200,22 @@ impl Ledger {
 mod tests {
     use super::*;
     use crate::survival::{Guide, compare};
+
+    #[test]
+    fn stability_reusable_slabs_and_chests_stay_pending_without_extra_purchase() {
+        for (expected, actual) in [
+            ("minecraft:chest[type=left]", "minecraft:chest[type=single]"),
+            ("minecraft:chest[type=single]", "minecraft:chest[type=right]"),
+            ("minecraft:oak_slab[type=bottom]", "minecraft:oak_slab[type=double]"),
+        ] {
+            let recipe = Recipe::read(expected, |_| 0);
+            let mut counts = vec![];
+            for state in [actual, "minecraft:air", expected] {
+                recipe.apply(compare(expected,state), |_,_,placed,need| counts.push((placed,need)));
+            }
+            assert_eq!(counts, [(0,0),(0,1),(1,0)], "{expected}");
+        }
+    }
 
     #[test]
     fn smart_materials_variants_and_observed_progress() {

@@ -1,4 +1,10 @@
-# FinterLab · continuidad de 0.9.8-beta.4.1
+# FinterLab · continuidad de 0.9.8-beta.5
+
+## Stability & Optimization · 29 de diciembre de 2026
+
+- Base sincronizada `87857d7` en `beta/0.9.8-smart-building`, código de `v0.9.8-beta.4.1`. El usuario confirma Smart Placement, Smart Inventory, Automatic Block Orientation, Smart Outline, Smart Materials y la corrección de contornos en Minecraft. Beta.5 es la última beta prevista. Se descarta la restricción independiente de colocación.
+- Reproducido sobre la base: 25 lecturas en un recorrido de 16 celdas con ocho prioridades y selección; pérdida de la verificación al apagar Smart tras el intercambio; una unidad de más por losa doble en vez de simple o por unión de cofre incorrecta. Las pruebas dirigidas comprueban ahora 16 lecturas, verificación sin uso y corrección sin pedir material adicional. [Integración y límites del SDK](wiki.md#integración-en-beta5) · [Reutilización de lotes](docs/rendering.md).
+- Codespaces: `cargo check --locked`, 16 pruebas dirigidas y `universal_plan` correctas. Único plano existente de 16 bloques, sin simulaciones grandes ni mediciones. [Cinco comprobaciones en Minecraft](docs/0.9.8-beta.5.md) pendientes. Detenerse tras la prerelease: ni estable ni desarrollo de 0.9.9 sin autorización.
 
 ## Outline Rendering Fix · 29 de diciembre de 2026
 
@@ -436,7 +442,14 @@ PY
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo check --locked --manifest-path finterlab/Cargo.toml
-cargo test --locked --manifest-path finterlab/Cargo.toml --lib -- outline_fix_ outline::tests::stair_union_and_partial_overlaps render::tests::universal_plan_combined_tracks_verified_blocks
+cargo test --locked --manifest-path finterlab/Cargo.toml --lib -- stability_ prefer_held_then_hotbar_before_refill \
+  rejection_timeout_disconnect_or_changed_aim_never_release_a_use \
+  one_swap_and_one_use_consume_one_unit_only_on_simulated_acceptance \
+  orientation_reply_cannot_release_a_different_or_cancelled_press \
+  multipart_and_unknown_states_only_offer_instructions \
+  smart_materials_inventory_and_filtered_order smart_materials_stack_limits \
+  smart_materials_variants_and_observed_progress smart_materials_partial_and_multipart_costs \
+  outline_fix_spill_reservations_and_layer render::tests::universal_plan_combined_tracks_verified_blocks
 cargo test --locked --manifest-path ci/plan/Cargo.toml universal_plan
 git diff --check
 git diff --cached --check

@@ -239,6 +239,7 @@ mod tests {
     fn multipart_and_unknown_states_only_offer_instructions() {
         for id in ["oak_door[half=lower,hinge=left,facing=east]","chest[type=left,facing=north]",
             "trapped_chest[facing=east,type=left]","red_bed[part=foot,facing=south]",
+            "oak_slab[type=double]","piston[extended=true,facing=east]",
             "ladder[facing=north]","crafter[orientation=north_up]","oak_sign[rotation=4]"] {
             let name=format!("minecraft:{id}");
             let rule=Rule::read(&name);

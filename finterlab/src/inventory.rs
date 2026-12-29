@@ -5,6 +5,10 @@ use mod_api::{ClientHost, GameMode, Host, IPayloadContext, ItemStack, PayloadCod
 use std::sync::{Arc,Mutex};
 use crate::State;
 
+pub fn protected(s:&ItemStack)->bool {
+    s.components().is_some() || s.damage_component().is_some() || s.provenance_flagged()
+}
+
 #[derive(Clone,Debug,PartialEq,Eq)]
 struct Stack {
     id:String,
@@ -18,7 +22,7 @@ impl Stack {
         let Some(s)=stack else{return Some(Self{id:String::new(),count:0});};
         let item=s.item();
         let max=host.max_stack_size(item)?;
-        if !Self::plain(s.count(),max,s.components().is_some(),host.item_block(item).is_some()){return None;}
+        if !Self::plain(s.count(),max,protected(s),host.item_block(item).is_some()){return None;}
         Some(Self{id:item.id(host).to_string(),count:s.count()})
     }
     fn plain(count:u32,max:u32,custom:bool,block:bool)->bool {
@@ -52,6 +56,12 @@ impl Pair {
     }
     pub fn matches(&self,host:&dyn ClientHost,after:bool)->bool{
         let Some(slots)=host.local_inventory().filter(|v|v.len()==36) else{return false;};
+        // A pickup or a late inventory update can make the swap unnecessary
+        // while the server checks the pair. Never redirect the original use.
+        if !after && let Some(source)=&slots[self.pack as usize]
+            && slots[..9].iter().flatten().any(|s|s.item()==source.item() && !protected(s)) {
+            return false;
+        }
         let [a,b]=self.expected(after);
         Stack::read(host,slots[self.pack as usize].as_ref()).as_ref()==Some(a) &&
             Stack::read(host,slots[self.bar as usize].as_ref()).as_ref()==Some(b)
@@ -78,6 +88,18 @@ impl Pair {
 mod tests {
     use super::*;
     fn stack(id:&str,count:u32)->Stack{Stack{id:id.into(),count}}
+    #[test]
+    fn stability_newer_preflight_can_only_supersede_an_unused_request(){
+        let pair=Pair::example();
+        let request=|ticket,after|pair.check("minecraft:overworld".into(),ticket,after);
+        let old=request(7,false);
+        let new=request(8,false);
+        assert!(new.supersedes(&old));
+        assert!(!old.supersedes(&new));
+        assert!(!new.supersedes(&new));
+        assert!(!new.supersedes(&request(7,true)));
+        assert!(!request(8,true).supersedes(&old));
+    }
     #[test]
     fn inventory_checks_keep_slot_identity_and_phase_across_the_wire(){
         let pair=Pair::example();
@@ -131,6 +153,11 @@ struct Check {
     first:String,second:String,n:i32,m:i32,ok:bool,
 }
 impl Check {
+    // The client may change aim and replace a preflight before tick end.
+    // A submitted SWAP always keeps its place for the final observation.
+    fn supersedes(&self,old:&Self)->bool {
+        !self.after && !old.after && self.dimension==old.dimension && self.ticket.wrapping_sub(old.ticket)>0
+    }
     fn verify(&self,host:&dyn ServerHost,p:PlayerRef)->Option<bool>{
         if !p.is_singleplayer_owner(host) || p.game_mode(host)!=Some(GameMode::Survival) ||
             host.players().server_players().len()!=1 || p.dimension(host)?.to_string()!=self.dimension {
@@ -171,7 +198,9 @@ pub fn register(r:&mut dyn Registrar,state:Arc<Mutex<State>>){
             let Ok(host)=cx.server_host() else{return Ok(())};
             if p.is_singleplayer_owner(host) && p.game_mode(host)==Some(GameMode::Survival){
                 let mut pending=PROBE.lock().unwrap_or_else(|e|e.into_inner());
-                if pending.is_none(){*pending=Some((p,q));}
+                if pending.as_ref().is_none_or(|(owner,old)|owner.uuid()==p.uuid() && q.supersedes(old)){
+                    *pending=Some((p,q));
+                }
             }
             Ok(())
         },

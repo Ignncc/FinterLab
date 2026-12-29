@@ -117,7 +117,7 @@ pub fn click(side:HostSide<'_>,event:&mut RightClickBlockEvent<'_>)->Flow {
         let stack=c.stack?;
         let item=stack.item();
         let block=host.block_state_id(&q.expected)?.block();
-        if stack.count()==0 || stack.components().is_some() || host.item_block(item)!=Some(block)
+        if stack.count()==0 || crate::inventory::protected(stack) || host.item_block(item)!=Some(block)
             || host.block_item(block)!=Some(item) {return None;}
         let level=p.level(host)?;
         let support=level.block_state(host,hit.support)?;

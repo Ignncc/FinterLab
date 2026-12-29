@@ -2,7 +2,7 @@
 
 Objetivo: construcción manual asistida en supervivencia. El servidor integrado conserva las operaciones de creativo y su historial. SDK de Horizon fijado en `c666da0`. Una prueba automatizada no valida la escena, la interacción ni la persistencia real del mundo.
 
-**Prioridad actual:** validar [Outline Rendering Fix](docs/0.9.8-beta.4.1.md) en Minecraft en la rama `beta/0.9.8-smart-building`. Beta.5 y la estable requieren autorización. Registrar los resultados por versión en [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
+**Prioridad actual:** validar [Stability & Optimization](docs/0.9.8-beta.5.md) en Minecraft en la rama `beta/0.9.8-smart-building`. Es la última beta prevista. Registrar los resultados por versión en [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md). La estable y el inicio de 0.9.9 requieren autorización.
 
 ## 0.9.8 · Smart Building
 
@@ -13,15 +13,18 @@ Cada beta requiere compilación WASM y verificador correctos para el mismo commi
 | beta.1 · Smart Placement | Mira y apoyo reales, selección en barra, uso voluntario y relectura. Validación parcial: fallo de activación y fricción al trasladar materiales manualmente. |
 | beta.1.1 · Smart Placement Fix & Inventory | Informe de 20 pruebas: 15 correctas, 0 fallidas, 4 sin probar, 1 omitida. J y F8 funcionan. Pendientes en Minecraft: faltantes, consumo exacto, rechazos y reconexión. |
 | beta.2 · Block Orientation | [Reglas de cara y mirada](docs/0.9.8-beta.2.md). El usuario observó bloqueos incómodos al orientar. |
-| beta.2.1 · Automatic Block Orientation | Propuesta del servidor durante el uso real y política permisiva o estricta. [Validación pendiente](docs/0.9.8-beta.2.1.md). |
-| beta.3 · Smart Outline | [Implementado](docs/0.9.8-beta.3.md): contornos por estado, tres modos, O y ajustes en F8. Parches locales, progreso y avance de capa opcional. Validación en juego pendiente. |
+| beta.2.1 · Automatic Block Orientation | [Propuesta del servidor durante el uso real](docs/0.9.8-beta.2.1.md) y política permisiva o estricta. Función validada por el usuario. |
+| beta.3 · Smart Outline | [Implementado](docs/0.9.8-beta.3.md): contornos por estado, tres modos, O y ajustes en F8. Parches locales, progreso y avance de capa opcional. |
 | beta.3.1 · Smart Outline Improvements | [Combinado inicial en supervivencia](docs/0.9.8-beta.3.1.md). El usuario confirma Smart Outline y comunica problemas con cofre y atril. |
 | beta.3.2 · Special Blocks Fix | [Vista previa y orientación del atril y cofre individual](docs/0.9.8-beta.3.2.md). Validada manualmente por el usuario. |
 | beta.4 · Smart Materials | [Materiales por objeto](docs/0.9.8-beta.4.md), progreso, pilas, inventario, iconos, filtros, orden y TSV. El usuario confirma 5/5 pruebas. |
-| beta.4.1 · Outline Rendering Fix | [Agrupación de aristas y reparto por zonas](docs/0.9.8-beta.4.1.md). Pendiente de validación visual. |
-| beta.5 · Placement Restriction | Restricciones independientes y opcionales por posición, material y capa, aviso de orientación y suspensión configurable. Cancelar solo errores demostrables. |
-| beta.6 · Stability & Optimization | Integración, interfaz, persistencia, regresiones y medición de CPU, GPU y memoria con los planos de referencia. |
+| beta.4.1 · Outline Rendering Fix | [Agrupación de aristas y reparto por zonas](docs/0.9.8-beta.4.1.md). El usuario confirmó en Minecraft que se resolvió el recorte observado. |
+| beta.5 · Stability & Optimization | [Integración y pruebas dirigidas](docs/0.9.8-beta.5.md) de la asistencia, la guía, los materiales y la caché del holograma. |
 | 0.9.8 · Smart Building | Solo después de las validaciones y autorización explícita del usuario. |
+
+El usuario confirma Smart Placement, Smart Inventory, Automatic Block Orientation, Smart Outline, Smart Materials y la corrección de beta.4.1. Los informes parciales anteriores conservan sus resultados originales.
+
+**Pendiente para 0.9.9:** estudiar la orientación de puertas, camas, cofres dobles, losas dobles y estados dependientes de vecinos o señales sin sustituir las comprobaciones de Horizon. Reservar la auditoría, las pruebas exhaustivas y la optimización profunda para 0.9.9 y la candidata de 1.0.0.
 
 ## Etapas anteriores y horizonte de 1.0
 
@@ -44,7 +47,7 @@ Cada beta requiere compilación WASM y verificador correctos para el mismo commi
 
 ## Comprobaciones en Horizon
 
-Usar el [cuestionario actual](docs/0.9.8-beta.4.1.md) y `FinterLab-Test.schem`. El usuario comprobará también la estructura donde observó el recorte de contornos.
+Usar el [cuestionario actual](docs/0.9.8-beta.5.md) y `FinterLab-Test.schem` de 16 bloques.
 
 ### Regresiones adicionales de versiones anteriores (reservadas para auditoría)
 

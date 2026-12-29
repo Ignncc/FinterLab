@@ -152,6 +152,7 @@ pub struct Panel {
     pub supplies:Arc<Vec<crate::survival::Material>>,
     pub icons:Arc<crate::supplies::Catalog>,
     pub progress:Option<String>,
+    pub mat_done:usize,
     pub unverified:usize,
     pub mat_offset:usize,
     pub mat_query:String,

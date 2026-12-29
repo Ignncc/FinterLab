@@ -82,11 +82,12 @@ struct Cue {
 
 impl Assist {
     pub fn exchanging(&self)->bool {self.exchange.is_some()}
+    pub fn inventory_uncertain(&self)->bool {self.uncertain}
     // None means inspect a new press. Held use may only follow vanilla presses.
     fn intercept(&mut self,attempt:InteractionAttempt,armed:bool)->Option<bool>{
-        if !self.enabled {return Some(false);}
         if attempt==InteractionAttempt::Held {return Some(self.claimed);}
         self.claimed=false;
+        if !self.enabled {return Some(false);}
         self.message=None;
         (attempt!=InteractionAttempt::Press || !armed).then_some(false)
     }
@@ -108,7 +109,11 @@ impl Assist {
         self.message=None;
         self.cue=None;
         self.oriented=None;
-        if let Some(op)=&mut self.exchange{op.cancelled=true;}
+        // A preflight can be forgotten. Once SWAP was sent, finish checking
+        // both slots even if Smart has since been turned off.
+        if let Some(op)=&mut self.exchange {
+            if op.after {op.cancelled=true;} else {self.exchange=None;}
+        }
     }
     pub fn oriented(&mut self,ticket:i64,hit:Hit,expected:&str){
         if let Some(op)=&mut self.oriented && op.ticket==ticket && op.hit==hit && op.expected==expected {
@@ -196,7 +201,7 @@ fn cell(guide:&Guide,at:Pos)->Option<(usize,&str)> {
 enum Material { Bar(u8), Pack(u8), Missing }
 fn locate(selected:u8,mut matches:impl FnMut(usize)->bool)->Material {
     if selected<9 && matches(selected as usize){return Material::Bar(selected);}
-    match (0..36).find(|&i|matches(i)) {
+    match (0..36).find(|&i|i!=usize::from(selected) && matches(i)) {
         Some(i) if i<9=>Material::Bar(i as u8),
         Some(i)=>Material::Pack(i as u8),
         None=>Material::Missing,
@@ -248,9 +253,12 @@ fn prepare(host:&dyn ClientHost,expected:&str,rule:Rule,support:mod_api::BlockKe
     let unavailable=lang.text("No se pudo seleccionar el material","Could not select material");
     let selected=host.local_selected_slot().filter(|s|*s<9).ok_or(unavailable)?;
     let slots=host.local_inventory().filter(|v|v.len()==36).ok_or(unavailable)?;
-    match locate(selected,|i|slots[i].as_ref().is_some_and(|s|s.count()>0 && s.item()==item)) {
-        Material::Bar(slot) if rule!=Rule::Plain && slots[slot as usize].as_ref().is_some_and(|s|s.components().is_some())=>
-            Err(manual.into()),
+    let mut protected=false;
+    match locate(selected,|i|slots[i].as_ref().is_some_and(|s|{
+        if s.count()==0 || s.item()!=item {return false;}
+        if crate::inventory::protected(s) {protected=true;return false;}
+        true
+    })) {
         Material::Bar(slot)=>Ok((selected,slot,None)),
         Material::Pack(pack) if refill>0=>{
             let pair=Pair::plan(host,&slots,pack,refill-1).ok_or_else(||format!("{} {refill} · {}",
@@ -258,6 +266,7 @@ fn prepare(host:&dyn ClientHost,expected:&str,rule:Rule,support:mod_api::BlockKe
             Ok((selected,refill-1,Some(pair)))
         }
         Material::Pack(_)=>Err(format!("{} · {}",lang.text("Pasa a la barra","Move to hotbar"),item.id(host))),
+        Material::Missing if protected=>Err(manual.into()),
         Material::Missing=>Err(missing(lang,item.id(host))),
     }
 }
@@ -293,14 +302,16 @@ impl FinterLab {
         let slot=host.setting_f64(SLOT).filter(|v|v.is_finite() && (0.0..=9.0).contains(v))
             .map_or(0,|v|v.round() as u8);
         let mut st=self.state();
-        if st.smart.slot!=slot || st.smart.auto!=auto || st.smart.strict!=strict {st.smart.changed_layer();}
+        if !enabled || st.smart.slot!=slot || st.smart.auto!=auto || st.smart.strict!=strict {
+            st.smart.changed_layer();
+        }
         st.smart.auto=auto;
         st.smart.strict=strict;
         st.smart.visual=visual;
         if !visual {st.smart.cue=None;}
         st.smart.slot=slot;
         st.smart.enabled=enabled;
-        if !enabled {st.smart.reset();}
+        if !enabled {st.smart.look=Look::default();}
         enabled
     }
 
@@ -586,6 +597,63 @@ mod tests {
     }
 
     #[test]
+    fn stability_toggle_preserves_verification_and_consumes_held_use(){
+        use InteractionAttempt::*;
+        let app=FinterLab::default();
+        let host=SimulatedClient::default();
+        let mut op=exchange();
+        op.submitted();
+        {
+            let mut st=app.state();
+            st.smart.enabled=true;
+            st.smart.claimed=true;
+            st.smart.queued(3);
+            st.smart.exchange=Some(op);
+        }
+        assert!(!app.read_smart(&host));
+        let mut st=app.state();
+        let a=&mut st.smart;
+        assert!(a.exchanging() && !a.uncertain);
+        assert_eq!(a.intercept(Held,true),Some(true));
+        assert_eq!(a.intercept(Press,true),Some(false));
+        assert_eq!(a.intercept(Held,true),Some(false));
+        a.enabled=true;
+        a.answer(7,true,true);
+        assert_eq!(a.exchange.take().unwrap().step(true),Step::VerifyOnly);
+        assert!(a.busy(3) && !a.busy(4));
+        a.disconnected();
+        a.answer(7,true,true);
+        assert!(!a.busy(3) && !a.uncertain);
+    }
+
+    #[test]
+    fn stability_one_observation_per_target_across_layer_and_global_scans(){
+        let clip=crate::format::decode(include_bytes!("../../ci/plan/FinterLab-Test.schem"),false).unwrap();
+        let mut g=Guide::new(clip.into(),[0;3],(-64,384)).unwrap();
+        let mut a=Assist::default();
+        let ids:Vec<_>=g.view.clip.data.iter().enumerate().filter_map(|(i,&id)|(id!=0).then_some(i)).collect();
+        for &i in &ids[..LIMIT] {a.queued(i);}
+        assert!(a.busy(ids[LIMIT]));
+        g.change(1);
+        g.view.selected=Some(ids[8]);
+        let mut seen=vec![];
+        g.scan_priority(a.targets().into_iter().flatten(),8,|pos,_|{
+            seen.push(pos);
+            if pos==[0;3] {Mark::Missing}else{Mark::Done}
+        });
+        a.tick(&g);
+        assert_eq!(seen.len(),16);
+        assert_eq!((g.total.done,g.current().done,a.pending.len()),(15,11,1));
+        assert_eq!(g.stock.all.iter().map(|m|m.need).sum::<usize>(),1);
+        g.change(0);
+        seen.clear();
+        g.scan_priority([ids[0],ids[0]],0,|pos,_|{seen.push(pos);Mark::Done});
+        a.tick(&g);
+        assert_eq!((seen.len(),g.total.done,g.changed.len()),(16,16,1));
+        assert!(a.pending.is_empty());
+    }
+
+    #[test]
     fn incompatible_look_no_longer_blocks_automatic_refill_but_changing_target_does(){
         let name="minecraft:oak_stairs[half=top,facing=north]";
         let rule=Rule::read(name);
@@ -638,7 +706,11 @@ mod tests {
     impl mod_api::Host for SimulatedClient {}
     mod_api::impl_host_areas!(SimulatedClient);
     impl mod_api::ClientHost for SimulatedClient {}
-    mod_api::impl_client_host_areas!(SimulatedClient,except(players));
+    mod_api::impl_client_host_areas!(SimulatedClient,except(players,config));
+    impl mod_api::prelude::ConfigClientHost for SimulatedClient {
+        fn setting_bool(&self,key:&str)->Option<bool>{(key==KEY).then_some(false)}
+        fn setting_f64(&self,key:&str)->Option<f64>{(key==SLOT).then_some(9.)}
+    }
     impl mod_api::prelude::PlayersClientHost for SimulatedClient {
         fn local_selected_slot(&self)->Option<u8>{Some(self.selected)}
         fn select_hotbar_slot(&mut self,slot:u8)->Result<(),mod_api::HotbarSlotError>{

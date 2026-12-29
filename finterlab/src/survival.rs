@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, sync::Arc};
 pub enum Mark {
     Unknown, Missing, Wrong, Reorient, HalfSlab, PotOnly, Done, Outside,
     // Keep the per-cell mark one byte even in very large guides.
-    Add1, Add2, Add3, Add4, Add5, Add6, Add7, Excess,
+    Add1, Add2, Add3, Add4, Add5, Add6, Add7, Excess, Reconnect,
 }
 
 impl Mark {
@@ -73,8 +73,19 @@ pub fn compare(expected:&str,actual:&str)->Mark {
             Mark::PotOnly
         } else {Mark::Wrong};
     }
-    if want.ends_with("_slab") && prop(expected,"type")==Some("double")
-        && matches!(prop(actual,"type"),Some("top"|"bottom")) {return Mark::HalfSlab;}
+    if want.ends_with("_slab") {
+        match (prop(expected,"type"),prop(actual,"type")) {
+            (Some("double"),Some("top"|"bottom"))=>return Mark::HalfSlab,
+            (Some("top"|"bottom"),Some("double"))=>return Mark::Excess,
+            _=>{}
+        }
+    }
+    if matches!(want,"minecraft:chest"|"minecraft:trapped_chest") {
+        let kind=|s:&str|matches!(prop(s,"type"),Some("single"|"left"|"right"));
+        if kind(expected) && kind(actual) && prop(expected,"type")!=prop(actual,"type") {
+            return Mark::Reconnect;
+        }
+    }
     if want=="minecraft:snow" || want.ends_with("_candle") || want=="minecraft:candle" ||
         want=="minecraft:sea_pickle" || want=="minecraft:pink_petals" || want=="minecraft:leaf_litter" {
         let quantity=|s:&str|["layers","candles","pickles","flower_amount","segment_amount"].iter()
@@ -136,6 +147,7 @@ pub struct View {
     pub layer:Option<i32>,
     pub marks:Arc<Vec<Mark>>,
     pub selected:Option<usize>,
+    pub tint_revision:u64,
 }
 impl View {
     #[cfg(test)]
@@ -202,7 +214,7 @@ impl Guide {
         errors.try_reserve_exact(words).map_err(|_|blueprint::LIMIT)?;
         errors.resize(words,0);
         let stock=Ledger::new(&clip.palette,&counts);
-        let view=View{clip,layer:None,marks:Arc::new(marks),selected:None};
+        let view=View{clip,layer:None,marks:Arc::new(marks),selected:None,tint_revision:0};
         Ok(Self{view,min,total,layers,stock,global:0,focus:0,hint:None,found:None,errors,eye:None,changed:vec![],pointed:None,last_hit:None})
     }
 
@@ -300,25 +312,27 @@ impl Guide {
         // A chest can also read two neighbours on the last press and
         // again during swap/confirmation. Reserve those reads as well.
         let mut budget=192-usize::from(spent.min(13));
-        for i in targets.into_iter().take(8) {
-            if i>=self.view.marks.len() || self.view.selected==Some(i){continue;}
-            self.walk(i..i+1,true,0,1,&mut read);
-            budget-=1;
+        // Share each observation with the ordinary walks, even if reading
+        // a resolved conflict clears the selection partway through this scan.
+        let mut priority=[0;9];
+        let mut n=0;
+        for i in targets.into_iter().take(8).chain(self.view.selected) {
+            if i>=self.view.marks.len() || priority[..n].contains(&i){continue;}
+            priority[n]=i;
+            n+=1;
+            budget-=self.walk(i..i+1,true,0,1,&[],&mut read).0;
         }
-        if let Some(i)=self.view.selected {
-            self.walk(i..i+1,true,0,1,&mut read);
-            budget-=1;
-        }
+        let seen=&priority[..n];
         if self.view.layer.is_some() && range.len()!=self.view.clip.data.len() {
-            let (used,next)=self.walk(range,true,self.focus,96,&mut read);
+            let (used,next)=self.walk(range,true,self.focus,96,seen,&mut read);
             self.focus=next;
             budget-=used;
         }
-        self.global=self.walk(0..self.view.clip.data.len(),false,self.global,budget,&mut read).1;
+        self.global=self.walk(0..self.view.clip.data.len(),false,self.global,budget,seen,&mut read).1;
     }
 
     fn walk(&mut self,range:std::ops::Range<usize>,focus:bool,mut cursor:usize,budget:usize,
-            read:&mut impl FnMut(Pos,&str)->Mark)->(usize,usize) {
+            seen:&[usize],read:&mut impl FnMut(Pos,&str)->Mark)->(usize,usize) {
         let clip=&self.view.clip;
         let mut reads=0;
         let marks=Arc::make_mut(&mut self.view.marks);
@@ -339,7 +353,7 @@ impl Guide {
             let i=range.start+cursor;
             cursor=(cursor+1)%range.len();
             let prev=marks[i];
-            if prev==Mark::Outside {continue;}
+            if prev==Mark::Outside || seen.contains(&i) {continue;}
             let rel=blueprint::local(clip.span,i);
             if !focus && self.view.layer==Some(rel[1]) && range.len()>clip.span[0] as usize*clip.span[2] as usize {continue;}
             let index=usize::from(clip.data[i])-1;
@@ -349,6 +363,9 @@ impl Guide {
                 if prev==Mark::Done || new==Mark::Done || prev.conflict()!=new.conflict()
                     || prev==Mark::Reorient || new==Mark::Reorient {
                     self.changed.push(rel);
+                } else if prev==Mark::Unknown || new==Mark::Unknown {
+                    // Unknown <-> Missing changes model alpha, not topology or outlines.
+                    self.view.tint_revision=self.view.tint_revision.wrapping_add(1);
                 }
                 self.total.update(prev,new);
                 self.layers.get_mut(&rel[1]).unwrap().update(prev,new);
@@ -400,6 +417,7 @@ impl Guide {
             let mark=self.view.marks[i];
             let verb=match mark {
                 Mark::Wrong=>lang.text("Corrige","Expected"),Mark::Reorient=>lang.text("Reorienta","Reorient"),
+                Mark::Reconnect=>lang.text("Revisa la unión de","Check connection of"),
                 Mark::HalfSlab=>lang.text("Completa","Complete"),Mark::PotOnly=>lang.text("Planta","Plant"),
                 Mark::Excess=>lang.text("Reduce","Reduce"),_ if mark.partial()>0=>lang.text("Añade","Add"),
                 _=>lang.text("Coloca","Place"),

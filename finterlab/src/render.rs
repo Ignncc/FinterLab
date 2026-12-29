@@ -317,7 +317,7 @@ struct Style { primary:Part, details:Vec<Part>, approximate:bool }
 #[derive(Clone,Copy,PartialEq)]
 struct FrameKey {
     camera:Camera, layer:Option<i32>, remaining:usize, lines:usize, opacity:Opacity, placing:bool,
-    errors_only:bool,
+    errors_only:bool, tint_revision:u64,
 }
 
 #[derive(Default)]
@@ -772,7 +772,8 @@ fn stage_frame(view:&mut Prepared,clip:&Blueprint,camera:Camera,r:&mut Report,
     let lines=(usage.line_capacity.saturating_sub(usage.lines) as usize)
         .saturating_sub(if guide.is_some(){12}else{0});
     let placing=!hidden.is_empty();
-    let key=FrameKey{camera,layer,remaining,lines,opacity,placing,errors_only:view.errors_only};
+    let tint_revision=if camera.solid {0}else{guide.map_or(0,|g|g.tint_revision)};
+    let key=FrameKey{camera,layer,remaining,lines,opacity,placing,errors_only:view.errors_only,tint_revision};
     let frame=&mut view.frame;
     if let Some((old,report))=frame.last && old==key {*r=report;return;}
     frame.reset();
@@ -821,9 +822,7 @@ fn stage_frame(view:&mut Prepared,clip:&Blueprint,camera:Camera,r:&mut Report,
             frame.reserved+=batch.capacity();
         }
     }
-    // A holographic guide also changes alpha on Unknown -> Missing, which
-    // intentionally does not trigger a geometry patch.
-    if stats.pending==0 && (camera.solid || guide.is_none()) {frame.last=Some((key,*r));}
+    if stats.pending==0 {frame.last=Some((key,*r));}
 }
 
 fn borders(scene:&Scene, lines:&mut Vec<WorldLine>) {
@@ -1571,7 +1570,7 @@ mod tests {
         let mut marks=vec![Mark::Done;130];
         for i in 0..10 {marks[i]=Mark::Wrong;}
         for i in 20..130 {marks[i]=Mark::Wrong;}
-        let view=View{clip:std::sync::Arc::new(clip),layer:Some(0),selected:None,marks:std::sync::Arc::new(marks)};
+        let view=View{clip:std::sync::Arc::new(clip),layer:Some(0),selected:None,tint_revision:0,marks:std::sync::Arc::new(marks)};
         let near=(0..10).map(|x|ModelInstance::at([x as f64,0.,0.],0xffffffff)).collect::<Vec<_>>();
         let far=(20..130).map(|x|ModelInstance::at([x as f64,0.,0.],0xffffffff)).collect::<Vec<_>>();
         let mut lines=vec![];
@@ -1594,7 +1593,7 @@ mod tests {
     #[test]
     fn guide_hides_correct_blocks_and_marks_wrong_positions() {
         let clip=crate::blueprint::Blueprint::new([3,1,1],vec!["minecraft:stone".into()],vec![1;3]).unwrap();
-        let view=View{clip:std::sync::Arc::new(clip),layer:Some(0),selected:None,
+        let view=View{clip:std::sync::Arc::new(clip),layer:Some(0),selected:None,tint_revision:0,
             marks:std::sync::Arc::new(vec![Mark::Done,Mark::Missing,Mark::Wrong])};
         let local=[0.,1.,2.].map(|x|ModelInstance::at([x,0.,0.],0xffffffff));
         let (mut batch,mut lines)=(vec![],vec![]);
@@ -1656,7 +1655,7 @@ mod tests {
     #[test]
     fn sides_follow_their_parent_without_extra_warnings() {
         let clip=crate::blueprint::Blueprint::new([4,1,1],vec!["minecraft:glass_pane".into()],vec![1;4]).unwrap();
-        let view=View{clip:std::sync::Arc::new(clip),layer:None,selected:None,
+        let view=View{clip:std::sync::Arc::new(clip),layer:None,selected:None,tint_revision:0,
             marks:std::sync::Arc::new(vec![Mark::Done,Mark::Reorient,Mark::HalfSlab,Mark::PotOnly])};
         let posts=[0.,1.,2.,3.].map(|x|ModelInstance::at([x,0.,0.],0xffffffff));
         let sides=posts.map(|p|pane_parts(p,[0;4])[1].1);
@@ -1790,6 +1789,14 @@ mod tests {
         }
         let stone=clip.palette.iter().position(|s|s=="minecraft:stone").unwrap();
         assert_eq!(model_name(&clip.palette[stone]).as_deref(),Some("minecraft:block/stone"));
+        for (mark,alpha) in [(Mark::Unknown,GUIDE_UNKNOWN_ALPHA),(Mark::Missing,GUIDE_MISSING_ALPHA),
+                            (Mark::Unknown,GUIDE_UNKNOWN_ALPHA)] {
+            guide.scan(|_,_|mark);
+            view.patch(&guide.view,&guide.changed);
+            frame(&mut view,&clip,Some(&guide.view),cam,64);
+            assert_eq!(view.frame.batches[stone][0].color>>24,alpha);
+            assert!(view.frame.last.is_some());
+        }
         for pending in [16,0,1,0] {
             guide.scan(|_,want|{
                 let missing=pending==16 || pending==1 && want=="minecraft:stone";

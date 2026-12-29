@@ -1,5 +1,11 @@
 # Renderizado de planos en FinterLab
 
+## Reutilización del holograma en beta.5
+
+La guía transparente reconstruía los lotes en cada vista porque las transiciones `Unknown` ↔ `Missing` cambian la opacidad sin alterar la geometría. Ahora `Guide::walk` incrementa `View::tint_revision` en esas transiciones. La clave del lote transparente incluye esa revisión. La vista sólida mantiene su opacidad. Los cambios de visibilidad o conflicto siguen pasando por `Prepared::patch`. Solo se reutilizan lotes completos y se vuelven a enviar en cada vista.
+
+La posición entra en la clave de cámara; cambiar el giro, el reflejo o las dimensiones vuelve a preparar la transformación. Al borrar la estructura, `State::clear` libera los lotes y los buffers temporales. No se modifica la agrupación ni el reparto de recursos de beta.4.1.
+
 ## Smart Outline en beta.4.1
 
 La Nightly `c666da0` reserva [4.096 líneas y 4.096 caras](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-client-render/src/gfx/world_primitives.rs#L13) por vista. [`usage()`](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-client/src/world_geometry.rs#L135-L145) contabiliza otros mods y ambos modos de profundidad. Las 16.384 instancias de modelos tienen su propio cupo. El envío de líneas es atómico: dividirlo en llamadas no aumenta el espacio.
