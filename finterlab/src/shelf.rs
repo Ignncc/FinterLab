@@ -146,7 +146,7 @@ pub enum Click {
     Guide, Layer(i32), Navigate(i32), MatScope(bool), MatPrev, MatNext, MatSearch,
     MatFilter, MatSort, StopBuild, MatExport, MatReset,
     Close, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
-    Filter(Option<Kind>), Sort, Prev, Next, View(i32), Model, Show, Save,
+    Filter(Option<Kind>), Sort, Prev, Next, View(i32), Model, Preview, Show, Save,
     Move, Rings, Rotate, Flip, Overlay, Check, Place, Cancel, Confirm, Hide, Paste, Undo, Redo,
 }
 
@@ -207,6 +207,7 @@ pub struct Panel {
     pub focus:Option<Click>,
     pub selected:Option<Arc<Sample>>,
     pub current:Option<Arc<Project>>,
+    pub preview:Option<Arc<Sample>>,
     pub live:Option<Pose>,
     pub serial:i64,
     pub confirm:Option<Click>,
@@ -339,7 +340,7 @@ impl Panel {
 
     pub fn blocked(&self,c:Click)->bool {
         use Click::*;
-        self.busy && matches!(c,Place|Check|Undo|Redo|Move|Rings|Flip|Rotate|Paste|Overlay|Hide|Show|Save|Confirm)
+        self.busy && !matches!(c,Tab(_)|Close|Cancel|Preference(_)|StopBuild|RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_)|Outline(_)|DragArea|DragHud)
     }
 
     pub fn queue(&mut self,what:Click) {
@@ -365,6 +366,8 @@ impl Panel {
             Model=>self.angle=(self.angle+1)%8,
             Tab(page)=>{
                 self.page=page;
+                self.preview=None;
+                self.drag=None;
                 self.angle=0;
                 if page==Page::Materials {self.mat_offset=0;self.mat_tick=0;}
             }
@@ -430,6 +433,7 @@ impl Panel {
         match key {
             "key.keyboard.escape" if self.confirm.is_some()=>self.queue(Cancel),
             _ if self.confirm.is_some()=>{},
+            "key.keyboard.escape" if self.preview.is_some()=>self.queue(Tab(Page::Project)),
             "key.keyboard.escape" if self.page!=Page::Project=>self.queue(Tab(match self.page {
                 Page::Rendering|Page::Outline=>Page::Guide,_=>Page::Project,
             })),
@@ -607,6 +611,13 @@ impl FinterLab {
                 let parent=ui.folder.rsplit_once('/').map_or("",|v|v.0).to_string();
                 ui.scan(host,parent)?;
             }
+            Preview=>{
+                let plan=ui.current.as_ref().ok_or(ui.lang.text("Falta el plano.","Missing plan."))?;
+                let clip=if plan.pose.turn==0 && !plan.pose.mirrored {plan.clip.clone()}
+                    else {Arc::new(clipboard::oriented(host,&plan.clip,plan.pose)?)};
+                ui.preview=Some(Sample::from_clip(host,plan.name.clone(),clip)?);
+                ui.angle=0;
+            }
             Select(index)=>{
                 let entry=ui.entries.get(index).ok_or(ui.lang.text("Actualiza la lista.","Refresh the list."))?;
                 let path=child(&ui.folder,&entry.name)?;
@@ -625,6 +636,7 @@ impl FinterLab {
                 let chosen=ui.selected.as_ref().ok_or(ui.lang.text("Selecciona un plano.","Select a plan."))?;
                 let path=relative(&ui.folder,&chosen.name);
                 if self.state().serial!=ui.serial {return Err(ui.lang.text("El plano cambió.","Plan changed.").into());}
+                self.desk().folder=ui.folder.clone();
                 self.show_clip(chosen.clip.clone(),path.clone());
                 ui.remember(host,&path);
                 return Ok(true);
@@ -932,6 +944,22 @@ mod tests {
         p.key("key.keyboard.enter");
         assert_eq!(p.pending,Some(Click::Select(3)));
     }
+    #[test]
+    fn classic_builds_recent_respects_folder_and_counts_keep_file_identity(){
+        let mut p=Panel{folder:"A".into(),recent:Arc::new(vec!["B/a.schem".into(),"A/b.litematic".into()]),..Default::default()};
+        p.entries=Arc::new(["a.schem","b.litematic","c.schem"].map(|name|
+            Entry{name:name.into(),kind:Kind::of(name).unwrap(),bytes:1}).to_vec());
+        p.counts=Arc::new(vec![Some((23,[5,3,2])),None,Some((300_000,[100,30,100]))]);
+        p.order=Order::Recent;p.reorder();
+        assert_eq!(p.matches(),[1,0,2]);
+        p.order=Order::Blocks;p.reorder();
+        assert_eq!(p.matches(),[2,0,1]);
+        p.queue(Click::Filter(Some(Kind::Schem)));
+        assert_eq!(p.matches(),[2,0]);
+        p.queue(Click::Select(p.matches()[0]));
+        assert_eq!(p.pending,Some(Click::Select(2)));
+    }
+
     #[test]
     fn explicit_second_click_is_needed_and_escape_cancels() {
         let mut p=Panel::default();

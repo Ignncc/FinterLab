@@ -96,6 +96,7 @@ pub fn message(p:&Panel,c:Click)->String {
         Filter(_)=>t("Filtra archivos por formato.","Filter files by format."),
         Sort=>t("Nombre, tamaño, tipo, uso reciente o bloques. El recuento puede tardar.","Name, size, type, recent or blocks. Counting can take time."),
         View(_)|Model=>t("Gira solo la miniatura.","Rotate only the preview."),
+        Preview=>t("Prepara una miniatura del plano activo.","Prepare an active plan preview."),
         Show=>t("Abre la vista en el mundo. Ajusta y confirma después.","Preview in the world. Adjust and confirm later."),
         Save=>t("Guarda una copia Sponge sin sobrescribir.","Save a Sponge copy without overwriting."),
         Rotate=>t("Gira el plano 90° y desfija la guía.","Rotate the plan 90° and unpin."),

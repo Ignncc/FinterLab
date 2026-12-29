@@ -253,6 +253,34 @@ mod tests {
         s
     }
     #[test]
+    fn classic_capture_conflicts_escape_and_shared_labels(){
+        use crate::shelf::{Click,Page,Panel};
+        let mut p=Panel::default();
+        let mut b=keys().bindings.unwrap();
+        p.queue(Click::Capture(Shortcut::Move));
+        p.key_event("key.keyboard.left.shift",1,false);
+        assert_eq!(p.capture,Some(Shortcut::Move));
+        p.key_event("key.keyboard.escape",0,false);
+        assert!(p.binding.is_none() && p.capture.is_none());
+        for key in ["r","page.up","f8","keypad.enter","enter","unknown"] {
+            assert!(!b.available(Shortcut::Move,&format!("key.keyboard.{key}"),0));
+        }
+        p.queue(Click::Capture(Shortcut::Move));
+        p.key_event("key.keyboard.m",3,false);
+        let (action,key,bits)=p.binding.take().unwrap();
+        assert!(b.available(action,&key,bits));
+        b.keys[action as usize]=(key,bits);
+        assert_eq!(b.resolve("key.keyboard.m",3),Some(Shortcut::Move));
+        assert_eq!(b.resolve("key.keyboard.v",0),None);
+        p.bindings=Some(b.into());
+        p.pending=None;
+        for page in [Page::Guide,Page::Controls] {
+            p.queue(Click::Tab(page));
+            assert_eq!(p.shortcut(Shortcut::Move),"Ctrl+Shift+M");
+        }
+    }
+
+    #[test]
     fn outline_key_can_be_rebound_and_yields_to_conflicts() {
         let mut k=keys().bindings.unwrap();
         assert_eq!(k.resolve("key.keyboard.o",0),Some(Shortcut::Outline));

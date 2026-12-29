@@ -592,12 +592,18 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         }else if let Some(active)=p.current.as_ref().filter(|_|p.live.is_some()) {
             format!("{} · {}",tr("Activo","Active"),active.name)
         }else{format!("{ROOT}{}",p.folder)};
+    } else if let Some(sample)=p.preview.as_ref().filter(|_|p.page==Page::Project) {
+        u.sample([left,top,w-18.,body],sample,p.angle);
+        u.button([right-105.,y+31.,96.,19.],tr("Volver","Back"),Tab(Page::Project),TILE);
+        hint=tr("La miniatura no mueve el plano.","The preview does not move the plan.").into();
     } else if p.page==Page::Project {
         let live=p.live.is_some();
         let pinned=p.stats.is_some();
         let status=if pinned {tr("Guía fija","Pinned guide")}else if live {tr("Vista previa","Preview")}
             else {tr("Sin guía activa","No active guide")};
-        u.label(status,[left,y+30.,lw,20.],if pinned{GREEN}else{MUTED},false);
+        if p.current.is_some() {
+            u.button([left,y+30.,lw,20.],tr("Miniatura","Preview"),Preview,TILE);
+        }else {u.label(status,[left,y+30.,lw,20.],MUTED,false);}
         u.button([rx,y+30.,rw,20.],tr("Importar plano","Import plan"),Tab(Page::Builds),TILE);
         if let Some(plan)=&p.current {
             let [a,b,c]=plan.pose.with_span(plan.clip.span).output_size();
@@ -639,7 +645,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         }else if p.current.is_some(){u.button([rx,top,rw,21.],tr("Volver a mostrar","Show again"),Paste,PURPLE);}
         else {u.placeholder([rx,top,rw,body],tr("Abre Builds","Open Builds"),".schem / .litematic");}
         hint=if p.focus==Some(Name){format!("{ROOT}{}",p.folder)}else if let Some(pose)=p.live {
-            let [a,b,c]=pose.min;format!("{} {a} {b} {c} · {}",tr("Origen","Origin"),p.progress.as_deref().unwrap_or(status))
+            let [a,b,c]=pose.min;format!("{status} · {} {a} {b} {c} · {}",tr("Origen","Origin"),p.progress.as_deref().unwrap_or(""))
         }else{tr("Importa un archivo o copia una selección.","Import a file or copy a selection.").into()};
     } else {
         u.button([left,top,lw,19.],tr("Renderizado","Rendering"),Tab(Page::Rendering),TILE);
@@ -741,6 +747,77 @@ mod tests {
             self.1+=1;
             Ok(())
         }
+    }
+
+    #[test]
+    fn classic_navigation_scale_and_tooltips_in_both_languages(){
+        for lang in [Language::Spanish,Language::English] {
+            for size in [[292.,204.],[427.,240.],[640.,360.],[1280.,720.]] {
+                for menu in [60,100,140] {
+                    let mut p=Panel::default();
+                    p.lang=lang;
+                    p.prefs.menu=menu;
+                    let mut d=TestDraw(size,0);
+                    for page in Page::NAV {
+                        let (targets,_,_)=paint(&mut d,[0.;2],&p,|_,_,_,_|panic!("hidden icon"));
+                        let [x,y,w,h]=targets.iter().find(|(_,c)|*c==Tab(page)).unwrap().0;
+                        p.targets=targets;
+                        p.click([x+w/2.,y+h/2.]);
+                        assert_eq!(p.page,page);
+                        let (targets,_,_)=paint(&mut d,[0.;2],&p,|_,_,_,_|panic!("hidden icon"));
+                        for &([x,y,w,h],action) in &targets {
+                            assert!(x>=0. && y>=0. && w>0. && h>0. && x+w<=size[0] && y+h<=size[1]);
+                            assert!(!crate::tips::message(&p,action).is_empty());
+                            let mouse=[x+w/2.,y+h/2.];
+                            p.hover=crate::tips::draw(&mut d,&p,&targets,mouse,100);
+                            assert!(crate::tips::draw(&mut d,&p,&targets,mouse,450).is_some());
+                            p.hover=crate::tips::draw(&mut d,&p,&targets,[0.;2],451);
+                            assert!(p.hover.is_none());
+                        }
+                    }
+                    assert_eq!(d.1,0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn classic_hud_drag_clamps_independently_of_menu_scale(){
+        for menu in [60,100,140] {
+            let mut p=Panel::default();
+            p.page=Page::Hud;
+            p.prefs.menu=menu;
+            p.targets=paint(&mut TestDraw([640.,360.],0),[0.;2],&p,|_,_,_,_|false).0;
+            let [x,y,w,h]=p.targets.iter().find(|(_,c)|*c==DragHud).unwrap().0;
+            p.click([x+w/2.,y+h/2.]);
+            p.drag_to([900.,-400.]);
+            assert_eq!(p.prefs.anchor(),[100,0]);
+            p.drag_to([-40.,900.]);
+            assert_eq!(p.prefs.anchor(),[0,100]);
+            p.prefs.change(crate::interface::Edit::Hud(80));
+            assert_eq!((p.prefs.hud,p.prefs.menu),(140,menu));
+            assert_eq!(p.prefs.bounds([0.,0.,80.,30.],[150.,10.]),[0.,20.,80.,10.]);
+            p.prefs.change(crate::interface::Edit::ResetHud);
+            assert_eq!((p.prefs.corner,p.prefs.hud,p.prefs.menu),(0,100,menu));
+        }
+    }
+
+    #[test]
+    fn classic_removing_or_replacing_a_pinned_guide_requires_confirmation(){
+        let mut p=Panel::default();
+        p.live=crate::scene::Pose::new([0;3],0,false);
+        p.stats=Some(Default::default());
+        p.survival=true;
+        for action in [Hide,Show] {
+            p.queue(action);
+            assert_eq!(p.confirm,Some(action));
+            p.key("key.keyboard.enter");
+            assert!(p.pending.is_none());
+            p.key("key.keyboard.escape");
+            assert!(p.confirm.is_none() && p.pending.is_none());
+        }
+        p.queue(Place);
+        assert!(p.confirm.is_none() && p.pending.is_none());
     }
 
     #[test]

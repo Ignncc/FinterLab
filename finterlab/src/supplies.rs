@@ -343,6 +343,25 @@ mod tests {
     }
 
     #[test]
+    fn classic_filters_and_sort_use_verified_pending_and_inventory_deficit(){
+        let mut ui=Panel::default();
+        ui.supplies=Arc::new(vec![
+            Material{id:"glass".into(),total:70,placed:30,need:40,have:Some(1)},
+            Material{id:"brick".into(),total:64,placed:0,need:64,have:Some(64)},
+            Material{id:"stone".into(),total:100,placed:100,need:0,have:None},
+        ]);
+        for (filter,ids) in [(Filter::Enough,vec![1]),(Filter::Pending,vec![0,1]),(Filter::Complete,vec![2]),(Filter::Missing,vec![0])] {
+            ui.mat_filter=filter;ui.filter_materials();
+            assert_eq!(**ui.mat_indices.as_ref().unwrap(),ids);
+        }
+        ui.mat_filter=Filter::All;
+        for (order,ids) in [(Order::Reverse,[2,0,1]),(Order::Name,[1,0,2]),(Order::Total,[2,0,1]),(Order::Pending,[1,0,2]),(Order::Missing,[0,1,2])] {
+            ui.mat_sort=order;ui.filter_materials();
+            assert_eq!(**ui.mat_indices.as_ref().unwrap(),ids);
+        }
+    }
+
+    #[test]
     fn smart_materials_stack_limits() {
         assert_eq!([74,150,320,32].map(|n| quantity(n,Some(64))), ["1 + 10","2 + 22","5 + 0","0 + 32"]);
         assert_eq!(quantity(33,Some(16)), "2 + 1");
