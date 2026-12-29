@@ -19,13 +19,22 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 
 ### Smart Building · 29 de diciembre de 2026
 
+- [0.9.8-beta.5.1 · Structure Placement Fix](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.5.1)
+  publicada como prerelease en `c3dae4d`. [Actions 52553232061](https://github.com/Ignncc/FinterLab/actions/runs/52553232061)
+  correcta (14 pruebas dirigidas y `universal_plan`). Ambas descargas verificadas.
+  [Colocación en creativo](docs/rendering.md#colocación-en-creativo-en-beta51):
+  estantería cincelada vacía, exclusiones por estado, rechazo sin cambios
+  verificado, historial compacto y reintentos de respuesta acotados.
+  [Cinco comprobaciones](docs/0.9.8-beta.5.1.md) pendientes en Minecraft,
+  incluido el plano original del usuario. Esperar resultados y autorización
+  antes de continuar. Sin estable ni 0.9.9.
 - [0.9.8-beta.5 · Stability & Optimization](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.5)
   publicada como prerelease en `3f0b872`. [Actions 52546677330](https://github.com/Ignncc/FinterLab/actions/runs/52546677330)
   correcta (16 pruebas dirigidas y `universal_plan`). Ambos adjuntos verificados
   por descarga pública. El usuario confirma los sistemas Smart previos y la
   solución visual de beta.4.1. Se descarta la restricción independiente de
   colocación. [Cinco comprobaciones de beta.5](docs/0.9.8-beta.5.md) pendientes.
-  Es la última beta prevista. Esperar autorización para la estable y para 0.9.9.
+  Tras esta beta el usuario comunicó un fallo de colocación en creativo.
 - [0.9.8-beta.4.1 · Outline Rendering Fix](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.4.1)
   publicada como prerelease en `dcf3df8`. [Actions 52428571678](https://github.com/Ignncc/FinterLab/actions/runs/52428571678)
   correcta (4 pruebas específicas y una de importación). Descargas verificadas.

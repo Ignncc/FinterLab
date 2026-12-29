@@ -2,6 +2,8 @@
 
 ## Structure Placement Fix · 29 de diciembre de 2026
 
+- [Prerelease y etiqueta `v0.9.8-beta.5.1`](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.5.1) en `c3dae4d5c192a42726fac22f42801655db85e1db`. [Actions 52553232061](https://github.com/Ignncc/FinterLab/actions/runs/52553232061) correcta en ese SHA: `build` (14 pruebas, WASM de 18.102.694 bytes, SDK `c666da0` y `ci/check.py`) y `plan-checker` (`universal_plan`).
+- [Paquete oficial](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.5.1/finterlab-0.9.8-beta.5.1.hmod) de 4.508.947 bytes, SHA-256 `76a981dc5e74658bc9216e397ccee532b012c80f22288eab38201e22d889a469` cotejado con Actions. [Plano](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.5.1/FinterLab-Test.schem) de 514 bytes, SHA-256 `4307461637e01b9d417f2717bf2bee66262545164fb12be623fc5593cc41095d`. Verificados los 27 fuentes Rust, README, manifiesto, SHA-512 del módulo, etiqueta y notas. Ambas descargas públicas coinciden byte a byte con los originales.
 - Base `2b5547b` sincronizada con `beta/0.9.8-smart-building`, código de beta.5. El usuario comunica fallos de colocación en creativo, mensajes repetidos, `minecraft:chiseled_bookshelf`, bloques morados y `Partial preview`. Sin el vídeo ni el plano original disponibles, queda pendiente reproducir la escena y confirmar el origen de la repetición.
 - Se reprodujeron dos fallos en la base: la estantería faltaba en `default_kind` y en el registro de modelos. `clipboard::resolve` propagaba el error de una entrada a toda la operación. El aviso de envío se emitía al iniciar cada transferencia fragmentada. Teclado y F8 comparten `request`. [Resolución por estado, rechazos verificados, límites y modelos](docs/rendering.md#colocación-en-creativo-en-beta51).
 - `cargo check --locked --tests`, 14 pruebas dirigidas y `universal_plan` correctas en Codespaces. El plano de 16 bloques queda intacto. Una exclusión de paleta, un rechazo simulado y un bloque idéntico dejan 13 cambios; una edición posterior reduce Undo y Redo a 12. También se corrigió el denominador de la revisión del historial. [Prueba en Minecraft pendiente](docs/0.9.8-beta.5.1.md). Sin autorización para la estable ni para 0.9.9.
@@ -393,9 +395,9 @@ git fetch origin --tags
 git branch -vv
 git log -5 --oneline --decorate
 git rev-list --left-right --count HEAD...origin/beta/0.9.8-smart-building
-git diff --stat v0.9.8-beta.5..HEAD
-gh run view 52546677330
-gh release view v0.9.8-beta.5
+git diff --stat v0.9.8-beta.5.1..HEAD
+gh run view 52553232061
+gh release view v0.9.8-beta.5.1
 ```
 
 En la rama activa, `0 0` indica que ambos extremos coinciden. Para recuperar
@@ -403,7 +405,7 @@ el mod y el `.schem` universal en un directorio nuevo:
 
 ```sh
 dest=$(mktemp -d)
-gh release download v0.9.8-beta.5 --repo Ignncc/FinterLab --dir "$dest"
+gh release download v0.9.8-beta.5.1 --repo Ignncc/FinterLab --dir "$dest"
 sha256sum "$dest"/*
 ```
 
