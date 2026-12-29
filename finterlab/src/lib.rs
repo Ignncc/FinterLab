@@ -641,6 +641,14 @@ impl Hooks for FinterLab {
         let Some(mut panel)=panel else {return;};
         {
             let state=self.state();
+            panel.busy=state.build.is_some();
+            panel.stats=state.guide.as_ref().map(|g|g.total);
+            if let Some(g)=&state.guide {
+                if panel.page==shelf::Page::Building {panel.guidance=g.hint(panel.lang);}
+                if matches!(panel.page,shelf::Page::Guide|shelf::Page::Building|shelf::Page::Project) {
+                    panel.progress=Some(g.layer_name(panel.lang));
+                }
+            }
             panel.smart=state.smart.enabled;
             panel.smart_slot=state.smart.slot;
             panel.auto=state.smart.auto;
@@ -667,7 +675,7 @@ impl Hooks for FinterLab {
         if host.mod_screen()!=Some(shelf::ID){return Flow::Continue;}
         if let Some(p)=self.desk().panel.as_mut() {
             use shelf::Click::*;
-            if p.confirm {return Flow::Cancel;}
+            if p.confirm.is_some() {return Flow::Cancel;}
             let dy=event.scroll[1];
             let over_model=p.targets.iter().any(|(r,c)|*c==Model && shelf::inside(*r,event.screen.mouse));
             if dy!=0. {

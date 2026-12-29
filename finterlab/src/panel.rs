@@ -261,11 +261,14 @@ impl Ui<'_> {
             self.text(icon,x+6.,top+5.,tint);
             let large=item.bytes>crate::format::FILE_MAX as u64;
             let detail=if item.kind==Kind::Folder {String::new()} else if large {"!".into()}
+                else if let Some(Some((count,_)))=p.counts.get(index) {count.to_string()}
                 else if w>186. || matches!(p.order,crate::shelf::Order::Largest|crate::shelf::Order::Smallest) {
                     format!("{} K",item.bytes.div_ceil(1024))
                 }else{String::new()};
             let tag=if detail.is_empty(){0.}else{self.d.text_width(&detail)+6.};
-            self.label(&item.name,[x+17.,top,w-21.-tag,18.],if large {GOLD}else{PAPER},false);
+            let active=p.live.is_some() && p.current.as_ref().is_some_and(|v|v.name==crate::shelf::relative(&p.folder,&item.name));
+            if active {self.fill([x+2.,top,3.,18.],GREEN);}
+            self.label(&item.name,[x+17.,top,w-21.-tag,18.],if active {GREEN}else if large {GOLD}else{PAPER},false);
             if tag>0. {self.text(&detail,x+w-tag,top+5.,if large{GOLD}else{MUTED});}
             self.targets.push((r,Select(index)));
         }
@@ -333,7 +336,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     let rw=right-9.-rx;
     let bottom=top+body;
     let hint;
-    if p.page==Page::Building && p.survival && !p.confirm {
+    if p.page==Page::Building && p.survival && p.confirm.is_none() {
         u.label(tr("Construcción asistida","Smart Building"),[left,y+33.,w-112.,17.],LILAC,false);
         u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Tab(Page::Project),TILE);
         u.label(tr("Colocación asistida","Smart Placement"),[left,top,w-126.,20.],PAPER,false);
@@ -453,16 +456,20 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         hint=if unknown>0 {format!("{unknown} {}",tr("bloques sin verificar. Acércate al plano.","unchecked blocks. Move closer to the plan."))}
             else if p.bag.is_none() {tr("Inventario no disponible","Inventory unavailable").into()}
             else {tr("S = stack · TSV exporta la lista filtrada.","S = stack · TSV exports the filtered list.").into()};
-    } else if p.confirm {
+    } else if let Some(action)=p.confirm {
         u.targets.retain(|&(_,a)|a==Close);
         let mid=y+(h+24.)*0.5;
         u.cube(x+w*0.5,mid-55.,11.);
-        u.label(tr("¿Colocar bloques reales?","Place real blocks?"),[left,mid-24.,w-18.,15.],PAPER,true);
+        let title=match action {
+            Hide=>tr("¿Quitar la guía?","Remove guide?"),Show=>tr("¿Reemplazar la guía?","Replace guide?"),
+            _=>tr("¿Colocar bloques reales?","Place real blocks?"),
+        };
+        u.label(title,[left,mid-24.,w-18.,15.],PAPER,true);
         if let Some(pose)=p.live {
             let [a,b,c]=pose.min;
             u.label(&format!("{}  {a}  {b}  {c}",tr("Origen","Origin")),[left,mid-6.,w-18.,14.],LILAC,true);
         }
-        u.label(if p.overlay {tr("Reemplaza bloques y protege contenedores.","Replace blocks and protect containers.")} else {tr("Los obstáculos detienen la operación.","Obstacles stop placement.")},[left,mid+8.,w-18.,14.],MUTED,true);
+        u.label(if action!=Place {tr("Se cierra la vista. El mundo no cambia.","Closes the preview. World blocks stay unchanged.")}else if p.overlay {tr("Reemplaza bloques y protege contenedores.","Replace blocks and protect containers.")} else {tr("Los obstáculos detienen la operación.","Obstacles stop placement.")},[left,mid+8.,w-18.,14.],MUTED,true);
         u.button([x+w/2.-102.,mid+28.,99.,21.],tr("Cancelar","Cancel"),Cancel,TILE);
         u.button([x+w/2.+3.,mid+28.,99.,21.],tr("Confirmar","Confirm"),Confirm,PURPLE);
         hint=tr("Esc para cancelar","Esc to cancel").to_string();
@@ -470,20 +477,71 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         let back=if p.folder.is_empty(){0.}else{22.};
         if back>0. {u.button([left,y+33.,19.,17.],"<",Parent,TILE);}
         let folder=if p.folder.is_empty(){tr("Mis planos","My plans")}else{p.folder.rsplit('/').next().unwrap_or(&p.folder)};
-        u.label(folder,[left+back,y+33.,w-228.-back,17.],PAPER,false);
-        u.button([right-208.,y+33.,47.,17.],p.order.label(p.lang),Sort,TILE);
-        u.button([right-158.,y+33.,81.,17.],tr("Abrir carpeta","Open folder"),OpenFolder,TILE);
+        u.label(folder,[left+back,y+33.,w-238.-back,17.],PAPER,false);
+        u.button([right-222.,y+33.,61.,17.],p.order.label(p.lang),Sort,TILE);
+        u.button([right-158.,y+33.,81.,17.],tr("Importar...","Import..."),OpenFolder,TILE);
         u.button([right-74.,y+33.,65.,17.],tr("Actualizar","Refresh"),Refresh,TILE);
         (rows,offset)=u.listing(p,[left,top,lw,body]);
         if let Some(sample)=&p.selected {
             u.sample([rx,top,rw,body-23.],sample,p.angle);
-            u.button([rx,bottom-20.,rw,20.],tr("Ver en mundo","Show in world"),Show,PURPLE);
+            u.button([rx,bottom-20.,rw,20.],tr("Cargar plano","Load build"),Show,PURPLE);
         } else {
             u.placeholder([rx,top,rw,body],tr("Elige un plano","Choose a plan"),".schem / .schematic / .litematic");
         }
-        hint=if inside([right-208.,y+33.,47.,17.],mouse) {
-            tr("Orden: A–Z, mayor tamaño, menor tamaño o tipo.","Sort: A–Z, largest, smallest or type.").into()
+        hint=if p.order==crate::shelf::Order::Blocks && p.indexed<p.entries.len() {
+            format!("{} {}/{}",tr("Contando bloques","Counting blocks"),p.indexed,p.entries.len())
+        }else if let Some(active)=p.current.as_ref().filter(|_|p.live.is_some()) {
+            format!("{} · {}",tr("Activo","Active"),active.name)
         }else{format!("{ROOT}{}",p.folder)};
+    } else if p.page==Page::Project {
+        let live=p.live.is_some();
+        let pinned=p.stats.is_some();
+        let status=if pinned {tr("Guía fija","Pinned guide")}else if live {tr("Vista previa","Preview")}
+            else {tr("Sin guía activa","No active guide")};
+        u.label(status,[left,y+30.,lw,20.],if pinned{GREEN}else{MUTED},false);
+        u.button([rx,y+30.,rw,20.],tr("Importar plano","Import plan"),Tab(Page::Builds),TILE);
+        if let Some(plan)=&p.current {
+            let [a,b,c]=plan.pose.with_span(plan.clip.span).output_size();
+            let name=plan.name.rsplit('/').next().unwrap_or(&plan.name);
+            let kind=name.rsplit_once('.').map_or(tr("Copia","Copy"),|v|v.1);
+            u.fill([left,top,lw,body-25.],TILE);
+            u.label(name,[left+5.,top,lw-10.,17.],PAPER,false);
+            u.label(&format!("{kind} · {a}×{b}×{c}"),[left+5.,top+17.,lw-10.,13.],MUTED,false);
+            let mut count=format!("{} {}",plan.clip.count,tr("bloques","blocks"));
+            if let Some(stats)=p.stats {
+                let fraction=stats.done as f32/stats.total.max(1) as f32;
+                count.push_str(&format!(" · {:.1}%",100.*fraction));
+                bar(u.d,[left+5.,top+49.,lw-10.,5.].map(|v|v*scale),fraction,GREEN);
+                let missing=stats.total.saturating_sub(stats.done+stats.wrong+stats.unknown);
+                for (i,(title,n,tint)) in [(tr("Correctos","Correct"),stats.done,GREEN),(tr("Faltantes","Missing"),missing,GOLD),
+                    (tr("Incorrectos","Incorrect"),stats.wrong,RED),(tr("Sin verificar","Unchecked"),stats.unknown,MUTED)].into_iter().enumerate(){
+                    let row=top+59.+i as f32*15.;
+                    u.label(title,[left+5.,row,lw-59.,14.],tint,false);
+                    u.label(&n.to_string(),[left+lw-54.,row,52.,14.],PAPER,true);
+                }
+            } else {u.label(tr("Sin verificación","Not verified"),[left+5.,top+56.,lw-10.,17.],MUTED,false);}
+            u.label(&count,[left+5.,top+31.,lw-10.,16.],LILAC,false);
+            u.field([left,bottom-19.,lw-52.,19.],&p.filename,tr("Nombre...","Name..."),Name,p.focus);
+            u.button([left+lw-50.,bottom-19.,50.,19.],tr("Guardar","Save"),Save,TILE);
+        }else {u.placeholder([left,top,lw,body],tr("Sin plano","No plan"),"/flab copy");}
+        if live {
+            let step=(body/6.).min(33.);
+            let bh=step-3.;
+            let bw=(rw-3.)/2.;
+            u.button([rx,top,rw,bh],tr("Continuar construcción","Continue building"),Close,PURPLE);
+            u.button([rx,top+step,rw,bh],tr("Editar guía","Edit guide"),Tab(Page::Guide),TILE);
+            u.button([rx,top+step*2.,bw,bh],"Gizmo",Move,TILE);
+            u.button([rx+bw+3.,top+step*2.,bw,bh],"Rings",Rings,TILE);
+            if p.survival {
+                u.button([rx,top+step*3.,rw,bh],if p.smart {tr("Smart · Sí","Smart · On")}else{tr("Smart · No","Smart · Off")},ToggleSmart,if p.smart{ACTIVE}else{TILE});
+                u.button([rx,top+step*4.,rw,bh],if pinned {tr("Materiales","Materials")}else{tr("Fijar guía","Pin guide")},if pinned{Tab(Page::Materials)}else{Guide},TILE);
+            }else {u.button([rx,top+step*3.,rw,bh],tr("Colocar...","Place..."),Place,TILE);}
+            u.button([rx,top+step*5.,rw,bh],tr("Quitar guía...","Remove guide..."),Hide,TILE);
+        }else if p.current.is_some(){u.button([rx,top,rw,21.],tr("Volver a mostrar","Show again"),Paste,PURPLE);}
+        else {u.placeholder([rx,top,rw,body],tr("Abre Builds","Open Builds"),".schem / .litematic");}
+        hint=if p.focus==Some(Name){format!("{ROOT}{}",p.folder)}else if let Some(pose)=p.live {
+            let [a,b,c]=pose.min;format!("{} {a} {b} {c} · {}",tr("Origen","Origin"),p.progress.as_deref().unwrap_or(status))
+        }else{tr("Importa un archivo o copia una selección.","Import a file or copy a selection.").into()};
     } else {
         u.button([left,top,lw,19.],tr("Renderizado","Rendering"),Tab(Page::Rendering),TILE);
         let location=if let Some(s)=&p.progress {s.clone()}else if let Some(pose)=p.live {
@@ -497,13 +555,6 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         } else {
             u.button([right-128.,y+33.,58.,17.],tr("Deshacer","Undo"),Undo,TILE);
             u.button([right-67.,y+33.,58.,17.],tr("Rehacer","Redo"),Redo,TILE);
-        }
-        if let Some(sample)=&p.current {
-            u.sample([left,top+21.,lw,body-44.],sample,p.angle);
-            u.field([left,bottom-19.,lw-52.,19.],&p.filename,tr("Nombre...","Name..."),Name,p.focus);
-            u.button([left+lw-50.,bottom-19.,50.,19.],tr("Guardar","Save"),Save,TILE);
-        } else {
-            u.placeholder([left,top+21.,lw,body-21.],tr("Sin copia activa","Empty clipboard"),tr("Usa /flab copy","Use /flab copy"));
         }
         if p.live.is_some() {
             let bw=((rw-4.)/2.).floor();
@@ -558,7 +609,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     }
     u.fill([x,y+h-19.,w,19.],0xff101320);
     let (msg,tint)=if let Some((s,err))=&p.notice {(s.as_str(),if *err{GOLD}else{GREEN})}
-        else if let Some(s)=p.key_warning.as_deref().filter(|_|!p.confirm && !matches!(p.page,Page::Materials|Page::Rendering) && p.focus.is_none()) {(s,GOLD)}
+        else if let Some(s)=p.key_warning.as_deref().filter(|_|p.confirm.is_none() && !matches!(p.page,Page::Materials|Page::Rendering) && p.focus.is_none()) {(s,GOLD)}
         else{(hint.as_str(),MUTED)};
     u.label(msg,[left,y+h-19.,w-18.,19.],tint,false);
     for (r,_) in &mut u.targets {*r=r.map(|v|v*scale);}
@@ -733,17 +784,20 @@ mod tests {
         let mut p=Panel::default();
         let clip=crate::blueprint::Blueprint::new([1,1,1],vec!["minecraft:stone".into()],vec![1]).unwrap();
         let name="Mi construcción en Chile · edición de verano.litematic".to_owned();
-        p.current=Some(Arc::new(Sample{name:name.clone(),clip:Arc::new(clip),model:mod_api::Scene::new(vec![]),chests:Default::default()}));
+        let clip=Arc::new(clip);
+        p.current=Some(Arc::new(crate::shelf::Project{name:name.clone(),clip:clip.clone(),pose:crate::scene::Pose::new([0;3],0,false).unwrap()}));
+        p.selected=Some(Arc::new(Sample{name:name.clone(),clip,model:mod_api::Scene::new(vec![]),chests:Default::default()}));
         p.live=crate::scene::Pose::new([17,-53,-12],0,false);
         p.entries=Arc::new((0..90).map(|_|Entry{name:name.clone(),kind:Kind::Lite,bytes:135}).collect());
+        let selected=p.selected.clone();
         p.filter_files();
-        p.selected=p.current.clone();
+        p.selected=selected;
         for lang in [Language::Spanish,Language::English] {
           p.lang=lang;
           for size in [[292.,204.],[320.,240.],[427.,240.],[480.,270.],[640.,360.],[960.,540.]] {
             let mut d=TestDraw(size,0);
             for (active,confirm,expected) in [(false,false,Show),(true,false,Place),(true,true,Confirm),(true,false,Navigate(1))] {
-                p.page=if active {Page::Project}else{Page::Builds};p.confirm=confirm;
+                p.page=if expected==Navigate(1){Page::Guide}else if active {Page::Project}else{Page::Builds};p.confirm=confirm.then_some(Place);
                 p.survival=expected==Navigate(1);
                 p.all_layers_key=Some("Ctrl+Home".into());
                 p.progress=p.survival.then(||"Todas · 0/2".into());
@@ -783,7 +837,7 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(d.1,3);
+            assert_eq!(d.1,1);
           }
         }
     }

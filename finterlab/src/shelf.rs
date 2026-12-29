@@ -13,15 +13,15 @@ use crate::lang::Language;
 pub enum Kind { Folder,Schem,Lite }
 
 #[derive(Clone,Copy,Default,Debug,PartialEq,Eq)]
-pub enum Order { #[default] Name, Largest, Smallest, Format }
+pub enum Order { #[default] Name, Largest, Smallest, Format, Recent, Blocks }
 impl Order {
     pub fn label(self,lang:Language)->&'static str {
         match self {Self::Name=>"A–Z",Self::Largest=>lang.text("Mayor","Largest"),
-            Self::Smallest=>lang.text("Menor","Smallest"),Self::Format=>lang.text("Tipo","Type")}
+            Self::Smallest=>lang.text("Menor","Smallest"),Self::Format=>lang.text("Tipo","Type"),Self::Recent=>lang.text("Reciente","Recent"),Self::Blocks=>lang.text("Bloques","Blocks")}
     }
     fn next(self)->Self {
         match self {Self::Name=>Self::Largest,Self::Largest=>Self::Smallest,
-            Self::Smallest=>Self::Format,Self::Format=>Self::Name}
+            Self::Smallest=>Self::Format,Self::Format=>Self::Recent,Self::Recent=>Self::Blocks,Self::Blocks=>Self::Name}
     }
 }
 
@@ -41,9 +41,12 @@ pub struct Entry {
     pub kind:Kind,
     pub bytes:u64,
 }
+pub fn relative(folder:&str,name:&str)->String {
+    if folder.is_empty(){name.to_owned()}else{format!("{folder}/{name}")}
+}
 fn child(folder:&str,file:&str)->Result<ConfigPath,String> {
     if !ConfigPath::is_valid_name(file) {return Err("Nombre de archivo no válido.".into());}
-    let path=if folder.is_empty(){file.to_string()}else{format!("{folder}/{file}")};
+    let path=relative(folder,file);
     ConfigPath::new(&path).map_err(|_|"Ruta no válida.".to_owned())
 }
 
@@ -87,6 +90,12 @@ fn directory(host:&dyn Host,folder:&str)->Result<(Vec<Entry>,bool),String> {
     }
     entries.sort_by_cached_key(|e|(e.kind!=Kind::Folder,e.name.to_lowercase()));
     Ok((entries,more))
+}
+
+pub struct Project {
+    pub name:String,
+    pub clip:Arc<Blueprint>,
+    pub pose:Pose,
 }
 
 pub struct Sample {
@@ -178,6 +187,12 @@ pub struct Panel {
     pub mat_indices:Option<Arc<Vec<usize>>>,
     pub entries:Arc<Vec<Entry>>,
     pub order:Order,
+    pub recent:Arc<Vec<String>>,
+    pub counts:Arc<Vec<Option<(usize,crate::Pos)>>>,
+    pub indexed:usize,
+    pub stats:Option<crate::survival::Progress>,
+    pub guidance:String,
+    pub busy:bool,
     indices:Arc<Vec<usize>>,
     pub folder:String,
     pub query:String,
@@ -187,10 +202,10 @@ pub struct Panel {
     pub rows:usize,
     pub focus:Option<Click>,
     pub selected:Option<Arc<Sample>>,
-    pub current:Option<Arc<Sample>>,
+    pub current:Option<Arc<Project>>,
     pub live:Option<Pose>,
     pub serial:i64,
-    pub confirm:bool,
+    pub confirm:Option<Click>,
     pub overlay:bool,
     pub angle:i32,
     pub notice:Option<(String,bool)>,
@@ -238,6 +253,8 @@ impl Panel {
                     Order::Largest=>u64::MAX-e.bytes,
                     Order::Smallest=>e.bytes,
                     Order::Format=>e.kind as u64,
+                    Order::Recent=>self.recent.iter().position(|n|n==&relative(&self.folder,&e.name)).unwrap_or(usize::MAX) as u64,
+                    Order::Blocks=>self.counts.get(i).copied().flatten().map_or(u64::MAX,|(count,_)|u64::MAX-count as u64),
                     Order::Name=>0,
                 })
             });
@@ -248,11 +265,50 @@ impl Panel {
         let (items,more)=directory(host,&folder)?;
         if self.folder!=folder {self.filter=None;self.query.clear();}
         self.folder=folder;
+        self.indexed=0;
+        self.counts=Arc::new(vec![None;items.len()]);
         self.entries=Arc::new(items);
         self.filter_files();
         if more {self.notice=Some((self.lang.text("Se muestran las primeras 1024 entradas. Organízalas en subcarpetas.",
             "Showing the first 1024 entries. Organize them in subfolders.").into(),true));}
         Ok(())
+    }
+
+    fn reorder(&mut self) {
+        let selected=self.selected.take();
+        self.filter_files();
+        if let Some(sample)=selected && let Some(row)=self.indices.iter().position(|&i|self.entries[i].name==sample.name) {
+            let step=self.rows.max(1);
+            self.offset=row/step*step;
+            self.selected=Some(sample);
+        }
+        self.targets.clear();
+    }
+    fn indexing(&self)->bool {
+        self.page==Page::Builds && self.order==Order::Blocks && self.indexed<self.entries.len() && self.confirm.is_none()
+    }
+    // Only on explicit block sort. Drop the decoded plan before the next tick;
+    // no scenes, palettes or file bytes are retained by the index.
+    fn index_one(&mut self,host:&dyn Host) {
+        let i=self.indexed;
+        let e=&self.entries[i];
+        if e.kind!=Kind::Folder && self.counts[i].is_none() && e.bytes<=crate::format::FILE_MAX as u64 {
+            let path=relative(&self.folder,&e.name);
+            if let Ok(c)=clipboard::read_plan(host,&path,e.kind==Kind::Lite) {
+                Arc::make_mut(&mut self.counts)[i]=Some((c.count,c.span));
+            }
+        }
+        self.indexed+=1;
+        if self.indexed==self.entries.len(){self.reorder();}
+    }
+    fn remember(&mut self,host:&dyn Host,name:&str) {
+        let recent=Arc::make_mut(&mut self.recent);
+        recent.retain(|s|s!=name);
+        recent.insert(0,name.into());
+        recent.truncate(32);
+        if let Ok(path)=ConfigPath::new("recent-v1.json") && let Ok(bytes)=serde_json::to_vec(recent) {
+            let _=host.data_files().write(&path,&bytes);
+        }
     }
 
     pub fn page(&mut self,down:bool) {
@@ -280,7 +336,7 @@ impl Panel {
     pub fn queue(&mut self,what:Click) {
         use Click::*;
         if self.pending.is_some(){return;}
-        if self.confirm && !matches!(what,Cancel|Confirm|Close){return;}
+        if self.confirm.is_some() && !matches!(what,Cancel|Confirm|Close){return;}
         self.notice=None;
         self.focus=None;
         self.targets.clear();
@@ -291,18 +347,7 @@ impl Panel {
             MatStacks=>{self.mat_stacks=!self.mat_stacks;self.mat_save=1;}
             MatReset=>{self.mat_query.clear();self.filter_materials();self.mat_save=1;}
             Filter(k)=>{self.filter=k;self.filter_files();}
-            Sort=>{
-                let selected=self.selected.take();
-                self.order=self.order.next();
-                self.filter_files();
-                if let Some(sample)=selected {
-                    if let Some(row)=self.indices.iter().position(|&i|self.entries[i].name==sample.name) {
-                        let step=self.rows.max(1);
-                        self.offset=row/step*step;
-                        self.selected=Some(sample);
-                    }
-                }
-            }
+            Sort=>{self.order=self.order.next();self.reorder();}
             Reset=>{self.query.clear();self.filter_files();}
             Prev|Next=>self.page(what==Next),
             View(step)=>self.angle=(self.angle+step).rem_euclid(8),
@@ -325,9 +370,10 @@ impl Panel {
                 if next<self.material_count(){self.mat_offset=next;}
             }
             Place if self.survival=>{},
-            Place=>self.confirm=self.live.is_some(),
-            Cancel=>self.confirm=false,
-            Confirm if !self.confirm=>{},
+            Place|Hide if self.live.is_some()=>self.confirm=Some(what),
+            Show if self.stats.is_some()=>self.confirm=Some(Show),
+            Cancel=>self.confirm=None,
+            Confirm if self.confirm.is_none()=>{},
             _=>self.pending=Some(what),
         }
     }
@@ -341,8 +387,8 @@ impl Panel {
     pub fn key(&mut self,key:&str)->bool {
         use Click::*;
         match key {
-            "key.keyboard.escape" if self.confirm=>self.queue(Cancel),
-            _ if self.confirm=>{},
+            "key.keyboard.escape" if self.confirm.is_some()=>self.queue(Cancel),
+            _ if self.confirm.is_some()=>{},
             "key.keyboard.escape" if self.page!=Page::Project=>self.queue(Tab(match self.page {
                 Page::Rendering|Page::Outline=>Page::Guide,_=>Page::Project,
             })),
@@ -354,7 +400,7 @@ impl Panel {
             _ if self.page==Page::Materials=>{},
             _ if !matches!(self.page,Page::Project|Page::Builds)=>{},
             "key.keyboard.backspace"=>self.push(None),
-            "key.keyboard.enter"|"key.keyboard.keypad.enter" if !self.confirm=>{
+            "key.keyboard.enter"|"key.keyboard.keypad.enter" if self.confirm.is_none()=>{
                 if self.focus==Some(Name){self.queue(Save);}
                 else if self.page==Page::Builds {
                     if self.selected.is_some(){self.queue(Show);}
@@ -395,7 +441,9 @@ impl FinterLab {
             }
             ui.survival=in_survival;
             ui.overlay=state.overlay();
+            ui.busy=state.build.is_some();
             let oriented=state.guide.as_ref().map(|g|{
+                ui.stats=Some(g.total);
                 let label=g.layer_name(ui.lang);
                 let p=g.current();
                 ui.progress=Some(format!("{label} · {}/{}",p.done,p.total));
@@ -407,22 +455,23 @@ impl FinterLab {
         };
         ui.live=p;
         ui.serial=serial;
-        ui.current=None;
-        if let Some(clip)=oriented {
+        let identity=Pose::new([0;3],0,false).ok_or("Invalid origin")?;
+        ui.current=if let Some(clip)=oriented {
             let name=if copy.is_none() {ui.lang.text("Arco de prueba","Test arch").to_owned()}else{name};
-            ui.current=Some(Sample::from_clip(host,name,clip)?);
-        } else if let Some(clip)=copy {
-            let p=p.unwrap_or_else(||Pose::new([0;3],0,false).unwrap());
-            let clip=clipboard::oriented(host,&clip,p)?;
-            ui.current=Some(Sample::new(host,name,clip)?);
-        }
+            Some(Arc::new(Project{name,clip,pose:identity}))
+        } else {copy.map(|clip|Arc::new(Project{name,clip,pose:p.unwrap_or(identity)}))};
         Ok(())
     }
 
     // Return true only for an action that should dismiss this screen.
     fn run_button(&self,host:&mut dyn ClientHost,ui:&mut Panel,button:Click)->Result<bool,String> {
         use Click::*;
-        let confirmed=std::mem::take(&mut ui.confirm);
+        let button=match (button,ui.confirm.take()) {
+            (Confirm,Some(Place))=>Confirm,
+            (Confirm,Some(action @ (Show|Hide)))=>action,
+            (Confirm,_)=>return Ok(false),
+            (other,_)=>other,
+        };
         if !matches!(button,Close|RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_)|Outline(_)) {
             let state=self.state();
             if state.build.is_some(){return Err(state.busy().into());}
@@ -507,6 +556,7 @@ impl FinterLab {
                 else {
                     ui.selected=None;
                     let clip=clipboard::read_plan(host,path.as_str(),entry.kind==Kind::Lite)?;
+                    Arc::make_mut(&mut ui.counts)[index]=Some((clip.count,clip.span));
                     let note=clip.cargo_notice(ui.lang);
                     ui.notice=(!note.is_empty()).then_some((note,clip.ignored+clip.skipped_blocks+clip.adjusted_states+clip.skipped_regions>0));
                     ui.selected=Some(Sample::new(host,entry.name.clone(),clip)?);
@@ -515,7 +565,10 @@ impl FinterLab {
             }
             Show=>{
                 let chosen=ui.selected.as_ref().ok_or(ui.lang.text("Selecciona un plano.","Select a plan."))?;
-                self.show_clip(chosen.clip.clone(),chosen.name.clone());
+                let path=relative(&ui.folder,&chosen.name);
+                if self.state().serial!=ui.serial {return Err(ui.lang.text("El plano cambió.","Plan changed.").into());}
+                self.show_clip(chosen.clip.clone(),path.clone());
+                ui.remember(host,&path);
                 return Ok(true);
             }
             Save=>{
@@ -525,7 +578,7 @@ impl FinterLab {
                 if fs.stat(&dest).map_err(|e|e.to_string())?.is_some(){
                     return Err(ui.lang.text("Ya existe. Elige otro nombre.","Already exists. Choose another name.").into());
                 }
-                clipboard::write_schem(host,&dest,&plan.clip,Pose::new([0;3],0,false).unwrap())?;
+                clipboard::write_schem(host,&dest,&plan.clip,plan.pose)?;
                 ui.filename.clear();
                 ui.query.clear();ui.filter=None;
                 ui.scan(host,ui.folder.clone())?;
@@ -561,7 +614,7 @@ impl FinterLab {
                 return Ok(true);
             }
             Confirm|Check|Undo|Redo=>{
-                if button==Confirm && (!confirmed || ui.live.is_none()) {return Ok(false);}
+                if button==Confirm && ui.live.is_none() {return Ok(false);}
                 if matches!(button,Check|Confirm) && self.state().serial!=ui.serial {
                     return Err(ui.lang.text("El plano cambió. Revisa la vista previa.","The plan changed. Check the preview.").into());
                 }
@@ -598,6 +651,12 @@ impl FinterLab {
                 return;
             }
             let mut ui=Panel{lang,..Panel::default()};
+            let fs=host.data_files();
+            if let Ok(path)=ConfigPath::new("recent-v1.json") && matches!(fs.stat(&path),Ok(Some(s)) if s.len<=160_000)
+                && let Ok(bytes)=fs.read(&path) && let Ok(mut list)=serde_json::from_slice::<Vec<String>>(&bytes) {
+                list.truncate(32);
+                ui.recent=Arc::new(list);
+            }
             let folder=self.desk().folder.clone();
             if let Err(e)=ui.scan(host,folder.clone()) {
                 if !folder.is_empty(){let _=ui.scan(host,String::new());}
@@ -610,7 +669,7 @@ impl FinterLab {
         let closed=host.mod_screen()!=Some(ID);
         let mut ui={
             let mut d=self.desk();
-            if !closed && d.panel.as_ref().is_some_and(|p|p.page!=Page::Materials && p.mat_save==0 && p.pending.is_none()){return;}
+            if !closed && d.panel.as_ref().is_some_and(|p|!p.indexing() && p.page!=Page::Materials && p.mat_save==0 && p.pending.is_none()){return;}
             let Some(ui)=d.panel.take() else{return};
             ui
         };
@@ -619,6 +678,7 @@ impl FinterLab {
             if closed || ui.pending.is_some() || ui.mat_save==0 {ui.save_preferences(host);}
         }
         if closed {return;}
+        if ui.indexing() && ui.pending.is_none(){ui.index_one(host);}
         if ui.page==Page::Materials {self.refresh_materials(host,&mut ui);}
         if let Some(button)=ui.pending.take() {
             match self.run_button(host,&mut ui,button) {
@@ -806,6 +866,7 @@ mod tests {
         assert_eq!(p.matches(),[0,2,3,1]);
         p.queue(Click::Sort);
         assert_eq!(p.matches(),original.matches());
+        p.queue(Click::Sort);p.queue(Click::Sort);
         p.queue(Click::Sort);
         p.queue(Click::Search);
         for c in "schem".chars(){p.push(Some(c));}
@@ -819,11 +880,11 @@ mod tests {
         p.queue(Click::Confirm);assert!(p.pending.is_none());
         p.page=Page::Building;p.live=Pose::new([1,2,3],0,false);
         p.queue(Click::Place);
-        assert!(p.confirm && p.pending.is_none());
+        assert!(p.confirm.is_some() && p.pending.is_none());
         p.key("key.keyboard.enter");
         assert!(p.pending.is_none());
         p.queue(Click::Undo);assert!(p.pending.is_none());
-        assert!(p.key("key.keyboard.escape"));assert!(!p.confirm);
+        assert!(p.key("key.keyboard.escape"));assert!(p.confirm.is_none());
         p.queue(Click::Place);p.queue(Click::Confirm);
         p.queue(Click::Confirm);p.queue(Click::Place);
         assert_eq!(p.pending,Some(Click::Confirm));
