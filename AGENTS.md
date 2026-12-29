@@ -11,14 +11,28 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 2. En `Ignncc/FinterLab`, **`main`** es la rama predeterminada y contiene
    la estable `v0.9.8`. Conservar `beta/0.9.8-smart-building` como histórica.
    **`beta/0.9.9-polish`** parte de `main` para Interface & Experience.
-   Solo se autorizó preparar la rama. Esperar autorización antes de iniciar
-   el desarrollo, cambiar la versión o publicar. No mover etiquetas ni
+   La autorización de Interface & Experience cubre `v0.9.9-beta.1`.
+   Esperar resultados y autorización para avanzar. No mover etiquetas ni
    integrar betas en `main` por rutina.
 3. Leer [estado y pasos reproducibles](DEVELOPMENT_STATUS.md), luego
    [renderizado](docs/rendering.md) o [guías e importación](wiki.md) según
    la tarea. [ROADMAP](ROADMAP.md) separa propuestas y trabajo implementado.
    Si la rama avanzó, comprobar el código y las versiones antes de asumir
    que siguen vigentes las cifras de este documento.
+
+### Interface & Experience · 29 de diciembre de 2026
+
+- [0.9.9-beta.1](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.9-beta.1)
+  publicada como prerelease en `3d1ac88`. [Actions 52613319580](https://github.com/Ignncc/FinterLab/actions/runs/52613319580)
+  correcta: 248 pruebas de biblioteca y 94 del verificador, SDK y `ci/check.py`.
+  El usuario pidió excepcionalmente todas las pruebas para esta entrega:
+  249 de biblioteca en Codespaces con el cubo de 24, 61 aisladas, 94 del
+  verificador y planos de 23, 13.824 y 300.000 bloques. Descargas públicas
+  comprobadas. [Prueba en Minecraft](docs/0.9.9-beta.1.md) pendiente.
+- F8 abre Proyecto. `shelf::Page` gobierna la navegación. `interface.rs`
+  gestiona preferencias y HUD; `tips.rs`, las ayudas. `shortcuts.rs`
+  registra once acciones, incluido el menú. Para recuperar el menú usa
+  `/flab`. Mantener la elección de renderizado guardada; sólido inicial.
 
 ### Smart Building · 29 de diciembre de 2026
 
