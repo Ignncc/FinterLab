@@ -4,8 +4,8 @@ use mod_api::{ClientHost,KeyAction,KeyRegistration,KeyConflictContext,Registrar}
 use crate::{State,scene::Mode,lang::Language,shelf::ID};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Shortcut { Rings, Move, Place, Undo, Redo, AllLayers, Smart, Outline }
-const KEYS:[(Shortcut,&str,&str);8]=[
+pub enum Shortcut { Rings, Move, Place, Undo, Redo, AllLayers, Smart, Outline, Menu, Up, Down }
+const KEYS:[(Shortcut,&str,&str);11]=[
     (Shortcut::Rings,"rings","key.keyboard.r"),
     (Shortcut::Move,"move","key.keyboard.v"),
     (Shortcut::Place,"place","key.keyboard.enter"),
@@ -14,6 +14,9 @@ const KEYS:[(Shortcut,&str,&str);8]=[
     (Shortcut::AllLayers,"all_layers","key.keyboard.home"),
     (Shortcut::Smart,"smart","key.keyboard.j"),
     (Shortcut::Outline,"outline","key.keyboard.o"),
+    (Shortcut::Menu,"menu","key.keyboard.f8"),
+    (Shortcut::Up,"layer_up","key.keyboard.page.up"),
+    (Shortcut::Down,"layer_down","key.keyboard.page.down"),
 ];
 const ALL:usize=Shortcut::AllLayers as usize;
 const SMART:usize=Shortcut::Smart as usize;
@@ -40,13 +43,11 @@ impl Bindings {
             .map(|(key,mods)|(key,mods.bits)).unwrap_or_else(||(default.into(),default_mods(action))));
         let mut bindings=Self{keys,external:[false;KEYS.len()]};
         // Only refresh on control reactivation or when opening F8, never per tick.
-        if [ALL,SMART,OUTLINE].iter().any(|&i|bindings.keys[i].0!="key.keyboard.unknown") {
-            bindings.check_external(&host.all_keybinds());
-        }
+        bindings.check_external(&host.all_keybinds());
         bindings
     }
     fn check_external(&mut self,registered:&[mod_api::RegisteredKeyBind]){
-        for i in [ALL,SMART,OUTLINE] {
+        for i in 0..KEYS.len() {
             let (key,bits)=&self.keys[i];
             // Extras tests the physical shader key even with modifiers held.
             self.external[i]=registered.iter().any(|b|b.owner!=ID && b.key==*key &&
@@ -54,8 +55,41 @@ impl Bindings {
                 b.context.conflicts(KeyConflictContext::InGame));
         }
     }
-    fn reserved(key:&str,bits:u32)->bool {
-        bits==0 && matches!(key,"key.keyboard.f8"|"key.keyboard.page.up"|"key.keyboard.page.down")
+    pub fn label_for(&self,action:Shortcut,lang:Language)->String {
+        match action {
+            Shortcut::Smart=>self.smart_label(lang),
+            Shortcut::Outline=>self.outline_label(lang),
+            Shortcut::AllLayers=>self.all_layers_label(lang),
+            _=>Some(self.label(action as usize,lang)),
+        }.unwrap_or_else(||self.label(action as usize,lang))
+    }
+    fn available(&self,action:Shortcut,key:&str,bits:u32)->bool {
+        if bits>7 || !key.starts_with("key.keyboard.") || matches!(key,"key.keyboard.escape"|"key.keyboard.unknown") {return false;}
+        let mut next=self.clone();
+        next.keys[action as usize]=(key.into(),bits);
+        next.external[action as usize]=false;
+        next.resolve(key,bits)==Some(action) && (action!=Shortcut::Place || key!="key.keyboard.enter" ||
+            next.resolve("key.keyboard.keypad.enter",bits)==Some(action))
+    }
+    pub fn rebind(host:&mut dyn ClientHost,capture:Option<(Shortcut,String,u32)>,l:Language)->Result<(),String> {
+        let old=Self::read(host);
+        let error=l.text("Horizon rechazó el atajo.","Horizon rejected the shortcut.");
+        if let Some((action,key,bits))=capture {
+            let mut next=old.clone();
+            next.keys[action as usize]=(key.clone(),bits);
+            next.check_external(&host.all_keybinds());
+            if !old.available(action,&key,bits) || next.external[action as usize] {
+                return Err(format!("{} · {}",next.label_for(action,l),l.text("Conflicto o tecla reservada","Conflict or reserved key")));
+            }
+            if !host.set_keybind(ID,KEYS[action as usize].1,&key,bits) {return Err(error.into());}
+            if Self::read(host).keys[action as usize]!=(key,bits){return Err(error.into());}
+        }else {
+            for (i,(action,id,key)) in KEYS.into_iter().enumerate(){
+                let mods=default_mods(action);
+                if (old.keys[i].0!=key || old.keys[i].1!=mods) && !host.set_keybind(ID,id,key,mods) {return Err(error.into());}
+            }
+        }
+        Ok(())
     }
 
     fn resolve(&self,key:&str,bits:u32)->Option<Shortcut> {
@@ -68,8 +102,8 @@ impl Bindings {
                 found=Some(KEYS[i].0);
             }
         }
-        found.filter(|&action|!matches!(action,Shortcut::AllLayers|Shortcut::Smart|Shortcut::Outline) ||
-            !(self.external[action as usize] || Self::reserved(key,bits)))
+        found.filter(|&action|!matches!(action,Shortcut::AllLayers|Shortcut::Smart|Shortcut::Outline|Shortcut::Up|Shortcut::Down) ||
+            !self.external[action as usize])
     }
 
     fn label(&self,i:usize,lang:Language)->String {
@@ -77,6 +111,8 @@ impl Bindings {
         let key=match key.as_str() {
             "key.keyboard.enter"=>"Enter".to_string(),
             "key.keyboard.keypad.enter"=>"Num Enter".into(),
+            "key.keyboard.page.up"=>lang.text("Re Pág","PgUp").into(),
+            "key.keyboard.page.down"=>lang.text("Av Pág","PgDn").into(),
             "key.keyboard.home"=>lang.text("Inicio","Home").into(),
             "key.keyboard.unknown"=>"–".into(),
             _=>key.strip_prefix("key.keyboard.").unwrap_or(key).to_uppercase(),
@@ -98,12 +134,8 @@ impl Bindings {
                 return Some(lang.text("Smart Outline requiere una tecla del teclado.",
                     "Smart Outline needs a keyboard key.").into());
             }
-            if key=="key.keyboard.f8" && *bits==0 {
-                return Some(lang.text("F8 abre la biblioteca · Cambia el atajo en Controles",
-                    "F8 opens the library · Change the key in Controls").into());
-            }
             if key.starts_with("key.keyboard.") && key!="key.keyboard.unknown" &&
-                self.resolve(key,*bits).is_none() {
+                (self.resolve(key,*bits).is_none() || self.external[i]) {
                 return Some(format!("{} {}",self.label(i,lang),lang.text("repetido · Revisa Controles → FinterLab",
                     "conflict · Check Controls → FinterLab")));
             }
@@ -136,7 +168,8 @@ impl Bindings {
             if let Some(key)=self.all_layers_label(lang){
                 text.push_str(&format!("{key} · {}    ",lang.text("Todas","All layers")));
             }
-            text.push_str(lang.text("Re/Av Pág · Capas    F8 · Materiales","PgUp/PgDn · Layers    F8 · Materials"));
+            text.push_str(&format!("{}/{} · {}    {} · {}",self.label_for(Shortcut::Up,lang),self.label_for(Shortcut::Down,lang),
+                lang.text("Capas","Layers"),self.label_for(Shortcut::Menu,lang),lang.text("Materiales","Materials")));
             if self.keys[1].0!="key.keyboard.unknown" {
                 text.push_str(&format!("    {} · {}",self.label(1,lang),lang.text("Mover","Move")));
             }
@@ -165,14 +198,10 @@ impl Keyboard {
     }
     // A rejected binding must not fall through to a different layer action.
     pub fn page_step(&self,key:&str,bits:u32)->Option<i32>{
-        if !self.armed || bits!=0 {return None;}
-        let step=match key {
-            "key.keyboard.page.up"=>1,
-            "key.keyboard.page.down"=>-1,
-            _=>return None,
-        };
-        let assigned=self.bindings.as_ref()?.keys.iter().any(|(k,m)|k==key && *m==bits);
-        (!assigned).then_some(step)
+        if !self.armed {return None;}
+        match self.bindings.as_ref()?.resolve(key,bits)? {
+            Shortcut::Up=>Some(1),Shortcut::Down=>Some(-1),_=>None,
+        }
     }
 }
 
@@ -192,7 +221,7 @@ impl State {
             Shortcut::Rings=>Mode::Rings(None),
             Shortcut::Move=>Mode::All,
             Shortcut::Place=>return mode.models(),
-            Shortcut::Undo|Shortcut::Redo|Shortcut::Smart|Shortcut::Outline=>return false,
+            Shortcut::Undo|Shortcut::Redo|Shortcut::Smart|Shortcut::Outline|Shortcut::Menu|Shortcut::Up|Shortcut::Down=>return false,
         };
         if mode!=target {
             scene.release();

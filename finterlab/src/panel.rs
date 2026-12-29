@@ -4,6 +4,7 @@ use mod_api::{DrawContext,SceneView};
 use crate::lang::Language;
 use crate::shelf::{inside,Page,Click,Kind,Panel,Rect,Sample,ROOT};
 use Click::*;
+use crate::shortcuts::Shortcut as Key;
 
 pub const PAPER:u32=0xffe8ecf2;
 pub const MUTED:u32=0xffb0bdce;
@@ -86,6 +87,11 @@ impl Ui<'_> {
         if color==ACTIVE {self.fill([x,y+h-2.,w,2.],LILAC);}
         self.label(name,[x+2.,y,w-4.,h],if color==ACTIVE {LILAC}else{PAPER},true);
         self.targets.push((r,cmd));
+    }
+    fn key_button(&mut self,p:&Panel,key:Key,r:Rect){
+        let waiting=p.capture==Some(key);
+        let text=if waiting {"...".into()}else{p.shortcut(key)};
+        self.button(r,&text,Capture(key),if waiting{PURPLE}else{ACTIVE});
     }
     fn field(&mut self,r:Rect,value:&str,hint:&str,cmd:Click,focus:Option<Click>){
         let [x,y,w,h]=r;
@@ -337,7 +343,28 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     let rw=right-9.-rx;
     let bottom=top+body;
     let hint;
-    if p.page==Page::Settings {
+    if p.page==Page::Controls {
+        let step=(body/7.).floor().min(33.);
+        let bh=step-2.;
+        u.label("General",[left,y+31.,lw,20.],LILAC,false);
+        u.label(tr("Supervivencia","Survival"),[rx,y+31.,rw,20.],GREEN,false);
+        u.label(tr("Creativo","Creative"),[rx,top+step*3.,rw,bh],GOLD,false);
+        for (col,actions) in [
+            &[("FinterLab",Key::Menu),("Gizmo",Key::Move),("Rings",Key::Rings),(tr("Confirmar","Confirm"),Key::Place),
+              (tr("Todas","All layers"),Key::AllLayers),("Outline",Key::Outline)][..],
+            &[("Smart",Key::Smart),(tr("Subir","Up"),Key::Up),(tr("Bajar","Down"),Key::Down),
+              (tr("Deshacer","Undo"),Key::Undo),(tr("Rehacer","Redo"),Key::Redo)][..],
+        ].into_iter().enumerate(){
+            let (xx,ww)=if col==0 {(left,lw)}else{(rx,rw)};
+            for (i,&(label,key)) in actions.iter().enumerate(){
+                let row=top+(i+usize::from(col==1 && i>=3)) as f32*step;
+                u.label(label,[xx,row,ww-77.,bh],PAPER,false);
+                u.key_button(p,key,[xx+ww-75.,row,75.,bh]);
+            }
+        }
+        u.button([left,bottom-bh,w-18.,bh],tr("Restaurar atajos","Reset shortcuts"),ResetKeys,TILE);
+        hint=tr("Pulsa una tecla o una combinación. Esc cancela.","Press a key or combination. Esc cancels.").into();
+    } else if p.page==Page::Settings {
         use crate::interface::Edit;
         let lang=match p.prefs.locale {1=>"Español",2=>"English",_=>"Horizon"};
         for (i,(name,value,edit)) in [
@@ -393,7 +420,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         u.label(tr("Colocación asistida","Smart Placement"),[left,top,w-126.,20.],PAPER,false);
         u.button([right-111.,top,102.,20.],if p.smart {tr("Activada","On")}else{tr("Desactivada","Off")},
             ToggleSmart,if p.smart {ACTIVE}else{TILE});
-        let key=p.smart_key.as_deref().unwrap_or(tr("Sin tecla disponible","No available key"));
+        let key=p.shortcut(Key::Smart);
         let slot=if p.smart_slot==0 {tr("Manual","Manual").into()}else{p.smart_slot.to_string()};
         u.label(tr("Smart Inventory · Ranura","Smart Inventory · Slot"),[left,top+24.,w-126.,20.],PAPER,false);
         u.button([right-111.,top+24.,23.,20.],"-",SmartSlot(-1),TILE);
@@ -438,7 +465,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         let v=p.rendering.outline;
         let step=(body/6.).floor().min(32.);
         let bh=step-3.;
-        let key=p.outline_key.as_deref().unwrap_or(tr("Sin tecla","Unbound"));
+        let key=p.shortcut(Key::Outline);
         u.label(&format!("Smart Outline · {key}"),[left,y+33.,w-110.,17.],LILAC,false);
         u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Tab(Page::Guide),TILE);
         let mode=v.mode(p.survival).label(p.lang);
@@ -617,6 +644,12 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     } else {
         u.button([left,top,lw,19.],tr("Renderizado","Rendering"),Tab(Page::Rendering),TILE);
         u.button([left,top+24.,lw,19.],"Smart Outline",Tab(Page::Outline),TILE);
+        for (i,(name,key)) in [("Gizmo",Key::Move),("Rings",Key::Rings)].into_iter().enumerate(){
+            let row=top+52.+i as f32*24.;
+            u.label(name,[left,row,lw-79.,20.],PAPER,false);
+            u.key_button(p,key,[left+lw-75.,row,75.,20.]);
+        }
+        u.label(&format!("{} · {}",p.shortcut(Key::Place),tr("Confirmar","Confirm")),[left,top+103.,lw,19.],LILAC,false);
         let location=if let Some(s)=&p.progress {s.clone()}else if let Some(pose)=p.live {
             let [a,b,c]=pose.min;format!("{}  {a}  {b}  {c}",tr("Origen","Origin"))
         } else {tr("Portapapeles","Clipboard").to_string()};
@@ -643,10 +676,8 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
                     u.button([rx,top+2.*step,bw,bh],tr("Bajar","Down"),Layer(-1),TILE);
                     u.button([rx+bw+4.,top+2.*step,bw,bh],tr("Subir","Up"),Layer(1),TILE);
                     let all=tr("Todas las capas","All layers");
-                    let caption=p.all_layers_key.as_deref().map(|key|format!("{all} · {key}"))
-                        .filter(|label|u.d.text_width(label)<=rw-4.);
-                    u.button([rx,top+3.*step,rw,bh],caption.as_deref().unwrap_or(all),Layer(0),
-                        if p.layer_supplies.is_some(){PURPLE}else{ACTIVE});
+                    let caption=format!("{all} · {}",p.shortcut(Key::AllLayers));
+                    u.button([rx,top+3.*step,rw,bh],&caption,Layer(0),ACTIVE);
                     u.button([rx,top+4.*step,bw,bh],"< Error",Navigate(-1),TILE);
                     u.button([rx+bw+4.,top+4.*step,bw,bh],"Error >",Navigate(1),TILE);
                 } else {
@@ -672,16 +703,14 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         hint=if p.focus==Some(Name) {format!("{} {ROOT}{}",tr("Guardar en","Save to"),p.folder)}
              else if p.survival && p.progress.is_some() {
                  let auto=tr("/flab error auto vuelve al más cercano.","/flab error auto selects the nearest error.");
-                 if let Some(key)=&p.all_layers_key {
-                     format!("{key} · {}    {auto}",tr("Todas las capas","All layers"))
-                 }else{auto.into()}
+                 format!("{} / {} · {auto}",p.shortcut(Key::Up),p.shortcut(Key::Down))
              }
              else if p.survival {tr("Fija la guía para consultar materiales y progreso.","Pin the guide for materials and progress.").into()}
              else if p.overlay {tr("Se reemplazan bloques. El aire deja el mundo intacto.","Blocks are replaced. Air leaves the world intact.").into()}
              else {tr("< y > giran la miniatura. Girar 90° cambia el plano.","< and > rotate the preview. Turn 90° changes the plan.").into()};
     }
     u.fill([x,y+h-19.,w,19.],0xff101320);
-    let (msg,tint)=if let Some((s,err))=&p.notice {(s.as_str(),if *err{GOLD}else{GREEN})}
+    let (msg,tint)=if p.capture.is_some(){(tr("Pulsa la nueva combinación · Esc cancela","Press a new combination · Esc cancels"),LILAC)}else if let Some((s,err))=&p.notice {(s.as_str(),if *err{GOLD}else{GREEN})}
         else if let Some(s)=p.key_warning.as_deref().filter(|_|p.confirm.is_none() && !matches!(p.page,Page::Materials|Page::Rendering) && p.focus.is_none()) {(s,GOLD)}
         else{(hint.as_str(),MUTED)};
     u.label(msg,[left,y+h-19.,w-18.,19.],tint,false);
@@ -872,7 +901,6 @@ mod tests {
             for (active,confirm,expected) in [(false,false,Show),(true,false,Place),(true,true,Confirm),(true,false,Navigate(1))] {
                 p.page=if expected==Navigate(1){Page::Guide}else if active {Page::Project}else{Page::Builds};p.confirm=confirm.then_some(Place);
                 p.survival=expected==Navigate(1);
-                p.all_layers_key=Some("Ctrl+Home".into());
                 p.progress=p.survival.then(||"Todas · 0/2".into());
                 let (targets,_,_)=paint(&mut d,[0.;2],&p,|_,_,_,_|false);
                 assert!(targets.iter().any(|(_,click)|*click==expected));

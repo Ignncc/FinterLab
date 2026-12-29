@@ -7,7 +7,7 @@ pub const ID:&str="finterlab";
 pub const ROOT:&str="horizon-mod-data/finterlab/";
 pub type Rect=[f32;4];
 
-use crate::lang::Language;
+use crate::{lang::Language,shortcuts::{Shortcut,Bindings}};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord)]
 pub enum Kind { Folder,Schem,Lite }
@@ -138,6 +138,7 @@ impl Page {
 
 #[derive(Debug,Copy,Clone,PartialEq,Eq)]
 pub enum Click {
+    Capture(Shortcut), Bind, ResetKeys,
     Tab(Page), Preference(crate::interface::Edit), DragArea, DragHud,
     ToggleSmart, SmartSlot(i32), ToggleOrientation, ToggleVisual, ToggleStrict,
     RenderMode, Faces, Frustum, Strength(i32), GizmoSize(i32),
@@ -162,13 +163,14 @@ pub struct Panel {
     pub page:Page,
     pub prefs:crate::interface::Preferences,
     pub drag:Option<([f32;2],Rect)>,
-    pub outline_key:Option<String>,
+    pub bindings:Option<Arc<Bindings>>,
+    pub capture:Option<Shortcut>,
+    pub binding:Option<(Shortcut,String,u32)>,
     pub smart:bool,
     pub smart_slot:u8,
     pub auto:bool,
     pub strict:bool,
     pub visual:bool,
-    pub smart_key:Option<String>,
     pub rendering:crate::render::Settings,
     pub survival:bool,
     pub mat_layer:bool,
@@ -212,7 +214,6 @@ pub struct Panel {
     pub angle:i32,
     pub notice:Option<(String,bool)>,
     pub key_warning:Option<Arc<str>>,
-    pub all_layers_key:Option<Arc<str>>,
     pub targets:Vec<(Rect,Click)>,
     pub pending:Option<Click>,
 }
@@ -340,9 +341,11 @@ impl Panel {
         if self.pending.is_some(){return;}
         if self.confirm.is_some() && !matches!(what,Cancel|Confirm|Close){return;}
         self.notice=None;
+        self.capture=None;
         self.focus=None;
         self.targets.clear();
         match what {
+            Capture(action)=>self.capture=Some(action),
             Search|Name|MatSearch=>self.focus=Some(what),
             MatFilter=>{self.mat_filter=self.mat_filter.next();self.filter_materials();self.mat_save=1;}
             MatSort=>{self.mat_sort=self.mat_sort.next();self.filter_materials();self.mat_save=1;}
@@ -399,6 +402,22 @@ impl Panel {
         } else {self.focus=None;}
     }
 
+    pub fn shortcut(&self,action:Shortcut)->String {
+        self.bindings.as_ref().map_or_else(||"–".into(),|b|b.label_for(action,self.lang))
+    }
+    fn read_keys(&mut self,host:&dyn ClientHost) {
+        let bindings=Bindings::read(host);
+        self.key_warning=bindings.warning(self.lang).map(Arc::from);
+        self.bindings=Some(Arc::new(bindings));
+    }
+    pub fn key_event(&mut self,key:&str,bits:u32,repeat:bool)->bool {
+        let Some(action)=self.capture else{return self.key(key)};
+        if key=="key.keyboard.escape" {self.capture=None;return true;}
+        if repeat || [".shift",".control",".alt",".win",".super"].iter().any(|v|key.ends_with(v)){return true;}
+        self.binding=Some((action,key.into(),bits));
+        self.queue(Click::Bind);
+        true
+    }
     pub fn key(&mut self,key:&str)->bool {
         use Click::*;
         match key {
@@ -435,11 +454,7 @@ impl Panel {
 
 impl FinterLab {
     fn snapshot(&self,host:&dyn ClientHost,ui:&mut Panel)->Result<(),String> {
-        let bindings=crate::shortcuts::Bindings::read(host);
-        ui.key_warning=bindings.warning(ui.lang).map(Arc::from);
-        ui.all_layers_key=bindings.all_layers_label(ui.lang).map(Arc::from);
-        ui.smart_key=bindings.smart_label(ui.lang);
-        ui.outline_key=bindings.outline_label(ui.lang);
+        ui.read_keys(host);
         let in_survival=crate::guide::mode(host)==Some(mod_api::GameMode::Survival);
         if in_survival {ui.load_preferences(host);}
         let (copy,name,p,serial,oriented)={
@@ -494,12 +509,21 @@ impl FinterLab {
         }
         match button {
             Close=>return Ok(true),
+            Bind|ResetKeys=>{
+                let capture=if button==Bind {
+                    let Some(next)=ui.binding.take() else {return Ok(false);};Some(next)
+                }else{None};
+                let result=Bindings::rebind(host,capture,ui.lang);
+                ui.read_keys(host);
+                result?;
+            }
             Preference(edit)=>{
                 let previous=self.state().prefs;
                 let mut next=ui.prefs;
                 next.change(edit);
                 ui.prefs=next.save(host,previous);
                 ui.lang=crate::language(host);
+                ui.read_keys(host);
                 let mut state=self.state();
                 state.prefs=ui.prefs;state.lang=ui.lang;
                 if ui.prefs!=next {return Err(ui.lang.text("No se pudo guardar el ajuste.","Could not save setting.").into());}

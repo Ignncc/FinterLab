@@ -50,5 +50,8 @@
   "setting.finterlab.custom": "Personalizada",
   "setting.finterlab.auto": "Horizon",
   "setting.finterlab.spanish": "Español",
-  "setting.finterlab.english": "Inglés"
+  "setting.finterlab.english": "Inglés",
+  "key.finterlab.menu": "Abrir FinterLab",
+  "key.finterlab.layer_up": "Subir capa",
+  "key.finterlab.layer_down": "Bajar capa"
 }

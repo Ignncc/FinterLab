@@ -48,13 +48,13 @@ fn language(host:&dyn ClientHost)->Language {
 
 fn help(lang:Language)->String {
     [
-        lang.text("F8 o /flab · Biblioteca de planos y controles","F8 or /flab · Plan library and controls"),
+        lang.text("/flab · Biblioteca de planos y controles","/flab · Plan library and controls"),
         lang.text("Por defecto: R · Anillos   V · Mover   Enter · Fijar guía o colocar en creativo",
             "Defaults: R · Rings   V · Move   Enter · Pin guide or place in creative"),
         lang.text("Supervivencia · Inicio · Todas las capas   Re/Av Pág · Subir/bajar   F8 · Materiales",
             "Survival · Home · All layers   PgUp/PgDn · Up/down   F8 · Materials"),
-        lang.text("Guía fija · J por defecto · F8 → Plano actual → Ajustes Smart",
-            "Pinned guide · J by default · F8 → Active plan → Smart Building"),
+        lang.text("Guía fija · J por defecto · FinterLab → Construcción",
+            "Pinned guide · J by default · FinterLab → Building"),
         "/flab guide · /flab layer up|down|all · /flab resume",
         lang.text("Errores · /flab error next|prev|auto","Errors · /flab error next|prev|auto"),
         lang.text("Creativo · Ctrl+Z · Deshacer   Ctrl+Y · Rehacer","Creative · Ctrl+Z · Undo   Ctrl+Y · Redo"),
@@ -254,7 +254,7 @@ impl State {
         let hint=if matches!(mode,Mode::Rings(_)) {
             lang.text("Botón central sobre el aro para girar 90° o arrastrar. /flab all vuelve a las flechas.",
                 "Middle-click a ring to rotate 90° or drag it. /flab all returns to the arrows.")
-        } else if self.survival && mode.models() {lang.text("F8 para fijar la guía y ver materiales.","F8 to pin the guide and see materials.")}
+        } else if self.survival && mode.models() {lang.text("/flab para fijar la guía y ver materiales.","/flab to pin the guide and see materials.")}
           else if mode.models() {lang.text("Gira con /flab rings · /flab check · /flab place coloca bloques reales.",
               "Rotate with /flab rings · /flab check · /flab place places real blocks.")}
           else if mode.axes() {lang.text("Apunta a una flecha y arrastra con el botón central.","Middle-drag an arrow to move.")}
@@ -347,7 +347,7 @@ impl FinterLab {
         let note=clip.cargo_notice(lang);
         let details=if note.is_empty(){String::new()}else{format!(" · {note}")};
         self.show_clip(clip,name);
-        Ok(format!("{} · {w}×{h}×{d} · {count} {} · {actors} {} · {omitted} {}{details} · F8",
+        Ok(format!("{} · {w}×{h}×{d} · {count} {} · {actors} {} · {omitted} {}{details} · /flab",
             lang.text("Plano","Plan"),lang.text("bloques","blocks"),lang.text("entidades","entities"),lang.text("omitidas","skipped")))
     }
 
@@ -502,7 +502,7 @@ impl Hooks for FinterLab {
         }
         let guide_action=match event.command.trim() {
             "flab resume"=>Some(self.resume_command(host)),
-            "flab guide"=>Some(self.start_guide(host,Operation::Check).map(|_|lang.text("Guía activa · F8 para ver materiales.","Guide active · F8 for materials.").into())),
+            "flab guide"=>Some(self.start_guide(host,Operation::Check).map(|_|lang.text("Guía activa · /flab para ver materiales.","Guide active · /flab for materials.").into())),
             "flab layer up"=>Some(self.state().layer(1)),
             "flab layer down"=>Some(self.state().layer(-1)),
             "flab layer all"=>Some(self.state().layer(0)),
@@ -541,7 +541,7 @@ impl Hooks for FinterLab {
             self.state().keys.suspend();
             return;
         }
-        if event.key=="key.keyboard.f8" && event.modifiers==0 {
+        if self.state().keys.press(event.key,event.action,event.modifiers,true)==Some(shortcuts::Shortcut::Menu) {
             self.state().keys.suspend();
             self.desk().open=5;
             return;
@@ -549,7 +549,8 @@ impl Hooks for FinterLab {
         let operation={
             let mut state=self.state();
             if state.build.is_some(){return;}
-            let Some(action)=state.keys.press(event.key,event.action,event.modifiers,true) else {
+            let Some(action)=state.keys.press(event.key,event.action,event.modifiers,true) else {return;};
+            if matches!(action,shortcuts::Shortcut::Up|shortcuts::Shortcut::Down) {
                 if state.guide.is_some() && let Some(step)=state.keys.page_step(event.key,event.modifiers) {
                     let _=state.layer(step);
                 }
@@ -718,7 +719,7 @@ impl Hooks for FinterLab {
         // Mark the origin even when Enter will close someone else's screen.
         self.state().keys.suspend();
         if host.mod_screen()!=Some(shelf::ID){return Flow::Continue;}
-        if self.desk().panel.as_mut().is_some_and(|p|p.key(event.key)) {Flow::Cancel}
+        if self.desk().panel.as_mut().is_some_and(|p|p.key_event(event.key,event.modifiers,event.repeat)) {Flow::Cancel}
         else {Flow::Continue}
     }
 

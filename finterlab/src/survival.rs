@@ -406,8 +406,8 @@ impl Guide {
     }
     pub fn hint(&self,lang:Language)->String {
         let cur=self.current();
-        if self.total.done==self.total.total {return lang.text("¡Plano completo! · F8 para ocultar","Plan complete! · F8 to hide").into();}
-        if cur.done==cur.total {return lang.text("Capa lista · Re Pág para subir","Layer complete · PgUp to move up").into();}
+        if self.total.done==self.total.total {return lang.text("¡Plano completo! · /flab para ocultar","Plan complete! · /flab to hide").into();}
+        if cur.done==cur.total {return lang.text("Capa lista · /flab layer up","Layer complete · /flab layer up").into();}
         if let Some(i)=self.hint {
             let clip=&self.view.clip;
             let local=blueprint::local(clip.span,i);

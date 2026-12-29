@@ -50,5 +50,8 @@
   "setting.finterlab.custom": "Custom",
   "setting.finterlab.auto": "Horizon",
   "setting.finterlab.spanish": "Spanish",
-  "setting.finterlab.english": "English"
+  "setting.finterlab.english": "English",
+  "key.finterlab.menu": "Open FinterLab",
+  "key.finterlab.layer_up": "Next layer",
+  "key.finterlab.layer_down": "Previous layer"
 }
