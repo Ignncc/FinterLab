@@ -19,12 +19,19 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 
 ### Smart Building · 29 de diciembre de 2026
 
+- [0.9.8-beta.5 · Stability & Optimization](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.5)
+  publicada como prerelease en `3f0b872`. [Actions 52546677330](https://github.com/Ignncc/FinterLab/actions/runs/52546677330)
+  correcta (16 pruebas dirigidas y `universal_plan`). Ambos adjuntos verificados
+  por descarga pública. El usuario confirma los sistemas Smart previos y la
+  solución visual de beta.4.1. Se descarta la restricción independiente de
+  colocación. [Cinco comprobaciones de beta.5](docs/0.9.8-beta.5.md) pendientes.
+  Es la última beta prevista. Esperar autorización para la estable y para 0.9.9.
 - [0.9.8-beta.4.1 · Outline Rendering Fix](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.4.1)
   publicada como prerelease en `dcf3df8`. [Actions 52428571678](https://github.com/Ignncc/FinterLab/actions/runs/52428571678)
   correcta (4 pruebas específicas y una de importación). Descargas verificadas.
   [Aristas agrupadas y caras libres](docs/rendering.md#smart-outline-en-beta41).
   La comprobación excepcional del cubo de 24 ya se realizó una vez. No repetir.
-  [Prueba visual pendiente](docs/0.9.8-beta.4.1.md). Beta.5 y la estable requieren autorización.
+  [Corrección visual](docs/0.9.8-beta.4.1.md) confirmada por el usuario en Minecraft.
 - [0.9.8-beta.4 · Smart Materials Update](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.4)
   publicada como prerelease en `873a30e`. [Actions 52421226116](https://github.com/Ignncc/FinterLab/actions/runs/52421226116)
   correcta (5 pruebas específicas y una de importación). Paquete y plano

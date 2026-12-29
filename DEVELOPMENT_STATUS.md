@@ -2,6 +2,8 @@
 
 ## Stability & Optimization · 29 de diciembre de 2026
 
+- [Prerelease y etiqueta `v0.9.8-beta.5`](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.5) en `3f0b872e42c6166397d47f5d73eebf2c37738b42`. [Actions 52546677330](https://github.com/Ignncc/FinterLab/actions/runs/52546677330) correcta para ese SHA: `build` (16 pruebas dirigidas, WASM de 18.096.077 bytes, SDK `c666da0` y `ci/check.py`) y `plan-checker` (`universal_plan`).
+- [Paquete](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.5/finterlab-0.9.8-beta.5.hmod) de 4.502.182 bytes, SHA-256 `3ae619bb96239333003b7d804b532f02c46b8259e02dbcb5caaee3be72910c6a` cotejado con Actions. [Plano universal](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.5/FinterLab-Test.schem) de 514 bytes, SHA-256 `4307461637e01b9d417f2717bf2bee66262545164fb12be623fc5593cc41095d`. Verificados etiqueta, notas, 27 fuentes Rust, README, manifiesto y SHA-512 del módulo. Las dos descargas públicas coinciden byte a byte con los originales.
 - Base sincronizada `87857d7` en `beta/0.9.8-smart-building`, código de `v0.9.8-beta.4.1`. El usuario confirma Smart Placement, Smart Inventory, Automatic Block Orientation, Smart Outline, Smart Materials y la corrección de contornos en Minecraft. Beta.5 es la última beta prevista. Se descarta la restricción independiente de colocación.
 - Reproducido sobre la base: 25 lecturas en un recorrido de 16 celdas con ocho prioridades y selección; pérdida de la verificación al apagar Smart tras el intercambio; una unidad de más por losa doble en vez de simple o por unión de cofre incorrecta. Las pruebas dirigidas comprueban ahora 16 lecturas, verificación sin uso y corrección sin pedir material adicional. [Integración y límites del SDK](wiki.md#integración-en-beta5) · [Reutilización de lotes](docs/rendering.md).
 - Codespaces: `cargo check --locked`, 16 pruebas dirigidas y `universal_plan` correctas. Único plano existente de 16 bloques, sin simulaciones grandes ni mediciones. [Cinco comprobaciones en Minecraft](docs/0.9.8-beta.5.md) pendientes. Detenerse tras la prerelease: ni estable ni desarrollo de 0.9.9 sin autorización.
@@ -385,9 +387,9 @@ git fetch origin --tags
 git branch -vv
 git log -5 --oneline --decorate
 git rev-list --left-right --count HEAD...origin/beta/0.9.8-smart-building
-git diff --stat v0.9.8-beta.4.1..HEAD
-gh run view 52428571678
-gh release view v0.9.8-beta.4.1
+git diff --stat v0.9.8-beta.5..HEAD
+gh run view 52546677330
+gh release view v0.9.8-beta.5
 ```
 
 En la rama activa, `0 0` indica que ambos extremos coinciden. Para recuperar
@@ -395,7 +397,7 @@ el mod y el `.schem` universal en un directorio nuevo:
 
 ```sh
 dest=$(mktemp -d)
-gh release download v0.9.8-beta.4.1 --repo Ignncc/FinterLab --dir "$dest"
+gh release download v0.9.8-beta.5 --repo Ignncc/FinterLab --dir "$dest"
 sha256sum "$dest"/*
 ```
 
