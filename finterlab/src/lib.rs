@@ -14,6 +14,7 @@ mod sections;
 mod shelf;
 mod shortcuts;
 mod panel;
+mod interface;
 mod survival;
 mod supplies;
 mod guide;
@@ -39,7 +40,10 @@ use render::{MODELS, Palette, Report};
 use lang::Language;
 
 fn language(host:&dyn ClientHost)->Language {
-    Language::from_code(host.client_session().client_language().as_deref())
+    match host.setting_choice("ui_locale") {
+        Some(1)=>Language::Spanish,Some(2)=>Language::English,
+        _=>Language::from_code(host.client_session().client_language().as_deref()),
+    }
 }
 
 fn help(lang:Language)->String {
@@ -87,6 +91,7 @@ struct State {
     scratch:render::Scratch,
     palette: Palette,
     rendering:render::Settings,
+    prefs:interface::Preferences,
     settings_loaded:bool,
     corners:[Option<Pos>;2],
     clip:Option<Arc<blueprint::Blueprint>>,
@@ -404,6 +409,7 @@ impl FinterLab {
 impl Hooks for FinterLab {
     fn register(&self,r:&mut dyn Registrar,_:&RegistrationContext) {
         shortcuts::register(r);
+        interface::register(r);
         let _=r.register_setting(mod_api::SettingSpec::toggle(smart::KEY,"setting.finterlab.smart",false));
         let _=r.register_setting(mod_api::SettingSpec::range(smart::SLOT,"setting.finterlab.smart_slot",0.,9.,1.,9.));
         let _=r.register_setting(mod_api::SettingSpec::toggle(smart::AUTO,"setting.finterlab.smart_orientation",true));
@@ -584,6 +590,12 @@ impl Hooks for FinterLab {
     }
 
     fn setting_changed(&self,host:&mut dyn ClientHost,event:&mut mod_api::SettingChangedEvent<'_>) {
+        if event.key.starts_with("ui_") {
+            let prefs=interface::Preferences::read(host);
+            let lang=language(host);
+            let mut st=self.state();st.prefs=prefs;st.lang=lang;st.keys.suspend();
+            return;
+        }
         if matches!(event.key,smart::KEY|smart::SLOT|smart::AUTO|smart::VISUAL|smart::STRICT) {self.read_smart(host);return;}
         let settings=render::Settings::read(host);
         self.state().apply_rendering(settings,event.key=="render_mode");
@@ -595,6 +607,8 @@ impl Hooks for FinterLab {
 
     fn client_tick_pre(&self,host:&mut dyn ClientHost,_:&mut ClientTickPreEvent) {
         if !self.state().settings_loaded {
+            let prefs=interface::Preferences::read(host);
+            self.state().prefs=prefs;
             self.read_smart(host);
             let settings=render::Settings::read(host);
             self.state().apply_rendering(settings,false);
@@ -671,6 +685,19 @@ impl Hooks for FinterLab {
         Flow::Cancel
     }
 
+    fn screen_mouse_dragged_pre(&self,host:&dyn ClientHost,event:&mut mod_api::ScreenMouseDraggedPreEvent<'_>)->Flow {
+        if host.mod_screen()!=Some(shelf::ID) || event.button!=0 {return Flow::Continue;}
+        if let Some(p)=self.desk().panel.as_mut(){p.drag_to(event.screen.mouse);}
+        Flow::Cancel
+    }
+    fn screen_mouse_button_released_pre(&self,host:&dyn ClientHost,event:&mut mod_api::ScreenMouseButtonReleasedPreEvent<'_>)->Flow {
+        if host.mod_screen()!=Some(shelf::ID) || event.button!=0 {return Flow::Continue;}
+        if let Some(p)=self.desk().panel.as_mut() && p.drag.is_some(){
+            p.drag_to(event.screen.mouse);p.drag=None;
+            p.queue(shelf::Click::Preference(interface::Edit::Position));
+        }
+        Flow::Cancel
+    }
     fn screen_mouse_scrolled_pre(&self,host:&dyn ClientHost,event:&mut ScreenMouseScrolledPreEvent<'_>)->Flow {
         if host.mod_screen()!=Some(shelf::ID){return Flow::Continue;}
         if let Some(p)=self.desk().panel.as_mut() {
@@ -808,29 +835,24 @@ impl Hooks for FinterLab {
     }
 
     fn render_gui_post(&self,host:&dyn ClientHost,event:&mut RenderGuiPostEvent<'_>) {
-        let (mode,scene,report,expected,second,hints,actors,omitted,overlay,lang,hud,progress)={
+        if !host.playing() || host.mod_screen()==Some(shelf::ID) {return;}
+        let (mode,scene,report,expected,second,hints,actors,omitted,overlay,lang,hud,progress,prefs)={
             let state=self.state();
             let Some(mode)=state.mode else {return};
+            if !state.prefs.enabled {return;}
             let hud=state.guide.as_ref().map(|g|guide::Hud::new(g,state.report,state.lang,state.keys.guide_hints.clone(),&state.smart));
             (mode,state.scene,state.report,state.expected(),state.corners[1].is_some(),state.keys.hints.clone(),
                 state.active().map_or(0,|c|c.actors.len()),state.active().map_or(0,|c|c.omitted),state.overlay(),state.lang,hud,
-                state.build.as_ref().map(|b|(b.label.clone(),b.counts)))
+                state.build.as_ref().map(|b|(b.label.clone(),b.counts)),state.prefs)
         };
-        if !host.playing() || host.mod_screen()==Some(shelf::ID) {return;}
         let draw=&mut *event.draw;
         let [width,_]=draw.size();
         if let Some((label,counts))=progress {
             let color=if matches!(counts.stage,progress::Stage::Reverting|progress::Stage::Paused){0xffff9975}else{0xffbeadff};
-            let mut text=label.as_ref();
-            if draw.text_width(text)+14.>width && let Some((short,_))=text.rsplit_once(' '){text=short;}
-            let w=(draw.text_width(text)+14.).min(width);
-            let x=((width-w)*0.5).floor();
-            draw.fill([x,6.,w,18.],0xde171526);
-            draw.text(text,[x+7.,10.],color,true);
-            if counts.done>0 {draw.fill([x,22.,w*counts.done as f32/counts.total.max(1) as f32,2.],color);}
+            prefs.draw(draw,&[(&label,color)],Some(counts.done as f32/counts.total.max(1) as f32),false);
             return;
         }
-        if let Some(hud)=hud {hud.draw(draw,width);return;}
+        if let Some(hud)=hud {hud.draw(draw,prefs);return;}
         let reduced=||format!("{} · {expected} {}",lang.text("Vista reducida","Partial preview"),lang.text("en el plano","in plan"));
         let entities=||format!("{actors} ent. · {omitted} {}",lang.text("omitidas","skipped"));
         let release=lang.text("Suelta para fijar","Release to confirm");
@@ -883,21 +905,10 @@ impl Hooks for FinterLab {
             else if report.sampled>0 || report.outlines_partial {reduced()}
             else {format!("FinterLab · {}",mode.label(lang))}
         } else {line};
-        let w=draw.text_width(&line)+14.0;
-        let x=((width-w)*0.5).floor().max(0.0);
-        draw.fill([x,6.0,w,17.0],0xde171526);
-        draw.fill([x,6.0,2.0,17.0],color);
-        draw.text(&line,[x+7.0,11.0],color,true);
-        if mode.models() && !report.failed() && scene.is_some_and(|s|!s.dragging()) {
-            if let Some(hints)=hints {
-                let size=draw.text_width(&hints)+12.;
-                if size+6.<=width {
-                    let left=((width-size)*0.5).floor();
-                    draw.fill([left,24.,size,13.],0xbb151528);
-                    draw.text(&hints,[left+6.,27.],0xffe3d6ff,true);
-                }
-            }
-        }
+        if !prefs.compact && prefs.notices && mode.models() && !report.failed() && scene.is_some_and(|s|!s.dragging())
+            && let Some(hints)=hints {
+            prefs.draw(draw,&[(&line,color),(&hints,panel::MUTED)],None,false);
+        }else {prefs.draw(draw,&[(&line,color)],None,false);}
     }
 }
 

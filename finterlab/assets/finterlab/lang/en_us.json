@@ -33,5 +33,22 @@
   "setting.finterlab.faces": "Face culling",
   "setting.finterlab.frustum": "Frustum culling",
   "setting.finterlab.ghost_strength": "Hologram intensity (%)",
-  "setting.finterlab.gizmo_size": "Gizmo size (%)"
+  "setting.finterlab.gizmo_size": "Gizmo size (%)",
+  "setting.finterlab.ui_enabled": "Show HUD",
+  "setting.finterlab.ui_compact": "Compact HUD",
+  "setting.finterlab.ui_notices": "Notices and tips",
+  "setting.finterlab.ui_hud": "HUD scale (%)",
+  "setting.finterlab.ui_menu": "Menu scale (%)",
+  "setting.finterlab.ui_x": "HUD · X (%)",
+  "setting.finterlab.ui_y": "HUD · Y (%)",
+  "setting.finterlab.ui_corner": "HUD position",
+  "setting.finterlab.ui_locale": "FinterLab language",
+  "setting.finterlab.tl": "Top left",
+  "setting.finterlab.tr": "Top right",
+  "setting.finterlab.bl": "Bottom left",
+  "setting.finterlab.br": "Bottom right",
+  "setting.finterlab.custom": "Custom",
+  "setting.finterlab.auto": "Horizon",
+  "setting.finterlab.spanish": "Spanish",
+  "setting.finterlab.english": "English"
 }

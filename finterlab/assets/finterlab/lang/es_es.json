@@ -33,5 +33,22 @@
   "setting.finterlab.faces": "Ocultar caras internas",
   "setting.finterlab.frustum": "Recorte por cámara",
   "setting.finterlab.ghost_strength": "Intensidad del holograma (%)",
-  "setting.finterlab.gizmo_size": "Tamaño del gizmo (%)"
+  "setting.finterlab.gizmo_size": "Tamaño del gizmo (%)",
+  "setting.finterlab.ui_enabled": "Mostrar HUD",
+  "setting.finterlab.ui_compact": "HUD compacto",
+  "setting.finterlab.ui_notices": "Avisos y pistas",
+  "setting.finterlab.ui_hud": "Escala del HUD (%)",
+  "setting.finterlab.ui_menu": "Escala del menú (%)",
+  "setting.finterlab.ui_x": "HUD · X (%)",
+  "setting.finterlab.ui_y": "HUD · Y (%)",
+  "setting.finterlab.ui_corner": "Posición del HUD",
+  "setting.finterlab.ui_locale": "Idioma de FinterLab",
+  "setting.finterlab.tl": "Superior izquierda",
+  "setting.finterlab.tr": "Superior derecha",
+  "setting.finterlab.bl": "Inferior izquierda",
+  "setting.finterlab.br": "Inferior derecha",
+  "setting.finterlab.custom": "Personalizada",
+  "setting.finterlab.auto": "Horizon",
+  "setting.finterlab.spanish": "Español",
+  "setting.finterlab.english": "Inglés"
 }

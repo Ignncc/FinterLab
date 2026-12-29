@@ -137,12 +137,12 @@ impl FinterLab {
 
 pub struct Hud {
     title:String, short:String, detail:String, progress:f32, alert:bool,
-    keys:Arc<str>, positioned:bool,
+    keys:Arc<str>, positioned:bool, counts:String,
 }
 
 // Preserve the complete location when shortening an instruction. Binary
 // search bounds the number of host measurements even for long block IDs.
-fn fit(text:&str,positioned:bool,limit:f32,mut width:impl FnMut(&str)->f32)->Cow<'_,str> {
+pub(crate) fn fit(text:&str,positioned:bool,limit:f32,mut width:impl FnMut(&str)->f32)->Cow<'_,str> {
     if width(text)<=limit {return Cow::Borrowed(text);}
     let (body,suffix)=if positioned {
         if let Some((body,pos))=text.rsplit_once(" · ") {
@@ -183,7 +183,9 @@ impl Hud {
             else if outside>0 {format!(" · {outside} {}",lang.text("fuera","outside"))}else{String::new()};
         if report.sampled>0 || report.outlines_partial {warning.push_str(lang.text(" · Vista parcial"," · Partial preview"));}
         if report.pending>0 {warning.push_str(lang.text(" · Preparando"," · Preparing"));}
-        let prefix=if smart.enabled {"Smart · "}else{""};
+        let prefix=if smart.enabled {lang.text("Smart Sí · ","Smart On · ")}else{lang.text("Smart No · ","Smart Off · ")};
+        let counts=format!("{} {} · {} {} · {} {}",lang.text("Correctos","Correct"),p.done,
+            lang.text("Faltan","Missing"),p.total.saturating_sub(p.done+p.wrong+p.unknown),lang.text("Errores","Wrong"),p.wrong);
         let pending=p.total-p.done-p.wrong;
         let short=format!("{prefix}{label} · {}/{} · {pending} {}{warning}",p.done,p.total,lang.text("pend.","left"));
         let title=format!("{} · {short}   |   {} {}/{}",lang.text("Guía","Guide"),lang.text("Plano","Plan"),t.done,t.total);
@@ -191,23 +193,15 @@ impl Hud {
         let notice=smart.notice();
         let positioned=notice.is_some() || g.hint_position().is_some();
         Self{title,short,detail:notice.map_or_else(||g.hint(lang),|s|s.to_string()),progress:p.done as f32/p.total as f32,
-            alert:p.wrong>0,keys,positioned}
+            alert:p.wrong>0,keys,positioned,counts}
     }
-    pub fn draw(self,d:&mut dyn DrawContext,width:f32) {
-        let header=if d.text_width(&self.title)+20.<=width {self.title}else{self.short};
-        let keys=&*self.keys;
-        let w=(d.text_width(&header).max(d.text_width(&self.detail)).max(d.text_width(keys))+18.)
-            .min(width-6.).max(8.);
-        let x=((width-w)*0.5).floor();
-        let color=if self.alert {0xffff848d}else{0xff83e1c7};
-        d.fill([x,6.,w,42.],0xde151528);
-        d.fill([x,6.,2.,42.],color);
-        for (i,(s,tint)) in [(header.as_str(),0xffd8bfff),(self.detail.as_str(),color),(keys,0xffbdc1db)].into_iter().enumerate() {
-            let fitted=fit(s,i==1 && self.positioned,w-14.,|s|d.text_width(s));
-            d.text(&fitted,[x+7.,10.+12.*i as f32],tint,true);
-        }
-        d.fill([x,47.,w,2.],0xff40365a);
-        if self.progress>0. {d.fill([x,47.,w*self.progress,2.],color);}
+    pub fn draw(self,d:&mut dyn DrawContext,prefs:crate::interface::Preferences) {
+        use crate::panel::*;
+        let color=if self.alert {RED}else{GREEN};
+        let title=if prefs.compact || (d.text_width(&self.title)+14.)*prefs.hud as f32/100.>d.size()[0]-8. {&self.short}else{&self.title};
+        let lines=[(title.as_str(),LILAC),(self.detail.as_str(),color),(self.counts.as_str(),PAPER),(&*self.keys,MUTED)];
+        let n=if prefs.compact {2}else if prefs.notices {4}else{3};
+        prefs.draw(d,&lines[..n],Some(self.progress),self.positioned);
     }
 }
 

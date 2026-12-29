@@ -284,7 +284,7 @@ impl Ui<'_> {
 
 pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
              mut icon:impl FnMut(&str,&mut dyn DrawContext,[f32;2],f32)->bool)->(Vec<(Rect,Click)>,usize,usize) {
-    let scale=1.0_f32.min(d.size()[0]/416.).min(d.size()[1]/256.);
+    let scale=(p.prefs.menu as f32/100.).min(d.size()[0]/416.).min(d.size()[1]/256.);
     if !scale.is_finite() || scale<=0. {return (vec![],1,0);}
     let [sw,sh]=d.size().map(|v|(v/scale).round());
     let mouse=mouse.map(|v|v/scale);
@@ -337,7 +337,57 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     let rw=right-9.-rx;
     let bottom=top+body;
     let hint;
-    if p.page==Page::Building && p.survival && p.confirm.is_none() {
+    if p.page==Page::Settings {
+        use crate::interface::Edit;
+        let lang=match p.prefs.locale {1=>"Español",2=>"English",_=>"Horizon"};
+        for (i,(name,value,edit)) in [
+            (tr("Idioma","Language"),lang,Edit::Language),
+            (tr("Avisos y pistas","Notices and tips"),if p.prefs.notices{tr("Sí","On")}else{tr("No","Off")},Edit::Notices),
+        ].into_iter().enumerate(){
+            let row=top+i as f32*28.;
+            u.label(name,[left,row,lw,23.],PAPER,false);
+            u.button([rx,row,rw,23.],value,Preference(edit),TILE);
+        }
+        u.button([left,bottom-23.,w-18.,23.],tr("Restaurar preferencias generales","Reset general preferences"),Preference(Edit::ResetGeneral),TILE);
+        hint=tr("Idioma, avisos y escala del menú.","Language, notices and menu scale.").into();
+    } else if p.page==Page::Hud {
+        use crate::interface::Edit;
+        let v=p.prefs;
+        let step=(body/6.).min(32.);
+        let bh=step-3.;
+        u.label(tr("Vista previa · Arrastra para mover","Preview · Drag to move"),[left,y+31.,w-18.,19.],LILAC,false);
+        for (i,(text,edit)) in [
+            (if v.enabled {tr("HUD activado","HUD enabled")}else{tr("HUD desactivado","HUD disabled")},Edit::Toggle),
+            (if v.compact {tr("Compacto","Compact")}else{tr("Detallado","Detailed")},Edit::Compact),
+            (v.name(p.lang),Edit::Corner),
+        ].into_iter().enumerate(){
+            u.button([left,top+i as f32*step,lw,bh],text,Preference(edit),if i==0 && v.enabled{ACTIVE}else{TILE});
+        }
+        for (i,(title,value,minus,plus)) in [("HUD",v.hud,Edit::Hud(-10),Edit::Hud(10)),
+            (tr("Menú","Menu"),v.menu,Edit::Menu(-10),Edit::Menu(10))].into_iter().enumerate(){
+            let row=top+(i+3) as f32*step;
+            u.label(title,[left,row,lw-85.,bh],PAPER,false);
+            u.button([left+lw-84.,row,21.,bh],"-",Preference(minus),TILE);
+            u.label(&format!("{value}%"),[left+lw-63.,row,42.,bh],LILAC,true);
+            u.button([left+lw-21.,row,21.,bh],"+",Preference(plus),TILE);
+        }
+        u.button([left,top+5.*step,lw,bh],tr("Restaurar HUD","Reset HUD"),Preference(Edit::ResetHud),TILE);
+        let area=[rx,top,rw,body];
+        u.fill(area,EDGE);
+        u.fill([rx+1.,top+1.,rw-2.,body-2.],TILE);
+        let factor=v.hud as f32/100.;
+        let preview=v.bounds(area,[rw*0.62*factor,if v.compact{23.}else{41.}*factor]);
+        let [a,b,c,h]=preview;
+        u.fill(preview,BG);
+        u.fill([a,b,2.,h],LILAC);
+        let ratio=p.stats.map_or(0.65,|s|s.done as f32/s.total.max(1) as f32);
+        let text=format!("Y 64 · {:.0}%",ratio*100.);
+        u.label(&text,[a+3.,b,c-4.,h*0.65],PAPER,true);
+        if !v.compact && h>=30. {u.label(if p.smart{"Smart +"}else{"Smart –"},[a+3.,b+h*0.55,c-4.,10.],MUTED,true);}
+        bar(u.d,[a+3.,b+h-4.,c-6.,2.].map(|v|v*scale),ratio,GREEN);
+        u.targets.extend([(area,DragArea),(preview,DragHud)]);
+        hint=tr("Ejemplo · Escala del HUD y del menú independientes.","Example · HUD and menu scale independently.").into();
+    } else if p.page==Page::Building && p.survival && p.confirm.is_none() {
         u.label(tr("Supervivencia · Smart","Survival · Smart"),[left,y+33.,w-112.,17.],LILAC,false);
         u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Tab(Page::Project),TILE);
         u.label(tr("Colocación asistida","Smart Placement"),[left,top,w-126.,20.],PAPER,false);

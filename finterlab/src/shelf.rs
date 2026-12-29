@@ -138,7 +138,7 @@ impl Page {
 
 #[derive(Debug,Copy,Clone,PartialEq,Eq)]
 pub enum Click {
-    Tab(Page),
+    Tab(Page), Preference(crate::interface::Edit), DragArea, DragHud,
     ToggleSmart, SmartSlot(i32), ToggleOrientation, ToggleVisual, ToggleStrict,
     RenderMode, Faces, Frustum, Strength(i32), GizmoSize(i32),
     Outline(crate::outline::Change),
@@ -160,6 +160,8 @@ pub struct LayerSupplies {
 pub struct Panel {
     pub lang:Language,
     pub page:Page,
+    pub prefs:crate::interface::Preferences,
+    pub drag:Option<([f32;2],Rect)>,
     pub outline_key:Option<String>,
     pub smart:bool,
     pub smart_slot:u8,
@@ -377,9 +379,23 @@ impl Panel {
         }
     }
 
+    pub fn drag_to(&mut self,at:[f32;2]) {
+        if let Some((grab,area))=self.drag {
+            self.prefs.corner=4;
+            self.prefs.position=std::array::from_fn(|i|((at[i]-grab[i]-area[i])*100./area[i+2].max(1.)).round().clamp(0.,100.) as u8);
+        }
+    }
     pub fn click(&mut self,at:[f32;2]) {
-        if let Some((_,what))=self.targets.iter().rev().find(|(r,_)|inside(*r,at)).copied() {
-            self.queue(what);
+        use Click::*;
+        if let Some((rect,what))=self.targets.iter().rev().find(|(r,_)|inside(*r,at)).copied() {
+            if matches!(what,DragArea|DragHud) && self.pending.is_none() {
+                let target=|c|self.targets.iter().find(|(_,v)|*v==c).map(|v|v.0);
+                if let (Some([x,y,w,h]),Some([_,_,a,b]))=(target(DragArea),target(DragHud)) {
+                    let grab=if what==DragHud {[at[0]-rect[0],at[1]-rect[1]]}else{[a/2.,b/2.]};
+                    self.drag=Some((grab,[x,y,w-a,h-b]));
+                    self.drag_to(at);
+                }
+            }else {self.queue(what);}
         } else {self.focus=None;}
     }
 
@@ -429,6 +445,7 @@ impl FinterLab {
         let (copy,name,p,serial,oriented)={
             let mut state=self.state();
             state.lang=ui.lang;
+            ui.prefs=state.prefs;
             ui.rendering=state.rendering;
             ui.smart=state.smart.enabled;
             ui.smart_slot=state.smart.slot;
@@ -471,12 +488,22 @@ impl FinterLab {
             (Confirm,_)=>return Ok(false),
             (other,_)=>other,
         };
-        if !matches!(button,Close|StopBuild|RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_)|Outline(_)) {
+        if !matches!(button,Close|Preference(_)|StopBuild|RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_)|Outline(_)) {
             let state=self.state();
             if state.build.is_some(){return Err(state.busy().into());}
         }
         match button {
             Close=>return Ok(true),
+            Preference(edit)=>{
+                let previous=self.state().prefs;
+                let mut next=ui.prefs;
+                next.change(edit);
+                ui.prefs=next.save(host,previous);
+                ui.lang=crate::language(host);
+                let mut state=self.state();
+                state.prefs=ui.prefs;state.lang=ui.lang;
+                if ui.prefs!=next {return Err(ui.lang.text("No se pudo guardar el ajuste.","Could not save setting.").into());}
+            }
             StopBuild=>{let message=self.cancel_build(host)?;ui.notice=Some((message,false));}
             MatExport if ui.page==Page::Materials=>ui.export_materials(host)?,
             Outline(change) if ui.page==Page::Outline=>{
