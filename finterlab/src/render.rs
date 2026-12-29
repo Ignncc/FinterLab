@@ -238,6 +238,7 @@ fn arch(draw:&mut dyn WorldDrawContext, scene:&Scene, models:Palette, solid:bool
 // as runtime model IDs. A missing model uses a coloured visual proxy only.
 pub fn model_paths()->Vec<String> {
     let mut paths=std::collections::BTreeSet::from(MODELS.map(str::to_owned));
+    paths.extend([crate::special::CHEST,crate::special::LECTERN].map(str::to_owned));
     for name in "stone cobblestone mossy_cobblestone mossy_stone_bricks cracked_stone_bricks smooth_stone bricks granite polished_granite andesite polished_andesite diorite polished_diorite bedrock dirt coarse_dirt grass_block gravel sand sandstone smooth_sandstone red_sandstone glass tinted_glass iron_block emerald_block netherite_block copper_block coal_block redstone_block lapis_block quartz_block smooth_quartz amethyst_block obsidian netherrack nether_bricks blackstone polished_blackstone basalt deepslate cobbled_deepslate deepslate_bricks deepslate_tiles tuff calcite terracotta prismarine prismarine_bricks dark_prismarine sea_lantern glowstone snow_block ice packed_ice end_stone end_stone_bricks purpur_block".split_whitespace() {
         paths.insert(format!("minecraft:block/{name}"));
     }
@@ -400,6 +401,7 @@ impl Prepared {
 }
 
 fn model_name(name:&str)->Option<String> {
+    if let Some(model)=crate::special::model(name){return Some(model.into());}
     let id=name.split('[').next()?.strip_prefix("minecraft:")?;
     if id.ends_with("_door") {
         let half=if name.contains("half=upper") {"top"}else{"bottom"};
@@ -429,6 +431,10 @@ fn model_name(name:&str)->Option<String> {
 }
 
 fn orient_model(copy:&mut ModelInstance,name:&str) {
+    if let Some(model)=crate::special::model(name){
+        rotate_y(copy,crate::special::turns(name,model));
+        return;
+    }
     if name.contains("axis=x") || name.contains("axis=z") {horizontal(copy,name.contains("axis=x"));}
     let stair=name.contains("_stairs[");
     let trapdoor=name.contains("_trapdoor[");
@@ -556,28 +562,48 @@ pub fn prepare(host:&dyn mod_api::ClientHost,clip:&Blueprint,pose:crate::scene::
         let model=primary.map(|p|p.0).or_else(||model_name(name).as_deref().and_then(&mut lookup));
         let primary_turn=primary.map_or(0,|p|p.1);
         let proxy=model.is_none();
-        let Some(handle)=model.or_else(||lookup("minecraft:block/white_concrete"))
+        let special=crate::special::model(name);
+        let Some(handle)=model.or_else(||special.and_then(|_|lookup("minecraft:block/oak_planks")))
+            .or_else(||lookup("minecraft:block/white_concrete"))
             .or_else(||lookup(MODELS[0])) else {
             out.error=Some("Falta el modelo de reserva de la vista previa.".into());return out;
         };
-        let color=if proxy || name.contains("grass_block") || name.contains("_leaves") {
+        let color=if (proxy && special.is_none()) || name.contains("grass_block") || name.contains("_leaves") {
             state.and_then(|s|facts.map_color(s)).filter(|&v|v>0 && v<64)
                 .and_then(|v|facts.map_color_rgba(v*4+2))
                 .map(|[r,g,b,_]|u32::from_be_bytes([255,r,g,b])).unwrap_or(0xffde82ff)
         } else {0xffff_ffff};
-        let approx=proxy || (requested.is_some() && multipart.is_none()) || name.contains("shape=inner")
+        let approx=proxy || special==Some(crate::special::CHEST) || name.contains("has_book=true")
+            || (requested.is_some() && multipart.is_none()) || name.contains("shape=inner")
             || name.contains("shape=outer") || name.contains("_trapdoor[")
             || name.contains("waterlogged=true") || name.contains("snowy=true");
         // Multiple orientations of one material share a draw submission.
         let group=detail_group(handle,&mut groups,&mut out.models);
         let mut copy=ModelInstance::at([0.;3],if proxy {0xffff_ffff}else{color})
             .with_color(if proxy {color}else{0xffff_ffff});
-        if !proxy {orient_model(&mut copy,name);}
-        let primary=Part::new(group,copy,primary_turn,map);
-        let details=multipart.as_ref().map(|parts|parts.iter().skip(1).map(|(model,turn)|
-            Part::new(detail_group(*model,&mut groups,&mut out.models),copy,*turn,map)).collect())
-            .unwrap_or_default();
-        out.styles.push(Style{primary,details,approximate:approx});
+        if proxy && let Some(path)=special {
+            // Keep the silhouette even if a resource pack invalidates the model.
+            let part=|[x,y,z]:[f32;3],[w,h,d]:[f32;3]|{
+                let mut piece=copy;
+                piece.transform=[w,0.,0.,x, 0.,h,0.,y, 0.,0.,d,z].map(|v|v/16.);
+                let mut part=Part::new(group,piece,crate::special::turns(name,path),map);
+                part.masks=[0;64]; // inset faces never touch an adjacent cell
+                part
+            };
+            let (primary,details)=if path==crate::special::CHEST {
+                (part([1.,0.,1.],[14.,9.,14.]),vec![part([1.,9.,1.],[14.,5.,14.]),part([7.,8.,15.],[2.,4.,1.])])
+            }else{
+                (part([4.,2.,4.],[8.,11.,8.]),vec![part([0.;3],[16.,2.,16.]),part([0.,13.,2.],[16.,2.,12.])])
+            };
+            out.styles.push(Style{primary,details,approximate:true});
+        }else{
+            if !proxy {orient_model(&mut copy,name);}
+            let primary=Part::new(group,copy,primary_turn,map);
+            let details=multipart.as_ref().map(|parts|parts.iter().skip(1).map(|(model,turn)|
+                Part::new(detail_group(*model,&mut groups,&mut out.models),copy,*turn,map)).collect())
+                .unwrap_or_default();
+            out.styles.push(Style{primary,details,approximate:approx});
+        }
         let glass=name=="minecraft:glass" || name=="minecraft:tinted_glass" || name.ends_with("_stained_glass");
         out.shapes.push(if proxy {Shape::Other}else if glass {Shape::Glass}
             else if state.and_then(|s|facts.is_solid_render(s))==Some(true) {Shape::Full}else{Shape::Other});
@@ -1586,6 +1612,37 @@ mod tests {
             assert_eq!(post.origin,part.origin);
             assert_eq!(post.color,part.color);
             assert_ne!(post.transform,part.transform);
+        }
+    }
+
+    #[test]
+    fn special_blocks_universal_models_and_f8() {
+        use crate::special::{CHEST,LECTERN,miniature,universal};
+        let [chest,lectern]=universal();
+        let paths=model_paths();
+        for (name,path) in [(&chest,CHEST),(&lectern,LECTERN)] {
+            assert!(paths.iter().any(|p|p==path));
+            assert_eq!(model_name(name).as_deref(),Some(path));
+        }
+        let mut faces=Vec::new();
+        miniature(&mut faces,[0;3],&lectern);
+        assert!(faces.is_empty()); // drawn as an ordinary SceneBlock
+        for (dir,front) in [("south",[0.5,0.625,1.]),("west",[0.,0.625,0.5]),
+                            ("north",[0.5,0.625,0.]),("east",[1.,0.625,0.5])] {
+            let name=chest.replace("south",dir);
+            let mut copy=ModelInstance::at([0.;3],0xffffffff);
+            orient_model(&mut copy,&name);
+            assert_eq!(vertex_of(&copy,[0.5,0.625,1.]),front);
+            let mut stand=ModelInstance::at([0.;3],0xffffffff);
+            orient_model(&mut stand,&lectern.replace("south",dir));
+            assert_eq!(vertex_of(&stand,[0.5,0.625,0.]),front);
+            faces.clear();
+            miniature(&mut faces,[0;3],&name);
+            assert_eq!(faces.len(),15);
+            assert!(faces.iter().all(|q|q.sprite=="minecraft:entity/chest/normal" &&
+                q.uv.iter().flatten().all(|v|(0.0..=1.0).contains(v))));
+            assert!(faces.iter().any(|q|(0..3).all(|i|
+                q.corners.iter().map(|p|f64::from(p[i])).sum::<f64>()/4.==front[i])));
         }
     }
 

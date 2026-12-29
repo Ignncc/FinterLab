@@ -101,7 +101,9 @@ impl Ui<'_> {
         let clip=&file.clip;
         // Unlike fill and hit testing, draw_scene accepts opposite corners.
         let bounds=[model[0],model[1],model[0]+model[2],model[1]+model[3]];
-        if self.d.draw_scene(bounds,&file.model,camera(clip.span,angle,model)).is_err() {
+        let view=camera(clip.span,angle,model);
+        let drawn=file.chests.draw(self.d,bounds,&file.model,view);
+        if !drawn && self.d.draw_scene(bounds,&file.model,view).is_err() {
             self.label(self.lang.text("Sin miniatura","No preview"),model,MUTED,true);
         }
         self.targets.push((model,Model));
@@ -657,7 +659,7 @@ mod tests {
         let mut p=Panel::default();
         let clip=crate::blueprint::Blueprint::new([1,1,1],vec!["minecraft:stone".into()],vec![1]).unwrap();
         let name="Mi construcción en Chile · edición de verano.litematic".to_owned();
-        p.current=Some(Arc::new(Sample{name:name.clone(),clip:Arc::new(clip),model:mod_api::Scene::new(vec![])}));
+        p.current=Some(Arc::new(Sample{name:name.clone(),clip:Arc::new(clip),model:mod_api::Scene::new(vec![]),chests:Default::default()}));
         p.live=crate::scene::Pose::new([17,-53,-12],0,false);
         p.entries=Arc::new((0..90).map(|_|Entry{name:name.clone(),kind:Kind::Lite,bytes:135}).collect());
         p.filter_files();

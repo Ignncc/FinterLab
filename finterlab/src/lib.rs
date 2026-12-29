@@ -9,6 +9,7 @@ mod placement;
 mod progress;
 mod scene;
 mod render;
+mod special;
 mod sections;
 mod shelf;
 mod shortcuts;

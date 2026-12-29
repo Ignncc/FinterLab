@@ -218,6 +218,16 @@ fn empty(host:&dyn ClientHost,at:Pos)->bool{
         .and_then(|l|l.block_state(host,at)).and_then(|s|host.block_states().is_air(s))==Some(true)
 }
 
+fn connections(host:&dyn ClientHost,at:Pos,rule:Rule,spent:&mut u8)->bool {
+    let Rule::Chest(facing)=rule else{return true};
+    let Some(level)=host.client_session().client_level() else{return false};
+    crate::orient_use::single_clear(at,facing,|pos|{
+        if !level.is_loaded(host,pos){return None;}
+        *spent+=1;
+        host.block_state_string(level.block_state(host,pos)?)
+    })
+}
+
 fn missing(lang:Language,item:impl std::fmt::Display)->String {
     format!("{} · {item}",lang.text("Falta","Missing"))
 }
@@ -266,10 +276,10 @@ fn use_once(host:&mut dyn ClientHost,hit:Hit,selected:u8,slot:u8,lang:Language)-
 #[derive(Debug,PartialEq)]
 enum Route { Ordinary, Block, Smart }
 
-fn route(rule:Rule,auto:bool,strict:bool,merge:bool)->Route {
+fn route(rule:Rule,auto:bool,strict:bool,conflict:bool)->Route {
     if rule==Rule::Plain {return Route::Smart;}
     if !auto {return Route::Ordinary;}
-    if rule.automatic() && !merge {return Route::Smart;}
+    if rule.automatic() && !conflict {return Route::Smart;}
     if strict {Route::Block}else{Route::Ordinary}
 }
 
@@ -367,6 +377,14 @@ impl FinterLab {
                 if op.after {op.cancelled=true;} else {st.smart.exchange=None;}
             }
             let Some((i,name))=st.guide.as_ref().and_then(|g|cell(g,at)) else{return false};
+            let rule=Rule::read(name);
+            let merge=matches!(rule,Rule::Slab(_)) && host.block_state_id(name).is_some_and(|s|s.block()==support);
+            // Let Horizon handle an unsupported block with the original hit
+            // and held item. Never start a swap or a second use for it.
+            if route(rule,st.smart.auto,st.smart.strict,merge)==Route::Ordinary
+                && st.smart.exchange.is_none() && st.smart.oriented.is_none() && !st.smart.uncertain {
+                return false;
+            }
             if st.smart.uncertain {
                 let lang=st.lang;
                 st.smart.show(at,lang.text("Reabre el mundo para sincronizar","Reopen world to sync"));
@@ -379,20 +397,20 @@ impl FinterLab {
                 st.smart.show(at,lang.text("Confirmación pendiente","Confirmation pending"));
                 return true;
             }
-            let rule=Rule::read(name);
-            let merge=matches!(rule,Rule::Slab(_)) && host.block_state_id(name).is_some_and(|s|s.block()==support);
-            match route(rule,st.smart.auto,st.smart.strict,merge) {
+            let name=name.to_owned();
+            let conflict=merge || (st.smart.auto && !connections(host,at,rule,&mut st.smart.spent));
+            match route(rule,st.smart.auto,st.smart.strict,conflict) {
                 Route::Ordinary=>return false,
                 Route::Block=>{
                     let lang=st.lang;
                     st.smart.claimed=true;
                     st.smart.show(at,if merge {lang.text("Usa otro apoyo","Use another support")}
+                        else if conflict {lang.text("Revisa la conexión del cofre","Check chest connection")}
                         else {lang.text("Estricta · Coloca en modo manual","Strict · Switch to manual")});
                     return true;
                 }
                 Route::Smart=>{}
             }
-            let name=name.to_owned();
             st.smart.spent+=1;
             st.smart.claimed=true;
             (i,name,st.serial,st.lang,st.smart.slot,rule)
@@ -474,7 +492,8 @@ impl FinterLab {
         }
         self.state().smart.spent+=1;
         let rule=Rule::read(&op.expected);
-        if !empty(host,at) || !matches!(prepare(host,&op.expected,rule,support,0,lang),
+        if !empty(host,at) || !connections(host,at,rule,&mut self.state().smart.spent)
+            || !matches!(prepare(host,&op.expected,rule,support,0,lang),
             Ok((_,slot,None)) if slot==op.slot) {
             self.state().smart.show(at,lang.text("Destino o material cambiado","Target or item changed"));
             return;
@@ -524,7 +543,9 @@ impl FinterLab {
         }
         if step==Step::VerifyOnly {self.state().smart.message=None;return;}
         self.state().smart.spent+=1;
-        if !empty(host,at){self.state().smart.message=None;return;}
+        if !empty(host,at) || !connections(host,at,op.rule,&mut self.state().smart.spent){
+            self.state().smart.message=None;return;
+        }
         if step==Step::Swap {
             if !op.pair.swap(host) {
                 self.stop_inventory(!op.pair.matches(host,false),at,lang);
@@ -634,6 +655,37 @@ mod tests {
             if self.blocked || self.slots[1]==0 {return false;}
             self.slots[1]-=1;
             true
+        }
+    }
+
+    #[test]
+    fn special_blocks_smart_refill_and_manual_fallback(){
+        let [chest,lectern]=crate::special::universal();
+        for name in [&chest,&lectern] {
+            let rule=Rule::read(name);
+            assert_eq!(route(rule,true,false,false),Route::Smart);
+            assert_eq!(route(rule,true,true,false),Route::Smart);
+            assert_eq!(route(rule,false,false,false),Route::Ordinary);
+            let mut op=Exchange{rule,intent:Some(name.clone()),..exchange()};
+            let mut host=SimulatedClient{slots:[2,0],..Default::default()};
+            op.receive(7,false,true);
+            assert_eq!(op.step(true),Step::Swap);
+            assert!(op.pair.swap(&mut host));
+            op.submitted();
+            assert_eq!(op.step(true),Step::Wait);
+            op.receive(7,true,true);
+            assert_eq!(op.step(true),Step::Use);
+            assert_eq!(host.slots,[0,2]);
+            use_once(&mut host,op.hit,0,op.pair.destination(),Language::English).unwrap();
+            assert_eq!(host.slots,[0,1]);
+            host.blocked=true;
+            assert!(use_once(&mut host,op.hit,8,8,Language::English).is_err());
+            assert_eq!(host.slots,[0,1]);
+        }
+        for (name,conflict) in [(chest.clone(),true),(chest.replace("single","left"),false),
+            (chest.replace("chest","trapped_chest"),false)] {
+            assert_eq!(route(Rule::read(&name),true,false,conflict),Route::Ordinary);
+            assert_eq!(route(Rule::read(&name),true,true,conflict),Route::Block);
         }
     }
 

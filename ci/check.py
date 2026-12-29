@@ -26,7 +26,7 @@ with zipfile.ZipFile(package) as archive:
     assert wasm.startswith(b"\0asm") and hashlib.sha512(wasm).hexdigest() == manifest["wasm"]["sha512"]
     entries = [e["id"] for e in uses["entries"]]
     for token in ["LevelRef::set_block", "LevelRef::height", "is_singleplayer_owner", "draw_model_instances", "WorldDrawContext::lines", "WorldDrawContext::quads",
-                  "RenderAssets::model", "DrawContext::item_stack", "mouse_button_pre", "submit_custom_geometry", "screen_render_post", "mod_screen_open", "open_folder", "draw_scene", "ConfigFiles::list", "input_key", "screen_key_pressed_pre", "mod_key",
+                  "RenderAssets::model", "DrawContext::item_stack", "mouse_button_pre", "submit_custom_geometry", "screen_render_post", "mod_screen_open", "open_folder", "draw_scene", "draw_scene_with_quads", "ConfigFiles::list", "input_key", "screen_key_pressed_pre", "mod_key",
                   "hook:interaction_key_mapping_triggered", "::crosshair_target", "::local_inventory", "::local_rotation",
                   "hook:right_click_block", "hook:entity_place", "state_for_placement",
                   "::block_item", "::item_block", "::select_hotbar_slot", "::send_use_item_on",
@@ -38,6 +38,8 @@ with zipfile.ZipFile(package) as archive:
     for path in root.glob("src/*.rs"):
         assert archive.read("src/"+path.name) == path.read_bytes()
     assert archive.read("README.md") == (root / "README.md").read_bytes()
+    chest = "assets/finterlab/models/block/closed_chest.json"
+    assert archive.read(chest) == (root / chest).read_bytes()
     lang = Path("assets/finterlab/lang")
     english = json.loads((root / lang / "en_us.json").read_bytes())
     spanish = json.loads((root / lang / "es_es.json").read_bytes())

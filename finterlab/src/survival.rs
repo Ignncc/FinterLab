@@ -313,8 +313,9 @@ impl Guide {
     pub fn scan_priority(&mut self,targets:impl IntoIterator<Item=usize>,spent:u8,mut read:impl FnMut(Pos,&str)->Mark) {
         self.changed.clear();
         let range=self.view.range();
-        // At most eight fresh clicks and one swap check between scans.
-        let mut budget=192-usize::from(spent.min(9));
+        // A chest can also read two neighbours on the last press and
+        // again during swap/confirmation. Reserve those reads as well.
+        let mut budget=192-usize::from(spent.min(13));
         for i in targets.into_iter().take(8) {
             if i>=self.view.marks.len() || self.view.selected==Some(i){continue;}
             self.walk(i..i+1,true,0,1,&mut read);

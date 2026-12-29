@@ -56,11 +56,10 @@ jobs:
       - name: Build the WASM mod for Horizon
         working-directory: finterlab
         run: cargo horizon-mod build --wasm
-      - name: Check saved modes and combined rendering on the universal plan
+      - name: Check chest and lectern on the universal plan
         working-directory: finterlab
         run: |
-          cargo horizon-mod hooks submit_custom_geometry
-          cargo test --locked --lib -- outline::tests::independent_modes_and_reset render::tests::universal_plan_combined_tracks_verified_blocks
+          cargo test --locked --lib special_blocks_
       - name: Check with the Horizon SDK
         working-directory: finterlab
         run: cargo horizon-mod check target/horizon-mod/finterlab.hmod

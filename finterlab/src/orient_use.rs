@@ -87,7 +87,7 @@ pub fn register(r:&mut dyn Registrar,state:Arc<Mutex<crate::State>>){
     *DOWN.lock().unwrap_or_else(|e|e.into_inner())=Some(down);
     for class in ["rotated_pillar","abstract_furnace","glazed_terracotta","carved_pumpkin",
         "loom","stonecutter","chiseled_book_shelf","barrel","dispenser","piston_base",
-        "observer","slab","stair","trap_door"] {
+        "observer","slab","stair","trap_door","lectern","chest"] {
         r.block_part_tag(&format!("horizon:class/{class}"),Orient);
     }
 }
@@ -178,6 +178,14 @@ fn orient<T>(mut state:T,expected:&str,mut set:impl FnMut(T,&str,&str)->Option<T
 fn candidate(level:&dyn LevelHost,state:BlockState,at:Pos,expected:&str)->Option<BlockState>{
     let mut state=orient(state,expected,|s,k,v|level.state_with_property(s,k,v))?;
     match Rule::read(expected) {
+        Rule::Chest(facing)=>{
+            // The Part runs before vanilla selects a partner. Never manufacture
+            // either half, nor force a single where a connection is possible.
+            if level.state_property(state,"type")? != "single" || !single_clear(at,facing,|pos|{
+                if !level.is_loaded(pos){return None;}
+                level.state_string(level.block_state(pos)?)
+            }) {return None;}
+        }
         Rule::Trapdoor(..) if level.try_has_neighbor_signal(at)?=>{
             state=level.state_with_property(state,"powered","true")?;
             state=level.state_with_property(state,"open","true")?;
@@ -203,6 +211,26 @@ fn candidate(level:&dyn LevelHost,state:BlockState,at:Pos,expected:&str)->Option
     Some(state)
 }
 
+// The clockwise neighbour would be the right half; the counter-clockwise
+// neighbour would be the left. A half pointing away already has its partner.
+// A chest cannot be the clicked support (block entity), including on sneak.
+pub(crate) fn single_clear(at:Pos,facing:u8,mut read:impl FnMut(Pos)->Option<String>)->bool {
+    let clockwise=match facing {2=>5,3=>4,4=>2,5=>3,_=>return false};
+    for (side,away) in [(clockwise,"left"),(clockwise^1,"right")] {
+        let mut pos=at;
+        for (x,delta) in pos.iter_mut().zip(FACES[side]) {
+            let Some(next)=x.checked_add(delta) else{return false};
+            *x=next;
+        }
+        let Some(name)=read(pos) else{return false};
+        if name.split('[').next()!=Some("minecraft:chest"){continue;}
+        let Some(dir)=prop(&name,"facing") else{return false};
+        if dir==crate::orientation::NAMES[facing as usize]
+            && prop(&name,"type")!=Some(away) {return false;}
+    }
+    true
+}
+
 fn corner(d:u8,mut neighbor:impl FnMut(u8)->Option<Option<u8>>)->Option<&'static str>{
     let left=match d {2=>4,3=>5,4=>3,5=>2,_=>return None};
     for (side,outer) in [(d,true),(d^1,false)] {
@@ -219,6 +247,36 @@ fn corner(d:u8,mut neighbor:impl FnMut(u8)->Option<Option<u8>>)->Option<&'static
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn special_blocks_facing_and_live_connections() {
+        let [chest,lectern]=crate::special::universal();
+        for name in [&chest,&lectern] {
+            let keys=orient(Vec::new(),name,|mut out,k,v|{
+                out.push(format!("{k}={v}"));
+                Some(out)
+            }).unwrap();
+            assert_eq!(keys,["facing=south"]);
+        }
+        for (dir,right) in [("south",4),("north",5),("east",3),("west",2)] {
+            let name=chest.replace("south",dir);
+            let Rule::Chest(facing)=Rule::read(&name) else{panic!("single")};
+            assert!(!single_clear([0;3],facing,|_|None));
+            for side in [right,right^1] {
+                let clear=|other:&str|single_clear([0;3],facing,|pos|
+                    Some(if pos==FACES[side]{other.into()}else{"minecraft:air".into()}));
+                assert!(!clear(&name));
+                assert!(clear(&name.replace("chest","trapped_chest")));
+                assert!(clear(&name.replace(dir,if dir=="north"{"south"}else{"north"})));
+                for half in ["left","right"] {
+                    let double=name.replace("single",half);
+                    assert_eq!(clear(&double),(side==right)==(half=="left"));
+                    assert!(!Rule::read(&double).automatic());
+                    assert_eq!(crate::survival::compare(&name,&double),crate::survival::Mark::Wrong);
+                }
+            }
+        }
+    }
 
     #[test]
     fn wire_preserves_target_but_never_accepts_an_arbitrary_destination(){

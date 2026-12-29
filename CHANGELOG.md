@@ -2,6 +2,11 @@
 
 Las betas requieren pruebas dentro de Horizon. Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## 0.9.8-beta.3.2 — Special Blocks Fix
+
+- F8 y holograma: cofre cerrado con textura del paquete y modelo de bloque del atril.
+- Smart Placement propone el frente de atriles y cofres normales individuales. Revisa los laterales antes de intercambiar y al colocar. Las conexiones se dejan al juego en permisiva. [Límites y prueba en Minecraft](docs/0.9.8-beta.3.2.md).
+
 ## 0.9.8-beta.3.1 — Smart Outline Improvements
 
 - Combinado es la vista inicial en supervivencia. Creativo conserva Holograma. Las preferencias guardadas tienen prioridad en ambos modos.

@@ -1,4 +1,10 @@
-# FinterLab · continuidad de 0.9.8-beta.3.1
+# FinterLab · continuidad de 0.9.8-beta.3.2
+
+## Special Blocks Fix · 29 de diciembre de 2026
+
+- El usuario confirma Smart Outline en beta.3.1 e informa de problemas con el cofre y el atril. Actualización autorizada desde `248f185`. El cofre estaba excluido expresamente y el atril caía en la regla manual por `facing`. En permisiva eso dejaba el clic al juego sin selección de material. No había modelos independientes registrados para ambos y F8 carecía de geometría para la entidad del cofre.
+- El atril usa el modelo del paquete; el cofre, una representación cerrada con las mismas caras en F8 y holograma. Solo se propone `facing`. Comprobar ambos laterales del cofre individual antes de intercambiar, al confirmar y en la Part del servidor. Ante posible unión inicial se conserva la elección permisiva/estricta; ante cambios posteriores, cancelar. Las lecturas laterales cuentan en el presupuesto de la guía.
+- Codespaces: cuatro pruebas específicas y `universal_plan` correctas, únicamente con el plano existente de 16 bloques. [Prueba manual pendiente](docs/0.9.8-beta.3.2.md): aspecto y orientación en el juego, conexiones, intercambio y consumo reales. Esperar autorización antes de beta.4.
 
 ## Smart Outline Improvements · 28 de diciembre de 2026
 
@@ -415,7 +421,7 @@ PY
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo check --locked --manifest-path finterlab/Cargo.toml
-cargo test --locked --manifest-path finterlab/Cargo.toml --lib -- outline::tests::independent_modes_and_reset render::tests::universal_plan_combined_tracks_verified_blocks
+cargo test --locked --manifest-path finterlab/Cargo.toml --lib special_blocks_
 cargo test --locked --manifest-path ci/plan/Cargo.toml universal_plan
 git diff --check
 git diff --cached --check

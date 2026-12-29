@@ -1,6 +1,6 @@
 # FinterLab · Guía de desarrollo de supervivencia e importación
 
-**28 de diciembre de 2026** · 0.9.8-beta.3.1 · Horizon `c666da0` · Rust → WASM → `.hmod` · [Estado de las betas](ROADMAP.md)
+**29 de diciembre de 2026** · 0.9.8-beta.3.2 · Horizon `c666da0` · Rust → WASM → `.hmod` · [Estado de las betas](ROADMAP.md)
 
 En un mundo local de supervivencia, el jugador construye a mano. Abre la biblioteca con **F8** y elige **Ver en mundo**. Usa **V** para mover el plano, **R** para girarlo y **Enter** para fijar la guía. Después, usa **Enter** o **Re Pág** para subir una capa y **Av Pág** para bajar. **F8 → Plano actual → Materiales** compara el trabajo pendiente con el inventario al abrir el menú.
 
@@ -15,7 +15,13 @@ Para retomar una tarea, consulta [AGENTS.md](AGENTS.md) y [el estado y las prueb
 - `Guide::scan_priority` conserva la prioridad de los usos enviados y emplea las plazas libres para la mira y el apoyo real. Mantiene las 192 consultas por ciclo. Seleccionar, intercambiar, orientar y enviar dejan intacto el contorno. El cliente observa el mundo cargado, sin correlación individual de paquetes. El cambio automático de capa reutiliza `State::layer`, incluido el cierre de operaciones pendientes, solo en una transición a completada y con capa superior.
 - El contrato de [`BlockStates::collision`](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/block/block_states.rs#L477-L489) permite obtener cajas de la paleta orientada. [`level_block_shape`](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/host/levels.rs#L631-L646) figura como función de servidor en esta revisión. Se recortan las cajas a la celda y se calculan aristas de la unión a 1/256 de bloque. Las formas sin cajas, posicionales o demasiado complejas para procesarlas de manera acotada usan el cubo. La geometría representa el objetivo del plano, incluso cuando el bloque real es distinto.
 - `Grid` conserva secciones y filtra intervalos Y sobre sus bits. `Cache` mantiene las plantillas, la visibilidad y el último lote. Las aristas coincidentes se dividen por intervalos y prevalece el resaltado, después el error. [`WorldLine`](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/client/world_draw.rs#L15-L38) admite grosor en píxeles, alfa ARGB y profundidad. El gizmo reserva líneas antes de enviar el lote. El recorte por presupuesto es visual.
-- [Prueba vigente](docs/0.9.8-beta.3.1.md): solo `ci/plan/FinterLab-Test.schem`. Los bancos y comandos de versiones anteriores quedan como referencia histórica.
+- [Prueba vigente](docs/0.9.8-beta.3.2.md): solo `ci/plan/FinterLab-Test.schem`. Los bancos y comandos de versiones anteriores quedan como referencia histórica.
+
+## Cofre y atril de beta.3.2
+
+La [escena del SDK](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-client/src/game/modding/native_scene.rs#L460-L525) envía modelos de bloque y entidades de mods. El cofre vanilla usa un [renderizador de entidades de bloque](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-client-render/src/block_entity_render.rs#L645-L651). `special.rs` prepara para F8 las caras del mismo modelo cerrado que registra el holograma. El atlas aporta `minecraft:entity/chest/normal`; si falta en F8 se usan tablas y hierro. El atril usa `minecraft:block/lectern`.
+
+El [motor de colocación](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-world/src/level/place.rs#L882-L919) consulta las Parts antes de calcular posibles uniones. Para un cofre normal `single`, `single_clear` comprueba cada lateral según `facing` en cliente y servidor. Se rechazan vecinos desconocidos, un individuo compatible o una mitad orientada hacia la celda. En permisiva el conflicto inicial devuelve el clic a Horizon; un cambio durante el intercambio o la confirmación cancela la asistencia sin repetir. Se conserva la exclusión de apoyos con entidad de bloque. Atril y cofre reciben solo `facing`; el inventario, el libro y la señal del plano no se copian.
 
 ## Colocación asistida
 

@@ -3,7 +3,7 @@
 use crate::{Language, survival::{orientation, prop}};
 
 // Direction indices match smart::FACES and Horizon's UseItemOn face ids.
-const NAMES:[&str;6]=["down","up","north","south","west","east"];
+pub(crate) const NAMES:[&str;6]=["down","up","north","south","west","east"];
 const AXES:[&str;3]=["y","z","x"];
 
 #[derive(Clone,Copy,Default,PartialEq,Eq,Debug)]
@@ -37,6 +37,7 @@ pub enum Rule {
     Plain,
     Axis(u8),
     Horizontal(u8),
+    Chest(u8), // actual facing, needed for both lateral neighbours
     Nearest(u8),
     Slab(bool),
     Stair(bool,u8),
@@ -52,7 +53,7 @@ impl Rule {
     pub fn keys(self)->&'static [&'static str] {
         match self {
             Self::Axis(_)=>&["axis"],
-            Self::Horizontal(_)|Self::Nearest(_)=>&["facing"],
+            Self::Horizontal(_)|Self::Chest(_)|Self::Nearest(_)=>&["facing"],
             Self::Slab(_)=>&["type"],
             Self::Stair(..)|Self::Trapdoor(..)=>&["half","facing"],
             _=>&[],
@@ -65,7 +66,12 @@ impl Rule {
         let horizontal=||facing().filter(|&v|v>=2);
         let top=|key|match prop(state,key) {Some("top")=>Some(true),Some("bottom")=>Some(false),_=>None};
         if let Some(id)=id.strip_prefix("minecraft:") {
-            if matches!(id,"vine"|"glow_lichen"|"sculk_vein"|"resin_clump"|"chest"|"trapped_chest") ||
+            if id=="chest" {
+                return if prop(state,"type")==Some("single") {
+                    horizontal().map_or(Manual,Chest)
+                }else{Manual};
+            }
+            if matches!(id,"vine"|"glow_lichen"|"sculk_vein"|"resin_clump"|"trapped_chest") ||
                 id.ends_with("_door") || id.ends_with("_bed") {return Manual;}
             if id.ends_with("_log") || id.ends_with("_wood") || id.ends_with("_hyphae") ||
                 matches!(id,"crimson_stem"|"warped_stem"|"stripped_crimson_stem"|"stripped_warped_stem"|
@@ -73,7 +79,7 @@ impl Rule {
                 return AXES.iter().position(|&v|Some(v)==prop(state,"axis")).map_or(Manual,|i|Axis(i as u8));
             }
             if id.ends_with("_glazed_terracotta") || matches!(id,"furnace"|"blast_furnace"|"smoker"|
-                "loom"|"stonecutter"|"carved_pumpkin"|"jack_o_lantern"|"chiseled_bookshelf") {
+                "lectern"|"loom"|"stonecutter"|"carved_pumpkin"|"jack_o_lantern"|"chiseled_bookshelf") {
                 return horizontal().map_or(Manual,|d|Horizontal(d^1));
             }
             if matches!(id,"barrel"|"dispenser"|"dropper"|"piston"|"sticky_piston"|"observer") {
@@ -86,7 +92,7 @@ impl Rule {
                 return if id.ends_with("_stairs") {Stair(t,d)}else{Trapdoor(t,d)};
             }
         }
-        // Unknown directional states, multipart blocks, rails and chests are
+        // Unknown directional states, multipart blocks and rails are
         // manual. Wall/fence/pane connections are maintained by the world.
         if properties.split(',').any(|pair|pair.split_once('=').is_some_and(|(k,_)|
             matches!(k,"axis"|"facing"|"half"|"type"|"part"|"hinge"|"rotation"|"face"|
@@ -104,6 +110,7 @@ impl Rule {
             Manual=>false,
             Axis(a)=>face/2==a,
             Horizontal(d)=>horizontal(d),
+            Chest(d)=>horizontal(d^1),
             Nearest(d)=>previous.nearest==Some(d) && now.nearest==Some(d),
             Slab(top)=>top==(face==0),
             Stair(top,d)=>top==(face==0) && horizontal(d),
@@ -126,6 +133,7 @@ impl Rule {
                 lang.text("Eje Z: norte/sur","Z axis: north/south"),
                 lang.text("Eje X: este/oeste","X axis: east/west")][a as usize].into(),
             Horizontal(d)|Nearest(d)=>look(d),
+            Chest(d)=>look(d^1),
             Slab(t)=>half(t).into(),
             Stair(t,d)=>format!("{} · {}",look(d),half(t)),
             Trapdoor(false,d) if face>=2=>format!("{} {}",lang.text("Inferior: cara","Bottom: face"),direction(d)),
@@ -229,7 +237,7 @@ mod tests {
 
     #[test]
     fn multipart_and_unknown_states_only_offer_instructions() {
-        for id in ["oak_door[half=lower,hinge=left,facing=east]","chest[type=single,facing=north]",
+        for id in ["oak_door[half=lower,hinge=left,facing=east]","chest[type=left,facing=north]",
             "trapped_chest[facing=east,type=left]","red_bed[part=foot,facing=south]",
             "ladder[facing=north]","crafter[orientation=north_up]","oak_sign[rotation=4]"] {
             let name=format!("minecraft:{id}");

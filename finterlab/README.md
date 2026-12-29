@@ -1,19 +1,21 @@
-# FinterLab 0.9.8-beta.3.1 — Smart Outline Improvements
+# FinterLab 0.9.8-beta.3.2 — Special Blocks Fix
 
 Pulsa **F8** o escribe `/flab` para explorar tus construcciones, revisar una miniatura 3D y construir con tus propios materiales. Este experimento es independiente de FinterEdit y está preparado para Horizon Nightly `c666da0`.
 
-Con Horizon cerrado, instala solo [finterlab-0.9.8-beta.3.1.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.3.1/finterlab-0.9.8-beta.3.1.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+Con Horizon cerrado, instala solo [finterlab-0.9.8-beta.3.2.hmod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.3.2/finterlab-0.9.8-beta.3.2.hmod). Si lo descargas desde [GitHub Actions](https://github.com/Ignncc/FinterLab/actions), extrae el ZIP exterior y deja intacto el archivo `.hmod`. Usa una copia de un mundo de un jugador para probar la beta.
+
+**Cofre y atril.** F8 y el holograma muestran el cofre cerrado con tapa y cierre. La geometría es estática y usa la textura normal del paquete cuando está disponible. El atril usa el modelo de bloque de Horizon. Los cofres dobles se representan por separado. La guía no reproduce libros, contenidos ni animaciones.
 
 ## Smart Outline
 
-1. Copia [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.3.1/FinterLab-Test.schem) en `horizon-mod-data/finterlab/`. Abre **F8 → Ver en mundo** en supervivencia local. Ajusta el plano con **V** y **R**. **Enter** fija la guía; en creativo coloca bloques reales.
+1. Copia [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.3.2/FinterLab-Test.schem) en `horizon-mod-data/finterlab/`. Abre **F8 → Ver en mundo** en supervivencia local. Ajusta el plano con **V** y **R**. **Enter** fija la guía; en creativo coloca bloques reales.
 2. Pulsa **O** para alternar **Combinado**, **Holograma** y **Outline**. Sin elección guardada, supervivencia empieza en Combinado y creativo en Holograma. Se conservan los ajustes de beta.3. Puedes reasignar O en Controles → FinterLab o cambiar la vista en **F8 → Render 3D → Smart Outline**.
 3. En Combinado ves las texturas del holograma y los contornos a la vez. Con la guía fijada, azul indica pendiente o sin verificar, amarillo orientación incorrecta y rojo material o cantidad incorrectos. Al verificar el bloque correcto desaparecen tanto el holograma como el contorno. Ambos vuelven al detectar que falta, salvo si activaste «Solo errores». El HUD muestra progreso, pendientes y errores de la vista activa. **Inicio** vuelve a todas las capas. El avance opcional solo actúa al completar una capa seleccionada.
 4. En Smart Outline pulsa las muestras para cambiar de color o elige RGB libre en los ajustes de mods de Horizon. Ajusta grosor, opacidad, visión a través de bloques, filtro de errores, resaltado y avance. Restaurar valores recupera también los dos modos iniciales. Sólido/Holograma en Render 3D controla el acabado de los modelos.
 
-Puedes construir a mano o activar Smart con **J**. Apunta a un apoyo real a través de la celda. Los contornos se aproximan con cajas del estado esperado y comparten el presupuesto de líneas de Horizon. [Notas y prueba en Minecraft](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.3.1).
+Puedes construir a mano o activar Smart con **J**. Apunta a un apoyo real a través de la celda. Los contornos se aproximan con cajas del estado esperado y comparten el presupuesto de líneas de Horizon. [Notas y prueba en Minecraft](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.3.2).
 
-## 0.9.8-beta.2.1 · Orientación automática
+## Orientación automática
 
 En supervivencia local a solas, fija la guía con **Enter** y activa Smart con **J** o **F8**. Apunta a través de la celda pendiente a la cara exterior de un apoyo real contiguo. Pulsa **Usar** una vez y mantén la mira sobre ese apoyo mientras se confirma la solicitud. Smart Inventory busca el material. El servidor integrado propone la orientación del plano durante la colocación normal, incluso si miras en otra dirección. El progreso se confirma al releer el mundo.
 
@@ -21,11 +23,12 @@ En supervivencia local a solas, fija la guía con **Enter** y activa Smart con *
 | --- | --- |
 | Troncos y pilares admitidos | Eje X, Y o Z. |
 | Hornos, ahumadores, telares y cortapiedras | Frente horizontal. |
+| Atriles y cofres normales individuales | Frente horizontal. Usa un apoyo sin entidad de bloque. Si puede formarse un cofre doble o se desconoce un lateral, la conexión queda en manos del juego en permisiva. |
 | Barriles, dispensadores, soltadores, observadores y pistones retraídos | Dirección, incluida la vertical. |
 | Losas simples | Mitad inferior o superior. Usa un apoyo de otro material para evitar la combinación. |
 | Escaleras y trampillas | Dirección y mitad. Las esquinas dependen de los vecinos y la apertura inicial de las trampillas depende de la señal real. |
 
-En **F8 → Plano actual → Ajustes Smart**, **Orientación automática** y **Ayuda visual** empiezan activadas. Para puertas, cofres, camas, losas dobles, pistones extendidos, apoyos de losa idéntica y orientaciones sin regla, elige **Permisiva** (inicial: pasa el clic original al juego con el objeto en mano) o **Estricta** (bloquea ese intento en la celda asistida). En permisiva selecciona tú el material de los casos manuales. Si desactivas la orientación, todos los direccionales pasan a mano y los bloques simples conservan Smart Inventory. Los tres ajustes se guardan por separado.
+En **F8 → Plano actual → Ajustes Smart**, **Orientación automática** y **Ayuda visual** empiezan activadas. Para puertas, cofres dobles o trampa, camas, losas dobles, pistones extendidos, apoyos de losa idéntica y orientaciones sin regla, elige **Permisiva** (inicial: pasa el clic original al juego con el objeto en mano) o **Estricta** (bloquea ese intento en la celda asistida). En permisiva selecciona tú el material de los casos manuales. Si desactivas la orientación, todos los direccionales pasan a mano y los bloques simples conservan Smart Inventory. Los tres ajustes se guardan por separado.
 
 El holograma carece de colisión: sin apoyo dentro del alcance y visible desde la mira no hay colocación asistida. Cambiar de objetivo, capa o ranura durante la espera cancela el uso. El aviso «Orientando» indica que se espera al servidor. [Plano de orientación](https://github.com/Ignncc/FinterLab/releases/download/v0.9.8-beta.2.1/FinterLab-orientacion.schem) · [Límites y pruebas](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8-beta.2.1).
 
