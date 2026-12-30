@@ -45,15 +45,22 @@ for name,(props,_) in blocks.items():
     for values in itertools.product(*props.values()):
         state=dict(zip(props,values))
         pieces=[choose(options) for cond,options in rules if condition(cond,state)]
-        if name in silhouettes:
+        wall=name.endswith('_wall') and state.get('up')=='false' and all(
+            state.get(d)=='none' for d in ['north','south','east','west'])
+        crop=name=='pitcher_crop' and state.get('half')=='upper' and state.get('age') in ['0','1','2']
+        if wall or crop:
+            assert not pieces or not all(route(part) for part in pieces), (name,state)
+            summary['empty_variants']+=1
+            allfallback.add(name)
+        elif name in silhouettes:
             summary['special']+=1
         elif pieces and all(route(part) for part in pieces):
             summary['model']+=1
         else:
             summary['fallback']+=1
             allfallback.add(name)
-assert summary == {'model':34346, 'special':1307, 'fallback':67},summary
+assert summary == {'model':34346, 'special':1307, 'empty_variants':67},summary
 assert all(k.endswith('_wall') or k=='pitcher_crop' for k in allfallback)
 assert len(silhouettes)==93 and len(index)==2540
-print(summary, len(allfallback), 'types needing fallback',len(index),'registered models',sum(m.bit_count() for m in index.values()),'rotated forms')
+print(summary, len(allfallback), 'types with empty variants',len(index),'registered models',sum(m.bit_count() for m in index.values()),'rotated forms')
 print('Pack definition bytes (unminified summary)',sum(len(json.dumps(b,indent=2)) for b in defs.values()))

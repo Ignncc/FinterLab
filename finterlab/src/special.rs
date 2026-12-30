@@ -74,6 +74,17 @@ pub fn miniature(out:&mut Vec<SceneTexturedQuad>,pos:Pos,name:&str) {
         if let Some(visual)=crate::silhouette::visual(name) {
             if out.len()+6*visual.boxes.len()>SCENE_MAX_TEXTURED_QUADS {return;}
             for b in visual.boxes {mini_box(out,pos,b,visual.color);}
+        }else if let Some(id)=name.split('[').next().and_then(|s|s.strip_prefix("minecraft:")) {
+            // 26.3 has 64 disconnected, postless wall states and three
+            // immature upper crop states with no native faces. Keep ordinary
+            // walls and mature plants on the active pack's native path.
+            if id.ends_with("_wall") && prop(name,"up")==Some("false") &&
+                ["north","south","east","west"].iter().all(|k|prop(name,k)==Some("none")) {
+                mini_box(out,pos,[0.25,0.,0.25,0.75,1.,0.75],0xffa49e94);
+            }else if id=="pitcher_crop" && prop(name,"half")==Some("upper") &&
+                matches!(prop(name,"age"),Some("0"|"1"|"2")) {
+                mini_box(out,pos,[0.375,0.,0.375,0.625,0.375,0.625],0xff79a960);
+            }
         }
         return;
     }
@@ -146,4 +157,23 @@ fn special_blocks_f8_missing_entity_sprite() {
     let mut atlas=Atlas(0);
     assert!(chests.draw(&mut atlas,[0.,0.,32.,32.],&Scene::new(vec![]),SceneView::new([0.;3],0.,0.,1.)));
     assert_eq!(atlas.0,2);
+}
+
+#[test]
+fn f8_empty_variants_are_visible_but_normal_walls_and_crops_use_the_pack() {
+    let mut faces=Vec::new();
+    for water in [false,true] {
+        for (up,north,expected) in [(false,"none",6),(true,"none",0),(false,"low",0),(false,"tall",0)] {
+            let name=format!("minecraft:tuff_wall[east=none,north={north},south=none,up={up},waterlogged={water},west=none]");
+            faces.clear();
+            miniature(&mut faces,[0;3],&name);
+            assert_eq!(faces.len(),expected,"{name}");
+        }
+    }
+    for half in ["lower","upper"] {for age in 0..=4 {
+        let name=format!("minecraft:pitcher_crop[age={age},half={half}]");
+        faces.clear();
+        miniature(&mut faces,[0;3],&name);
+        assert_eq!(faces.len(),if half=="upper" && age<3 {6}else{0},"{name}");
+    }}
 }

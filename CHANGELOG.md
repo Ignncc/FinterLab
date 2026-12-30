@@ -5,6 +5,7 @@ Las versiones publicadas y sus archivos están en [GitHub Releases](https://gith
 ## [0.9.9-beta.4.1 — Vista previa e importación](docs/0.9.9-beta.4.1.md) · Candidata
 
 - Escenas contiguas en Builds y Proyecto, ordenadas según la cámara. Las miniaturas grandes indican cuándo se agrupan celdas.
+- Figuras de referencia en la miniatura para 67 estados de muros y plantas sin caras en los modelos de 26.3.
 - Desglose de datos que no se copian al importar. Se reconocen soportes de pociones vacíos y tiempos residuales de hornos inactivos.
 
 ## [0.9.9-beta.4 — Hologramas](docs/0.9.9-beta.4.md) · Candidata

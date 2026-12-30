@@ -221,6 +221,35 @@ mod tests {
     }
 
     #[test]
+    fn submit_all_chest_faces_at_all_eight_angles() {
+        use mod_api::{SceneTexturedQuad,SceneWithQuadsError};
+        struct Recorder { views:Vec<SceneView>, first:Vec<f32>, faces:usize }
+        impl DrawContext for Recorder {
+            fn draw_scene_with_quads(&mut self,_:[f32;4],scene:&Scene,view:SceneView,faces:&[SceneTexturedQuad])
+                ->Result<(),SceneWithQuadsError> {
+                assert!(scene.blocks.is_empty());
+                assert!(!faces.is_empty() && faces.len()<=SCENE_MAX_TEXTURED_QUADS);
+                self.views.push(view);
+                self.first.push(faces[0].corners[0][0]);
+                self.faces+=faces.len();
+                Ok(())
+            }
+        }
+        // Chest geometry uses textured quads only. No registry handles are needed.
+        let plan=Blueprint::new([600,1,1],vec!["minecraft:chest".into()],vec![1;600]).unwrap();
+        let sample=Thumbnail::new(&plan,&[],&[false;2]);
+        assert!(!sample.reduced);
+        for angle in 0..8 {
+            let view=SceneView::new([300.,0.5,0.5],35.+45.*angle as f32,28.,1.);
+            let mut d=Recorder{views:Vec::new(),first:Vec::new(),faces:0};
+            assert!(sample.draw(&mut d,[0.,0.,600.,200.],view));
+            assert_eq!(d.faces,600*15);
+            assert!(d.views.len()>1 && d.views.iter().all(|v|*v==view));
+            assert!(d.first.windows(2).all(|x|if angle<4 {x[0]<x[1]}else{x[0]>x[1]}));
+        }
+    }
+
+    #[test]
     fn dense_preview_keeps_an_unbroken_shell_and_preserves_the_source() {
         let plan=Blueprint::new([100,30,100],vec!["minecraft:stone".into()],vec![1;300000]).unwrap();
         let (cells,scale)=collect(&plan,&[false,true],&[6,0]);
