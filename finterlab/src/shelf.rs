@@ -431,7 +431,9 @@ impl Panel {
         self.dropdown=false;
         self.hover=None;
         if self.confirm.is_some() && !matches!(what,Cancel|Confirm|Close){return;}
-        self.notice=None;
+        if !(self.page==Page::Builds && matches!(what,View(_)|Model) && self.selected.is_some()) {
+            self.notice=None;
+        }
         self.capture=None;
         self.focus=None;
         self.targets.clear();

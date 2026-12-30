@@ -174,7 +174,7 @@ impl Ui<'_> {
         // Unlike fill and hit testing, draw_scene accepts opposite corners.
         let bounds=[model[0],model[1],model[0]+model[2],model[1]+model[3]];
         let bounds=bounds.map(|v|v*self.scale);
-        let mut view=camera(file.thumbnail.span.map(|n|n.max(1)),angle,model);
+        let mut view=camera(file.thumbnail.span,angle,model);
         view.scale*=self.scale;
         if !file.thumbnail.draw(self.d,bounds,view) {
             self.label(self.lang.text("Vista incompleta","Preview incomplete"),model,GOLD,true);
@@ -874,6 +874,11 @@ mod tests {
         fn text_width(&self,v:&str)->f32 {v.chars().count() as f32*6.}
         fn text(&mut self,_:&str,[x,y]:[f32;2],_:u32,_:bool) {assert!(x>=0. && y>=0. && y+8.<=self.0[1]);}
         fn text_scaled(&mut self,v:&str,at:[f32;2],c:u32,b:bool,_:f32){self.text(v,at,c,b);}
+        fn draw_scene_with_quads(&mut self,bounds:Rect,scene:&mod_api::Scene,v:SceneView,faces:&[mod_api::SceneTexturedQuad])
+            ->Result<(),mod_api::SceneWithQuadsError>{
+            assert!(!faces.is_empty() && faces.len()<=mod_api::SCENE_MAX_TEXTURED_QUADS);
+            self.draw_scene(bounds,scene,v).map_err(mod_api::SceneWithQuadsError::Scene)
+        }
         fn draw_scene(&mut self,[x,y,r,b]:Rect,_:&mod_api::Scene,v:SceneView)->Result<(),mod_api::SceneError>{
             self.fill([x,y,r-x,b-y],0);
             assert!(v.scale.is_finite() && v.scale>0.);
@@ -1255,11 +1260,14 @@ mod tests {
     #[test]
     fn library_editor_and_confirmation_fit_scaled_screens_and_hit_visible_buttons() {
         let mut p=Panel::default();
-        let clip=crate::blueprint::Blueprint::new([1,1,1],vec!["minecraft:stone".into()],vec![1]).unwrap();
+        let mut clip=crate::blueprint::Blueprint::new([1,1,1],vec!["minecraft:chest".into()],vec![1]).unwrap();
+        clip.ignored=1;
+        clip.notes.slots=1;
+        let thumbnail=crate::thumbnail::Thumbnail::new(&clip,&[],&[false;2]);
         let name="Mi construcción en Chile · edición de verano.litematic".to_owned();
         let clip=Arc::new(clip);
         p.current=Some(Arc::new(crate::shelf::Project{name:name.clone(),clip:clip.clone(),pose:crate::scene::Pose::new([0;3],0,false).unwrap()}));
-        p.selected=Some(Arc::new(Sample{name:name.clone(),clip,thumbnail:Default::default()}));
+        p.selected=Some(Arc::new(Sample{name:name.clone(),clip,thumbnail}));
         p.live=crate::scene::Pose::new([17,-53,-12],0,false);
         p.entries=Arc::new((0..90).map(|_|Entry{name:name.clone(),kind:Kind::Lite,bytes:135}).collect());
         let selected=p.selected.clone();
@@ -1267,6 +1275,12 @@ mod tests {
         p.selected=selected;
         for lang in [Language::Spanish,Language::English] {
           p.lang=lang;
+          p.page=Page::Builds;
+          let title=crate::shelf::report_title(&p.selected.as_ref().unwrap().clip,lang);
+          p.notice=Some((title.to_owned(),true));
+          p.queue(View(1));
+          assert_eq!(p.notice.as_ref().unwrap().0,title);
+          p.notice=None;
           for size in [[292.,204.],[320.,240.],[427.,240.],[480.,270.],[640.,360.],[960.,540.]] {
             let mut d=TestDraw(size,0);
             for (active,confirm,expected) in [(false,false,Show),(true,false,Place),(true,true,Confirm),(true,false,Navigate(1))] {

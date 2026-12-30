@@ -450,8 +450,8 @@ impl Blueprint {
         for (n,label) in [
             (self.skipped_regions,lang.text("regiones omitidas","regions skipped")),
             (self.skipped_blocks,lang.text("bloques omitidos","blocks skipped")),
-            (slots,lang.text("ranuras sin copiar","item slots skipped")),
-            (pots,lang.text("vasijas sin su diseño","pot designs skipped")),
+            (slots,if slots==1 {lang.text("ranura sin copiar","item slot skipped")}else{lang.text("ranuras sin copiar","item slots skipped")}),
+            (pots,if pots==1 {lang.text("vasija sin su diseño","pot design skipped")}else{lang.text("vasijas sin su diseño","pot designs skipped")}),
             (shelves,lang.text(if shelves==1 {"librería sin sus libros"}else{"librerías sin sus libros"},
                                if shelves==1 {"bookshelf without books"}else{"bookshelves without books"})),
             (ticks,lang.text("actualizaciones sin copiar","scheduled updates skipped")),

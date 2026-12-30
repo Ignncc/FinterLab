@@ -120,9 +120,8 @@ fn collect(clip:&Blueprint,solid:&[bool],cost:&[usize])->(Vec<Cell>,i32) {
     (cells,scale)
 }
 
-#[derive(Default)]
 pub struct Thumbnail {
-    tree:Option<Node<Batch>>,
+    tree:Node<Batch>,
     pub span:Pos,
     pub reduced:bool,
 }
@@ -150,13 +149,12 @@ impl Thumbnail {
             }
             Batch{scene:Scene::new(blocks),extras}
         });
-        Self{tree:Some(tree),span:clip.span.map(|n|1+(n-1)/scale),reduced:scale>1}
+        Self{tree,span:clip.span.map(|n|1+(n-1)/scale),reduced:scale>1}
     }
     pub fn draw(&self,d:&mut dyn DrawContext,bounds:[f32;4],view:SceneView)->bool {
-        let Some(tree)=&self.tree else{return false};
         let (s,c)=view.yaw.to_radians().sin_cos();
         let mut success=true;
-        tree.visit([s>=0.,view.pitch>=0.,c<=0.],&mut |batch|{
+        self.tree.visit([s>=0.,view.pitch>=0.,c<=0.],&mut |batch|{
             if !batch.extras.draw(d,bounds,&batch.scene,view) {
                 // Retain ordinary blocks if a sprite failed, but report missing extras.
                 let result=d.draw_scene(bounds,&batch.scene,view);
