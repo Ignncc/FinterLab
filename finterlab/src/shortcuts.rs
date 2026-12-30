@@ -35,25 +35,39 @@ pub fn register(r:&mut dyn Registrar) {
 #[derive(Clone,Debug)]
 pub struct Bindings {
     keys:[(String,u32);KEYS.len()],
-    external:[bool;KEYS.len()],
+    external:[Option<String>;KEYS.len()],
+    keypad_taken:bool,
 }
 impl Bindings {
     pub fn read(host:&dyn ClientHost)->Self {
         let keys=KEYS.map(|(action,id,default)|host.mod_key(ID,id)
             .map(|(key,mods)|(key,mods.bits)).unwrap_or_else(||(default.into(),default_mods(action))));
-        let mut bindings=Self{keys,external:[false;KEYS.len()]};
+        let mut bindings=Self{keys,external:Default::default(),keypad_taken:false};
         // Only refresh on control reactivation or when opening F8, never per tick.
         bindings.check_external(&host.all_keybinds());
         bindings
     }
     fn check_external(&mut self,registered:&[mod_api::RegisteredKeyBind]){
-        for i in 0..KEYS.len() {
-            let (key,bits)=&self.keys[i];
-            // Extras tests the physical shader key even with modifiers held.
-            self.external[i]=registered.iter().any(|b|b.owner!=ID && b.key==*key &&
-                (b.modifiers==*bits || b.owner.is_empty() && b.id=="horizon.shader_pack") &&
-                b.context.conflicts(KeyConflictContext::InGame));
+        // c666da0 reports F3 chords (e.g. dumpVersion) with zero modifiers.
+        // The Friends default is listed, but play_keys has no O handler in
+        // local play. Keep explicit rebindings and other owners authoritative.
+        let separate=|b:&mod_api::RegisteredKeyBind|b.owner.is_empty() &&
+            ((b.id.starts_with("key.debug.") && !matches!(b.id.as_str(),"key.debug.modifier"|"key.debug.overlay")) ||
+            (b.id=="key.friends" && b.key=="key.keyboard.o" && b.key==b.default_key));
+        let conflict=|key:&str,bits:u32|{
+            registered.iter().find(|b|b.owner!=ID && b.key==key && !separate(b) &&
+                (b.modifiers==bits || b.owner.is_empty() && b.id=="horizon.shader_pack") &&
+                b.context.conflicts(KeyConflictContext::InGame))
+        };
+        for (i,(key,bits)) in self.keys.iter().enumerate() {
+            self.external[i]=conflict(key,*bits).map(|b|{
+                let owner=if !b.owner_title.is_empty(){&b.owner_title}else if !b.owner.is_empty(){&b.owner}else{"Minecraft/Horizon"};
+                let action=if b.label.is_empty(){&b.id}else{&b.label};
+                format!("{owner}: {action}")
+            });
         }
+        // Num Enter is an optional alias. Yield it independently of Enter.
+        self.keypad_taken=conflict("key.keyboard.keypad.enter",self.keys[Shortcut::Place as usize].1).is_some();
     }
     pub fn label_for(&self,action:Shortcut,lang:Language)->String {
         match action {
@@ -67,7 +81,8 @@ impl Bindings {
         if bits>7 || !key.starts_with("key.keyboard.") || matches!(key,"key.keyboard.escape"|"key.keyboard.unknown") {return false;}
         let mut next=self.clone();
         next.keys[action as usize]=(key.into(),bits);
-        next.external[action as usize]=false;
+        next.external[action as usize]=None;
+        next.keypad_taken=false;
         next.resolve(key,bits)==Some(action) && (action!=Shortcut::Place || key!="key.keyboard.enter" ||
             next.resolve("key.keyboard.keypad.enter",bits)==Some(action))
     }
@@ -78,7 +93,10 @@ impl Bindings {
             let mut next=old.clone();
             next.keys[action as usize]=(key.clone(),bits);
             next.check_external(&host.all_keybinds());
-            if !old.available(action,&key,bits) || next.external[action as usize] {
+            if let Some(other)=&next.external[action as usize] {
+                return Err(format!("{} · {} {other}",next.label_for(action,l),l.text("En uso por","Used by")));
+            }
+            if !old.available(action,&key,bits) {
                 return Err(format!("{} · {}",next.label_for(action,l),l.text("Conflicto o tecla reservada","Conflict or reserved key")));
             }
             if !host.set_keybind(ID,KEYS[action as usize].1,&key,bits) {return Err(error.into());}
@@ -102,8 +120,8 @@ impl Bindings {
                 found=Some(KEYS[i].0);
             }
         }
-        found.filter(|&action|!matches!(action,Shortcut::AllLayers|Shortcut::Smart|Shortcut::Outline|Shortcut::Up|Shortcut::Down) ||
-            !self.external[action as usize])
+        found.filter(|&action|self.external[action as usize].is_none() &&
+            !(action==Shortcut::Place && key=="key.keyboard.keypad.enter" && self.keypad_taken))
     }
 
     fn label(&self,i:usize,lang:Language)->String {
@@ -121,7 +139,15 @@ impl Bindings {
                 if bits&4!=0{"Alt+"}else{""},key)
     }
     pub fn warning(&self,lang:Language)->Option<String>{
+        self.warning_for(lang,None)
+    }
+    fn warning_for(&self,lang:Language,survival:Option<bool>)->Option<String>{
         for (i,(key,bits)) in self.keys.iter().enumerate(){
+            match (survival,KEYS[i].0) {
+                (Some(true),Shortcut::Undo|Shortcut::Redo) |
+                (Some(false),Shortcut::Smart|Shortcut::Up|Shortcut::Down|Shortcut::AllLayers)=>continue,
+                _=>{}
+            }
             if i==ALL && key.starts_with("key.mouse.") {
                 return Some(lang.text("Todas las capas requiere una tecla del teclado.",
                     "All layers requires a keyboard key.").into());
@@ -134,10 +160,17 @@ impl Bindings {
                 return Some(lang.text("Smart Outline requiere una tecla del teclado.",
                     "Smart Outline needs a keyboard key.").into());
             }
-            if key.starts_with("key.keyboard.") && key!="key.keyboard.unknown" &&
-                (self.resolve(key,*bits).is_none() || self.external[i]) {
-                return Some(format!("{} {}",self.label(i,lang),lang.text("repetido · Revisa Controles → FinterLab",
-                    "conflict · Check Controls → FinterLab")));
+            if !key.starts_with("key.keyboard.") || key=="key.keyboard.unknown" {continue;}
+            if let Some(other)=&self.external[i] {
+                return Some(format!("{} {} {other}",self.label(i,lang),lang.text("en conflicto con","conflict with")));
+            }
+            if self.resolve(key,*bits).is_none() {
+                let ids=KEYS.iter().enumerate().filter_map(|(j,(action,id,_))|{
+                    let (k,m)=&self.keys[j];
+                    (*bits==*m && (k==key || *action==Shortcut::Place && k=="key.keyboard.enter"
+                        && key=="key.keyboard.keypad.enter")).then_some(*id)
+                }).collect::<Vec<_>>().join(" / ");
+                return Some(format!("{} {} · FinterLab: {ids}",self.label(i,lang),lang.text("repetido","conflict")));
             }
         }
         None
@@ -156,14 +189,14 @@ impl Bindings {
         (self.resolve(key,*bits)==Some(Shortcut::Outline)).then(||self.label(OUTLINE,lang))
     }
     fn hints(&self,lang:Language,survival:bool)->String {
-        self.warning(lang).unwrap_or_else(||{
+        self.warning_for(lang,Some(survival)).unwrap_or_else(||{
             let action=if survival {lang.text("Fijar guía","Pin guide")}else{lang.text("Colocar","Place")};
             format!("{} {}   ·   {} {}   ·   {} {action}",self.label(0,lang),lang.text("Anillos","Rings"),
                 self.label(1,lang),lang.text("Mover","Move"),self.label(2,lang))
         })
     }
     fn guide_hints(&self,lang:Language)->String {
-        self.warning(lang).unwrap_or_else(||{
+        self.warning_for(lang,Some(true)).unwrap_or_else(||{
             let mut text=String::new();
             if let Some(key)=self.all_layers_label(lang){
                 text.push_str(&format!("{key} · {}    ",lang.text("Todas","All layers")));
@@ -240,7 +273,7 @@ mod tests {
     fn keys()->Keyboard {
         let mut k=Keyboard::default();
         let keys=KEYS.map(|(op,_,key)|(key.to_string(),default_mods(op)));
-        k.configure(Bindings{keys,external:[false;KEYS.len()]},Language::Spanish,false);
+        k.configure(Bindings{keys,external:Default::default(),keypad_taken:false},Language::Spanish,false);
         k.armed=true;
         k
     }
@@ -251,6 +284,56 @@ mod tests {
         s.report.frames=10;
         s.report.copies=s.expected();
         s
+    }
+    #[test]
+    fn vanilla_debug_chords_and_friends_default_do_not_shadow_local_controls(){
+        let mut b=keys().bindings.unwrap();
+        let binding=|id:&str,key:&str|{
+            let mut v=mod_api::RegisteredKeyBind::default();
+            v.id=id.into();v.key=format!("key.keyboard.{key}");v.default_key=v.key.clone();v
+        };
+        let mut rows=[binding("key.debug.dumpVersion","v"),binding("key.friends","o"),binding("key.debug.modifier","f3")];
+        b.check_external(&rows);
+        assert_eq!(b.resolve("key.keyboard.v",0),Some(Shortcut::Move));
+        assert_eq!(b.resolve("key.keyboard.o",0),Some(Shortcut::Outline));
+        rows[1].key="key.keyboard.r".into();
+        b.check_external(&rows);
+        assert_eq!(b.resolve("key.keyboard.r",0),None);
+        assert!(b.warning(Language::Spanish).unwrap().contains("key.friends"));
+    }
+    #[test]
+    fn rings_conflict_has_a_source_and_never_rewrites_the_saved_key(){
+        let mut b=keys().bindings.unwrap();
+        let saved=b.keys.clone();
+        let mut row=mod_api::RegisteredKeyBind::default();
+        row.owner=ID.into();
+        row.id="rings".into();
+        row.key="key.keyboard.r".into();
+        row.context=KeyConflictContext::InGame;
+        b.check_external(&[row.clone(),row.clone()]);
+        assert!(b.warning(Language::Spanish).is_none());
+        row.owner="inventory".into();
+        row.context=KeyConflictContext::Gui;
+        b.check_external(&[row.clone()]);
+        assert_eq!(b.resolve(&row.key,0),Some(Shortcut::Rings));
+        row.owner.clear();
+        row.owner_title="Minecraft".into();
+        row.label="Sprint".into();
+        row.context=KeyConflictContext::Universal;
+        b.check_external(&[row.clone()]);
+        assert_eq!(b.resolve(&row.key,0),None);
+        assert_eq!(b.warning(Language::Spanish).unwrap(),"R en conflicto con Minecraft: Sprint");
+        assert_eq!(b.keys,saved);
+        row.key="key.keyboard.j".into();
+        b.check_external(&[row.clone()]);
+        assert!(!b.hints(Language::English,false).contains("Sprint"));
+        assert!(b.hints(Language::English,true).contains("Sprint"));
+        row.key="key.keyboard.keypad.enter".into();
+        b.check_external(&[row]);
+        assert!(b.resolve("key.keyboard.keypad.enter",0).is_none());
+        assert_eq!(b.resolve("key.keyboard.enter",0),Some(Shortcut::Place));
+        b.keys[1]=b.keys[0].clone();
+        assert!(b.warning(Language::Spanish).unwrap().contains("rings / move"));
     }
     #[test]
     fn classic_capture_conflicts_escape_and_shared_labels(){

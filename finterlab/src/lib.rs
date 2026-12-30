@@ -542,15 +542,16 @@ impl Hooks for FinterLab {
             self.state().keys.suspend();
             return;
         }
-        if self.state().keys.press(event.key,event.action,event.modifiers,true)==Some(shortcuts::Shortcut::Menu) {
-            self.state().keys.suspend();
-            self.desk().open=5;
-            return;
-        }
         let operation={
             let mut state=self.state();
-            if state.build.is_some(){return;}
             let Some(action)=state.keys.press(event.key,event.action,event.modifiers,true) else {return;};
+            if action==shortcuts::Shortcut::Menu {
+                state.keys.suspend();
+                drop(state);
+                self.desk().open=5;
+                return;
+            }
+            if state.build.is_some(){return;}
             if matches!(action,shortcuts::Shortcut::Up|shortcuts::Shortcut::Down) {
                 if state.guide.is_some() && let Some(step)=state.keys.page_step(event.key,event.modifiers) {
                     let _=state.layer(step);

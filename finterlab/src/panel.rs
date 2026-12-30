@@ -782,7 +782,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     u.fill([x+4.,y+h-20.,w-9.,15.],DARK);
     let (msg,tint)=if p.capture.is_some(){(tr("Pulsa la nueva combinación · Esc cancela","Press a new combination · Esc cancels"),LILAC)}else if let Some((s,err))=p.notice.as_ref().filter(|(_,err)|*err || p.prefs.notices) {(s.as_str(),if *err{GOLD}else{GREEN})}
         else if let Some(s)=p.pose_error.as_deref() {(s,RED)}
-        else if let Some(s)=p.key_warning.as_deref().filter(|_|p.prefs.notices && p.confirm.is_none() && !matches!(p.page,Page::Materials|Page::Rendering) && p.focus.is_none()) {(s,GOLD)}
+        else if let Some(s)=p.key_warning.as_deref().filter(|_|p.confirm.is_none() && matches!(p.page,Page::Controls|Page::Guide)) {(s,GOLD)}
         else{(hint.as_str(),MUTED)};
     u.label(msg,[left,y+h-20.,w-18.,15.],tint,false);
     for (r,_) in &mut u.targets {*r=r.map(|v|v*scale);}
