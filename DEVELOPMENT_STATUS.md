@@ -1,4 +1,12 @@
-# FinterLab · continuidad de 0.9.9-beta.4
+# FinterLab · continuidad de 0.9.9-beta.4.1
+
+## Vista previa e importación · 30 de diciembre de 2026
+
+- [Candidata de prueba](docs/0.9.9-beta.4.1.md) en la rama beta/0.9.9-polish con Horizon c666da0. Se mantienen la estable, main y las etiquetas. Sin publicación nueva en Releases.
+- [Actions 52862938988](https://github.com/Ignncc/FinterLab/actions/runs/52862938988) en `a0fd7ef3eeb2833f7826ca6bfad6a06cb205d577` completó build y plan-checker. Biblioteca con 282 pruebas correctas, 1 excluida por requerir el archivo externo del cubo, y universal_plan correcto. SDK y ci/check.py correctos. Artefacto 18286244044, finterlab-0.9.9-beta.4.1.hmod de 4643386 bytes con SHA-256 `3b405a598e922ce5d40f76c30aee234e219022da8a7a940fb177845e78fe5607`. Verificados ZIP, módulo WASM y archivos fuente.
+- La miniatura de Builds y Proyecto conserva coordenadas contiguas y ordena las escenas al girar. El presupuesto local incluye caras especiales. Si hace falta reducir la resolución, el visor lo indica. La prueba de interfaz usa la geometría de un cofre y conserva la comprobación de una sola escena para el plano mínimo.
+- Comprobación independiente de dos archivos privados sin subirlos al repositorio. De 885 a 3.537 posiciones y de 953 a 10.475 en los ocho ángulos. La casa grande ocupa cuatro partes e incluye 1.038 losas, 757 escaleras y 96 estantes. Su aviso original cuenta 23 ranuras especiales, 4 diseños de vasija, 1 librería, 2 soportes vacíos y 1 horno inactivo. Se eliminan las 3 falsas alertas. Las otras 28 se desglosan al pasar el cursor sobre el aviso. Los archivos recuperados de una sesión conservan solo el total.
+- tools/verify_catalog.py revisa 35.720 combinaciones de 26.3, incluidas 67 sin caras que ahora tienen una forma de referencia en F8. Pendientes la revisión visual y el rendimiento dentro de Horizon, especialmente transparencias y uniones entre escenas. No se han cambiado la colocación ni el protocolo.
 
 ## Hologramas · 30 de diciembre de 2026
 
