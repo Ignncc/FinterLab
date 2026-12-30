@@ -4,7 +4,8 @@
 
 - Usuario confirma funcionamiento global de beta.2.1 en Horizon, solicita recuadros oscuros y autoriza iniciar beta.3. Base remota comprobada: `afacb6aaf33667e2ba11f6262c4b0f2c8aae75b3`. No se informa un desglose individual de las cinco pruebas anteriores.
 - Recuadros pasivos en los grupos visibles de Controles y en las acciones contextuales de Construcción, Proyecto, Guía y capas y Smart Outline. Conservados registro de atajos, coordenadas de clic, escala, renderizado, HUD, materiales y SDK `c666da0`.
-- Pruebas dirigidas nuevas para agrupación filtrada/desplazada y páginas de contexto. Pendientes de GitHub Actions: compilación, pruebas de interfaz, `universal_plan`, SDK e integridad del paquete. No publicar hasta verificar ambos trabajos y el artefacto.
+- Candidata `3f766adc41290fe15b52752d8d6b855932b2c8e7`. [Actions 52813416427](https://github.com/Ignncc/FinterLab/actions/runs/52813416427) correcta: cuatro pruebas dirigidas de interfaz, `universal_plan` (1), compilación WASM, Horizon SDK y `ci/check.py` sin fallos. Artefacto `18266177875` descargado; ZIP con SHA-256 `f469a11dbc1cc9aaf24c0f71b8bc435aa46288946de9a83ab2693806e8bdb8c9`. El .hmod de 4.587.293 bytes coincide con el registro de Actions: SHA-256 `80698b2536e7589ac906769db3e75e8d7748d3865f58951dbc664d6756a52776`. Plano universal de 514 bytes intacto: SHA-256 `4307461637e01b9d417f2717bf2bee66262545164fb12be623fc5593cc41095d`.
+- Prerelease de GitHub pendiente: el conector disponible no crea Releases y la sesión web no está autenticada. No se ha creado etiqueta ni cambiado Latest. La prueba en Horizon sigue pendiente.
 - [Guía de pruebas](docs/0.9.9-beta.3.md). Beta.4 (compatibilidad visual de bloques) queda planificada, sin implementar; mantener `main` y `v0.9.8` Latest intactos.
 
 ## Interface Overhaul & Outline Fixes · 30 de diciembre de 2026

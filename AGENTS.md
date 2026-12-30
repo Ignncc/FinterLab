@@ -26,6 +26,10 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
   Supervivencia y Creativo, sin cambiar el registro ni las zonas de interacción.
 - Validar las pruebas dirigidas de `panel::tests`, `universal_plan`,
   compilación WASM y SDK más `ci/check.py` antes de publicar.
+- [Actions 52813416427](https://github.com/Ignncc/FinterLab/actions/runs/52813416427):
+  ambos trabajos correctos sobre `3f766ad`, 4 pruebas de interfaz, 1 del
+  plano, SDK y paquete comprobados. Se descargó el artefacto y se cotejó
+  el SHA-256; publicación en Releases pendiente de sesión autenticada.
 - [Guía de la beta](docs/0.9.9-beta.3.md). No afirmar compatibilidad universal
   de bloques ni modificar el renderizado en esta entrega.
 
