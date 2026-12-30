@@ -161,6 +161,9 @@ fn wrap(text:&str,limit:f32,mut width:impl FnMut(&str)->f32)->Vec<String>{
 pub fn draw(d:&mut dyn DrawContext,p:&Panel,targets:&[(Rect,Click)],mouse:[f32;2],now:u64)->Option<Hover> {
     if p.drag.is_some() || p.sliding.is_some() || p.capture.is_some(){return None;}
     let &(rect,action)=targets.iter().rev().find(|(r,_)|inside(*r,mouse))?;
+    if !p.prefs.notices && !(p.pose_error.is_some() && matches!(action,Click::Place|Click::Check|Click::Guide)){
+        return None;
+    }
     let since=p.hover.filter(|&(a,r,_)|a==action && rect==r).map_or(now,|h|h.2);
     if now.saturating_sub(since)>=350 {
         let [sw,sh]=d.size();
@@ -185,6 +188,36 @@ pub fn draw(d:&mut dyn DrawContext,p:&Panel,targets:&[(Rect,Click)],mouse:[f32;2
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dwell_resets_on_exit_and_respects_notices_except_for_errors(){
+        #[derive(Default)]
+        struct Draw(Vec<String>);
+        impl DrawContext for Draw {
+            fn size(&self)->[f32;2]{[320.,240.]}
+            fn text_width(&self,s:&str)->f32{s.chars().count() as f32*6.}
+            fn fill(&mut self,_:Rect,_:u32){}
+            fn fill_gradient(&mut self,_:Rect,_:u32,_:u32){}
+            fn text(&mut self,s:&str,_:[f32;2],_:u32,_:bool){self.0.push(s.into());}
+        }
+        let mut d=Draw::default();
+        let mut p=Panel::default();
+        let targets=[([0.,0.,90.,20.],Click::Place)];
+        let mouse=[4.,8.];
+        p.hover=draw(&mut d,&p,&targets,mouse,100);
+        p.hover=draw(&mut d,&p,&targets,mouse,449);
+        assert!(d.0.is_empty());
+        p.hover=draw(&mut d,&p,&targets,mouse,450);
+        assert!(!d.0.is_empty());
+        p.hover=draw(&mut d,&p,&targets,[96.,100.],451);
+        assert!(p.hover.is_none());
+        p.prefs.notices=false;
+        assert!(draw(&mut d,&p,&targets,mouse,500).is_none());
+        p.pose_error=Some("minecraft:spruce_trapdoor".into());
+        p.hover=draw(&mut d,&p,&targets,mouse,600);
+        d.0.clear();
+        draw(&mut d,&p,&targets,mouse,950);
+        assert_eq!(d.0.concat(),"minecraft:spruce_trapdoor");
+    }
     #[test]
     fn prefers_space_outside_controls_even_at_corners(){
         for x in [0.,100.,220.] {for y in [0.,80.,180.] {

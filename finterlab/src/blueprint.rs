@@ -103,8 +103,12 @@ impl Actor {
         (0..3).all(|i|(0.0..=span[i] as f64).contains(&self.pos[i])) &&
         self.pose.as_ref().is_none_or(|p|self.kind=="minecraft:armor_stand" && p.iter().flatten().all(|v|v.is_finite()))
     }
-    pub fn transform(&self,p:Pose)->Result<Self,Error> {
+    pub fn check_pose(p:Pose)->Result<(),Error> {
         if p.turn>=4 {return Err("Con entidades, gira solo en Y o usa el espejo.");}
+        Ok(())
+    }
+    pub fn transform(&self,p:Pose)->Result<Self,Error> {
+        Self::check_pose(p)?;
         let mut a=self.clone();
         let [mut x,y,z]=self.pos;
         let [w,_,d]=p.span.map(f64::from);

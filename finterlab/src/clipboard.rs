@@ -247,6 +247,7 @@ pub fn resolve(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Vec<Option<(BlockS
 // Registered states can be inspected and exported even if their block
 // entity type is not on the creative placement allow-list.
 pub fn resolve_preview(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Vec<BlockState>,String> {
+    if !clip.actors.is_empty(){blueprint::Actor::check_pose(p)?;}
     let facts=host.block_states();
     clip.palette.iter().map(|name|{
         let state=host.block_state_id(name).ok_or_else(||format!("Bloque ausente o incompatible · {name}"))?;
