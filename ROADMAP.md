@@ -14,7 +14,7 @@ Objetivo: construcción manual asistida en supervivencia. El servidor integrado 
 
 [Beta.3 · Interface Polish](docs/0.9.9-beta.3.md): candidata centrada en agrupación visual; mantener atajos, navegación, HUD, materiales y geometría existente. [Actions correcta](https://github.com/Ignncc/FinterLab/actions/runs/52813416427); artefacto verificado. Validación del cliente y publicación en Releases pendientes.
 
-**Beta.4 · Universal Block Rendering (planificada):** auditar el acceso del SDK a los modelos y estados reales, detectar cubos genéricos y geometría ausente (atriles, cofres, bloques conectados, puertas, trampillas, escaleras, losas, transparentes y entidades de bloque). Compartir la resolución entre holograma, Outline y vista previa cuando la API lo permita; preservar máscaras, conexiones y límites. No prometer un modelo universal hasta comprobar el SDK fijado.
+[Beta.4 · Hologramas](docs/0.9.9-beta.4.md). Candidata con catálogo de modelos de 26.3, reglas del paquete, siluetas especiales y marcas para estados desconocidos. Queda comprobar en Horizon la fidelidad de cada familia y el coste de carga.
 
 **Beta.5:** compatibilidad, estabilidad y correcciones finales. **RC.1:** regresión completa y evaluación en Horizon. **0.9.9:** publicación estable solo tras autorización.
 

@@ -11,8 +11,8 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 2. En `Ignncc/FinterLab`, **`main`** es la rama predeterminada y contiene
    la estable `v0.9.8`. Conservar `beta/0.9.8-smart-building` como histórica.
    **`beta/0.9.9-polish`** parte de `main` para Interface & Experience.
-   La autorización de Interface & Experience cubre la beta.3 (Interface Polish).
-   Esperar los resultados y nueva autorización antes de beta.4. No mover etiquetas ni
+   El usuario pidió implementar la cobertura de hologramas de beta.4.
+   Ver la [guía y límites](docs/0.9.9-beta.4.md). No mover etiquetas ni
    integrar betas en `main` por rutina.
 3. Leer [estado y pasos reproducibles](DEVELOPMENT_STATUS.md), luego
    [renderizado](docs/rendering.md) o [guías e importación](wiki.md) según

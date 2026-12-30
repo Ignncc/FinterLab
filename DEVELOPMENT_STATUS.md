@@ -1,4 +1,12 @@
-# FinterLab · continuidad de 0.9.9-beta.3
+# FinterLab · continuidad de 0.9.9-beta.4
+
+## Hologramas · 30 de diciembre de 2026
+
+- El usuario solicitó la implementación directa de la cobertura de bloques en la rama de beta, incluidos estantes de madera, escaleras y losas. Se conserva el SDK c666da0. [Guía de prueba y límites](docs/0.9.9-beta.4.md).
+- [Actions 52829637855](https://github.com/Ignncc/FinterLab/actions/runs/52829637855) para `40ebe6ef6547af5563fdda1a63ee4f5bc2420d97` completó build y plan-checker. Biblioteca con 274 pruebas correctas y 1 ignoradas, universal_plan correcto. WASM, SDK y ci/check.py correctos. El archivo oficial finterlab-0.9.9-beta.4.hmod de 4627453 bytes tiene SHA-256 `1864ae2459ae17f00f7fb454d69b655cefd171f7e779474b61f5f5ff2fb063e1`. Se verificaron ambos ZIP, el módulo y la coincidencia de los archivos Rust con GitHub.
+- El índice generado usa 2.540 rutas de modelos con caras y 2.516 formas giradas con bloqueo UV. La auditoría estática de 26.3 identifica 34.346 estados con modelo, 1.307 con representación especial y 67 que requieren reserva geométrica. No traduce ordinales locales a IDs globales.
+- Para regenerar el índice de registro, ejecutar `python3 tools/gen_catalog.py /ruta/a/26.3-summary` desde la raíz. Para revisar las combinaciones de propiedades, ejecutar `python3 tools/verify_catalog.py /ruta/a/26.3-summary` sobre los mismos metadatos de misode/mcmeta. No empaquetar los archivos del juego.
+- Pendientes de validación dentro del cliente la apariencia, los tiempos de carga y el rendimiento al recargar recursos. No se cambió main, Latest ni las etiquetas. La beta se distribuye como candidata para pruebas.
 
 ## Interface Polish · 30 de diciembre de 2026
 
