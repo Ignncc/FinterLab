@@ -1,7 +1,7 @@
 //! In-game library. Only input on our own screen queues work. File reads,
 //! state resolution and world requests run on the next client tick.
 use std::sync::Arc;
-use mod_api::{ClientHost,ClientFolder,ConfigPath,ConfigEntryKind,ConfigFileError,Host,SceneBlock};
+use mod_api::{ClientHost,ClientFolder,ConfigPath,ConfigEntryKind,ConfigFileError,Host,HostBlockStates};
 use crate::{FinterLab,blueprint::Blueprint,clipboard,scene::{Action,Mode,Operation,Pose,Tool}};
 pub const ID:&str="finterlab";
 pub const ROOT:&str="horizon-mod-data/finterlab/";
@@ -94,11 +94,16 @@ pub struct Project {
     pub pose:Pose,
 }
 
+pub fn report_title(clip:&Blueprint,lang:crate::lang::Language)->&'static str {
+    if clip.skipped_regions>0 || clip.skipped_blocks>0 {
+        lang.text("Plano parcial · Ver detalles","Partial plan · See details")
+    }else{lang.text("Datos sin copiar · Ver detalles","Uncopied data · See details")}
+}
+
 pub struct Sample {
     pub name:String,
     pub clip:Arc<Blueprint>,
-    pub model:mod_api::Scene,
-    pub chests:crate::special::Chests,
+    pub thumbnail:crate::thumbnail::Thumbnail,
 }
 impl Sample {
     fn new(host:&dyn Host,name:String,clip:Blueprint)->Result<Arc<Self>,String> {
@@ -107,17 +112,11 @@ impl Sample {
     fn from_clip(host:&dyn Host,name:String,clip:Arc<Blueprint>)->Result<Arc<Self>,String> {
         let p=Pose::new([0;3],0,false).unwrap();
         let palette=clipboard::resolve_preview(host,&clip,p)?;
-        let mut chests=crate::special::Chests::default();
-        let blocks=clip.cells(p).step_by(clip.count.div_ceil(1024).max(1)).filter_map(|(pos,m)|{
-            let before=chests.faces.len();
-            crate::special::miniature(&mut chests.faces,pos,&clip.palette[m]);
-            (before==chests.faces.len()).then(||SceneBlock::new(pos,palette[m],None))
-        }).collect();
-        for &i in clip.unresolved.keys().take(1024) {
-            crate::special::mini_box(&mut chests.faces,crate::blueprint::local(clip.span,i),
-                [0.25,0.25,0.25,0.75,0.75,0.75],0xffff5cdd);
-        }
-        Ok(Arc::new(Self{name,clip,model:mod_api::Scene::new(blocks),chests}))
+        let facts=host.block_states();
+        let mut solid=vec![false];
+        solid.extend(palette.iter().map(|&state|facts.is_solid_render(state)==Some(true)));
+        let thumbnail=crate::thumbnail::Thumbnail::new(&clip,&palette,&solid);
+        Ok(Arc::new(Self{name,clip,thumbnail}))
     }
 }
 
@@ -805,7 +804,7 @@ impl FinterLab {
                     ui.selected=None;
                     let clip=clipboard::read_plan(host,path.as_str(),entry.kind==Kind::Lite)?;
                     Arc::make_mut(&mut ui.counts)[index]=Some((clip.count,clip.span));
-                    let note=clip.cargo_notice(ui.lang);
+                    let note=if clip.ignored>0 {report_title(&clip,ui.lang).to_owned()}else{clip.cargo_notice(ui.lang)};
                     ui.notice=(!note.is_empty()).then_some((note,clip.ignored+clip.skipped_blocks+clip.adjusted_states+clip.skipped_regions>0));
                     ui.selected=Some(Sample::new(host,entry.name.clone(),clip)?);
                     ui.angle=0;

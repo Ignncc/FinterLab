@@ -2,6 +2,11 @@
 
 Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## [0.9.9-beta.4.1 — Vista previa e importación](docs/0.9.9-beta.4.1.md) · Candidata
+
+- Escenas contiguas en Builds y Proyecto, ordenadas según la cámara. Las miniaturas grandes indican cuándo se agrupan celdas.
+- Desglose de datos que no se copian al importar. Se reconocen soportes de pociones vacíos y tiempos residuales de hornos inactivos.
+
 ## [0.9.9-beta.4 — Hologramas](docs/0.9.9-beta.4.md) · Candidata
 
 - Catálogo de modelos de 26.3, variantes y modelos compuestos por estado. Losas, escaleras y estantes usan el paquete activo.

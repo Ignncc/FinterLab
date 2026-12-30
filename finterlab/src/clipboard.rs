@@ -295,6 +295,7 @@ pub fn oriented(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Blueprint,String>
     let mut dedup=Blueprint::indexed(result.span,names,result.actors,result.omitted)?;
     dedup.cargo=result.cargo;
     dedup.ignored=result.ignored;
+    dedup.notes=result.notes;
     dedup.skipped_blocks=result.skipped_blocks;
     dedup.skipped_regions=result.skipped_regions;
     dedup.adjusted_states=result.adjusted_states;

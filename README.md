@@ -1,16 +1,16 @@
-# FinterLab 0.9.9-beta.4 — Hologramas
+# FinterLab 0.9.9-beta.4.1 — Vista previa e importación
 
 **Beta de prueba** para Minecraft Horizon Nightly `c666da0` · API 0.2 · WASM · Mundo local de un jugador.
 
-[Releases y descargas verificadas](https://github.com/Ignncc/FinterLab/releases) · [Tutorial 0.9.8 en español](https://github.com/Ignncc/FinterLab/blob/v0.9.8/docs/tutorial-es.md) · [0.9.8 English tutorial](https://github.com/Ignncc/FinterLab/blob/v0.9.8/docs/tutorial-en.md) · [Pruebas de la beta](https://github.com/Ignncc/FinterLab/blob/beta/0.9.9-polish/docs/0.9.9-beta.4.md) · [Estable 0.9.8](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8)
+[Releases y descargas verificadas](https://github.com/Ignncc/FinterLab/releases) · [Tutorial 0.9.8 en español](https://github.com/Ignncc/FinterLab/blob/v0.9.8/docs/tutorial-es.md) · [0.9.8 English tutorial](https://github.com/Ignncc/FinterLab/blob/v0.9.8/docs/tutorial-en.md) · [Pruebas de la beta](https://github.com/Ignncc/FinterLab/blob/beta/0.9.9-polish/docs/0.9.9-beta.4.1.md) · [Estable 0.9.8](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8)
 
 FinterLab proyecta un plano sobre el terreno. En **supervivencia**, construyes con tus materiales y la guía comprueba cada bloque. En **creativo**, puedes colocar la estructura completa y deshacerla en un paso.
 
-La beta.4 amplía los modelos por estado y marca con cruces rosadas los bloques desconocidos al importar. [Cambios, límites y pruebas](https://github.com/Ignncc/FinterLab/blob/beta/0.9.9-polish/docs/0.9.9-beta.4.md).
+La beta.4.1 dibuja la miniatura de F8 por partes contiguas y separa los datos de inventario y decoración de los bloques ausentes. Pasa el cursor por **Ver detalles** para revisar el desglose. [Cambios, límites y pruebas](https://github.com/Ignncc/FinterLab/blob/beta/0.9.9-polish/docs/0.9.9-beta.4.1.md).
 
 ## Instalación y primer plano
 
-1. Cierra Horizon. En `horizon-mods/` de la instancia, sustituye la versión anterior por `finterlab-0.9.9-beta.4.hmod` cuando esté disponible en Releases sin descomprimir. Conserva tus planos, ajustes y guías.
+1. Cierra Horizon. En `horizon-mods/` de la instancia, sustituye la versión anterior por `finterlab-0.9.9-beta.4.1.hmod` cuando esté disponible en Releases sin descomprimir. Conserva tus planos, ajustes y guías.
 2. Para una instalación manual, comprueba que `horizon-mods.txt`, junto a `options.txt`, contenga una única línea `mod.finterlab:true` para este mod. Conserva las entradas de los demás mods.
 3. Abre una copia de un mundo local. Pulsa **F8 → Builds → Importar...**, copia [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.9-beta.2.1/FinterLab-Test.schem) y pulsa **Actualizar**. Selecciona el archivo y pulsa **Cargar plano**.
 4. Usa **V** para mover y **R** para girar con el botón central. Suelta el botón. **Enter fija la guía en supervivencia y coloca bloques reales directamente en creativo.**
@@ -237,7 +237,7 @@ Se eliminaron los topes de 1.024 bloques, 2.048 celdas, 32 por eje y 48 estados.
 
 La copia, el envío, la comprobación, la colocación y el historial de las construcciones grandes avanzan por tandas. **Espera al mensaje de finalización antes de cerrar el mundo**. Si cierras en mitad de una operación, pueden quedar cambios sin historial. Una colocación completa consume un solo paso de deshacer. Si un bloque cambia durante la escritura, FinterLab intenta revertir lo que alcanzó a colocar.
 
-Horizon comparte 16.384 instancias por vista entre los mods. Si se agotan, el HUD puede indicar **Vista reducida** o **Vista parcial**. Se priorizan secciones cercanas y los modelos principales; algunos detalles o superficies pueden faltar. Acércate, orienta la cámara o aísla una capa. Al colocar o exportar se usa el plano entero. La miniatura de la biblioteca también puede ser una muestra.
+Horizon comparte 16.384 instancias por vista entre los mods. Si se agotan, el HUD puede indicar **Vista reducida** o **Vista parcial**. Se priorizan secciones cercanas y los modelos principales; algunos detalles o superficies pueden faltar. Acércate, orienta la cámara o aísla una capa. Al colocar o exportar se usa el plano entero. La miniatura de la biblioteca usa escenas independientes y avisa con **Vista simplificada** si necesita agrupar bloques cercanos.
 
 ## Entidades experimentales
 

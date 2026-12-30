@@ -15,6 +15,7 @@ mod silhouette;
 mod special;
 mod sections;
 mod shelf;
+mod thumbnail;
 mod shortcuts;
 mod panel;
 mod interface;

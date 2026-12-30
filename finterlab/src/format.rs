@@ -1,7 +1,7 @@
 //! Bounded Java edition NBT. Import only the portable subset of entity data.
 use std::{collections::{BTreeMap,HashMap,HashSet},io::{Read,Write}};
 use flate2::{bufread::GzDecoder,write::GzEncoder,Compression};
-use crate::blueprint::{Actor,Decoration,Blueprint,Cargo,Stack,SignSide,DYES,slots,volume,NAME,PARTS,FLAGS};
+use crate::blueprint::{Actor,Decoration,Blueprint,ImportNotes,Cargo,Stack,SignSide,DYES,slots,volume,NAME,PARTS,FLAGS};
 
 pub const FILE_MAX:usize=16*1024*1024;
 const DECODED:usize=64*1024*1024;
@@ -139,12 +139,18 @@ fn plain_name(tag:&Tag)->Option<String> {
     (!name.is_empty() && crate::blueprint::literal(&name)).then_some(name)
 }
 
+#[cfg(test)]
 fn inventory(tile:&Fields,state:&str)->Result<(Option<Cargo>,usize)> {
+    inventory_details(tile,state,&mut ImportNotes::default())
+}
+
+fn inventory_details(tile:&Fields,state:&str,notes:&mut ImportNotes)->Result<(Option<Cargo>,usize)> {
     let mut items=BTreeMap::new();
     let mut ignored=0usize;
     let mut loot=None;
     let mut seed=None;
     let mut special=false;
+    let mut pattern=false;
     let block=state.split('[').next().unwrap_or("");
     let mut signal=None;
     let mut disabled=None;
@@ -152,6 +158,12 @@ fn inventory(tile:&Fields,state:&str)->Result<(Option<Cargo>,usize)> {
     let mut waxed=false;
     let mut name=None;
     let nested=tile.get("Data").map(Tag::map).transpose()?;
+    // Modern furnaces keep the previous fuel's total duration even when
+    // idle. A nonzero remaining time or cooking progress still matters.
+    let idle_furnace=|m:&Fields|matches!(block,"minecraft:furnace"|"minecraft:blast_furnace"|"minecraft:smoker")
+        && matches!(m.get("lit_time_remaining"),Some(Tag::Num(0)))
+        && matches!(m.get("cooking_time_spent"),Some(Tag::Num(0)))
+        && matches!(m.get("Items").or_else(||m.get("items")),Some(Tag::List(v)) if v.is_empty());
     let fields=tile.iter().filter(|(k,_)|!matches!(k.as_str(),"id"|"Id"|"x"|"y"|"z"|"Pos"|"Data"));
     for (k,v) in fields.chain(nested.into_iter().flatten()) {
         match (k.as_str(),v) {
@@ -159,6 +171,9 @@ fn inventory(tile:&Fields,state:&str)->Result<(Option<Cargo>,usize)> {
                 name=plain_name(tag);
                 if name.is_none() && tag.text()!=Ok("") {special=true;}
             }
+            ("BrewTime"|"Fuel"|"brew_time"|"fuel",Tag::Num(0)) if block=="minecraft:brewing_stand"=>{},
+            ("lit_total_time",Tag::Num(n)) if *n>0 && (idle_furnace(tile) || nested.is_some_and(idle_furnace))=>{},
+            ("last_interacted_slot",Tag::Num(-1)) if block=="minecraft:chiseled_bookshelf"=>{},
             ("Bees"|"bees",Tag::List(v)) if v.is_empty() &&
                 matches!(block,"minecraft:bee_nest"|"minecraft:beehive")=>{},
             ("CookingTimes"|"CookingTotalTimes",Tag::Ints(times)) if
@@ -168,11 +183,17 @@ fn inventory(tile:&Fields,state:&str)->Result<(Option<Cargo>,usize)> {
                     .is_some_and(|m|m.len()==1 && m.get("id").is_some_and(|id|id.text()==Ok("minecraft:brick"))))=>{},
             ("sherds",Tag::List(sides)) if block=="minecraft:decorated_pot" && sides.len()==4 &&
                 sides.iter().all(|v|v.text()==Ok("minecraft:brick"))=>{},
+            ("sherds",_) if block=="minecraft:decorated_pot"=>{special=true;pattern=true;}
             ("Items"|"items",Tag::List(entries))=>{
                 for t in entries {
-                    let Some(s)=stack(t,slots(state)) else {ignored+=1;continue};
-                    if let std::collections::btree_map::Entry::Vacant(e)=items.entry(s.slot){e.insert(s);}
-                    else {ignored+=1;}
+                    if let Some(s)=stack(t,slots(state)) {
+                        if let std::collections::btree_map::Entry::Vacant(e)=items.entry(s.slot) {
+                            e.insert(s);
+                            continue;
+                        }
+                    }
+                    ignored+=1;
+                    notes.slots+=1;
                 }
             }
             ("LootTable"|"loot_table",Tag::Text(id)) if loot.is_none()=>loot=Some(id.clone()),
@@ -199,6 +220,7 @@ fn inventory(tile:&Fields,state:&str)->Result<(Option<Cargo>,usize)> {
         None=>contents,
     };
     ignored+=usize::from(special);
+    notes.pots+=usize::from(pattern);
     if let Some(id)=loot {
         let cargo=Cargo::Loot(id,seed.unwrap_or(0));
         if items.is_empty() && cargo.valid(state){return Ok((named(Some(cargo)),ignored));}
@@ -240,6 +262,7 @@ fn check_tiles(m:&Fields,clip:&mut Blueprint,seen:&mut HashSet<usize>)->Result<(
             // An import is a portable snapshot, not a replay of scheduled
             // updates from a different world. Keep the blocks and report omissions.
             clip.ignored+=v.len();
+            clip.notes.ticks+=v.len();
         }
     }
     for key in ["TileEntities","BlockEntities"] {
@@ -268,11 +291,21 @@ fn read_tile(t:&Tag,clip:&mut Blueprint,seen:&mut HashSet<usize>)->Result<()> {
             // Future or modded block entities can be inspected as blocks,
             // but their opaque NBT is never kept. Creative placement still
             // validates the allow-list against the live registry.
+            if id=="minecraft:chiseled_bookshelf" && state.starts_with("minecraft:chiseled_bookshelf[")
+                && state.contains("_occupied=true") {
+                if !seen.insert(index){return Err(MISMATCH);}
+                // Keep occupied slots visible in the preview. Creative placement
+                // already resolves this to the empty state of the same block.
+                clip.ignored+=1;
+                clip.notes.shelves+=1;
+                return Ok(());
+            }
             let kind=default_kind(state).ok_or(EXTRA)?;
             let legacy_trapped=state.split('[').next()==Some("minecraft:trapped_chest") && id=="minecraft:trapped_chest";
             if kind!=id && !legacy_trapped && !(id=="Chest" && kind=="minecraft:chest") {return Err(MISMATCH);}
-            let (cargo,ignored)=inventory(tile,state)?;
-            if !seen.insert(index){return Err(MISMATCH);}
+            if seen.contains(&index){return Err(MISMATCH);}
+            let (cargo,ignored)=inventory_details(tile,state,&mut clip.notes)?;
+            seen.insert(index);
             if let Some(c)=cargo{clip.cargo.insert(index,c);}
             clip.ignored+=ignored;
             Ok(())
@@ -700,6 +733,7 @@ fn lite_resolved(m:&Fields,resolve:&mut Resolver<'_>)->Result<Blueprint> {
     let mut cargo=crate::blueprint::CargoMap::new();
     let mut actors=Vec::new();let mut ignored=0;let mut omitted=0;let mut skipped=0;
     let mut adjusted=0;
+    let mut notes=ImportNotes::default();
     let mut first_unknown=None;
     let mut unresolved=BTreeMap::new();
     let mut uuids=HashSet::new();
@@ -720,6 +754,7 @@ fn lite_resolved(m:&Fields,resolve:&mut Resolver<'_>)->Result<Blueprint> {
             let j=index(span,std::array::from_fn(|k|q[k]+base[k]));
             if data[j]==0 {unresolved.entry(j).or_insert(label);}
         }
+        notes.merge(clip.notes);
         ignored+=clip.ignored;omitted+=clip.omitted;
         for (i,&id) in clip.data.iter().enumerate(){
             if id==0{continue;}
@@ -770,7 +805,7 @@ fn lite_resolved(m:&Fields,resolve:&mut Resolver<'_>)->Result<Blueprint> {
     unresolved.retain(|&j,_|data[j]==0);
     let mut out=Blueprint::build_inner(span,palette,data,actors,omitted,!unresolved.is_empty())?;
     out.unresolved=unresolved;
-    out.cargo=cargo;out.ignored=ignored;out.skipped_blocks=skipped;
+    out.cargo=cargo;out.ignored=ignored;out.notes=notes;out.skipped_blocks=skipped;
     out.adjusted_states=adjusted;out.first_unknown=first_unknown;out.skipped_regions=skipped_regions;
     Ok(out)
 }
@@ -1302,6 +1337,60 @@ mod tests {
             assert!(clip.same_blocks(&decode(&encode(&clip,4671).unwrap(),false).unwrap()));
         }
     }
+    #[test]
+    fn idle_timers_are_defaults_only_for_their_own_blocks() {
+        let mut brewing=Fields::from([("Fuel".into(),Tag::Num(0)),("BrewTime".into(),Tag::Num(0))]);
+        assert_eq!(inventory(&brewing,"minecraft:brewing_stand").unwrap(),(None,0));
+        assert_eq!(inventory(&brewing,"minecraft:chest").unwrap(),(None,1));
+        brewing.insert("Fuel".into(),Tag::Num(1));
+        assert_eq!(inventory(&brewing,"minecraft:brewing_stand").unwrap(),(None,1));
+        let mut furnace=Fields::from([
+            ("lit_total_time".into(),Tag::Num(1600)),("lit_time_remaining".into(),Tag::Num(0)),
+            ("cooking_time_spent".into(),Tag::Num(0)),("cooking_total_time".into(),Tag::Num(200)),
+            ("Items".into(),Tag::List(vec![])),
+        ]);
+        assert_eq!(inventory(&furnace,"minecraft:furnace").unwrap(),(None,0));
+        furnace.insert("lit_time_remaining".into(),Tag::Num(1));
+        assert_eq!(inventory(&furnace,"minecraft:furnace").unwrap(),(None,1));
+    }
+
+    #[test]
+    fn house_report_separates_inventory_and_decoration_from_block_loss() {
+        let mut data=vec![1;15];
+        data.extend([2,2,2,2,3]);
+        let mut clip=Blueprint::new([20,1,1],vec!["minecraft:chest".into(),
+            "minecraft:decorated_pot".into(),"minecraft:chiseled_bookshelf[slot_1_occupied=true]".into()],data).unwrap();
+        let mut tiles=Vec::new();
+        for i in 0..20 {
+            let id=if i<15 {"minecraft:chest"}else if i<19 {"minecraft:decorated_pot"}else{"minecraft:chiseled_bookshelf"};
+            let mut t=Fields::from([("id".into(),Tag::Text(id.into())),("Pos".into(),Tag::Ints(vec![i,0,0]))]);
+            if i<15 {
+                let items=(0..if i==0 {24}else{1}).map(|slot|{
+                    let mut item=Fields::from([("Slot".into(),Tag::Num(slot)),("id".into(),Tag::Text("minecraft:shears".into()))]);
+                    if slot>0 {
+                        item.insert("components".into(),Tag::Map(Fields::from([("minecraft:damage".into(),Tag::Num(4))])));
+                    }
+                    Tag::Map(item)
+                }).collect();
+                t.insert("Items".into(),Tag::List(items));
+            }else if i<19 {
+                t.insert("sherds".into(),Tag::List((0..4).map(|_|Tag::Text("minecraft:guster_pottery_sherd".into())).collect()));
+            }
+            tiles.push(Tag::Map(t));
+        }
+        let m=Fields::from([("TileEntities".into(),Tag::List(tiles))]);
+        check_tiles(&m,&mut clip,&mut HashSet::new()).unwrap();
+        assert_eq!((clip.count,clip.skipped_blocks,clip.ignored,clip.cargo.len()),(20,0,28,15));
+        assert_eq!(clip.notes,ImportNotes{slots:23,pots:4,shelves:1,ticks:0});
+        assert!(matches!(&clip.cargo[&0],Cargo::Items(v) if v.len()==1 && v[0].slot==0));
+        assert!(clip.palette[2].contains("_occupied=true"));
+        let desc=clip.cargo_notice(crate::lang::Language::Spanish);
+        assert!(desc.contains("23 ranuras") && desc.contains("4 vasijas") && desc.contains("1 librería"));
+        assert!(!desc.contains("bloques omitidos"));
+        let rotated=clip.oriented(crate::scene::Pose::new([0;3],1,false).unwrap(),clip.palette.clone()).unwrap();
+        assert_eq!(rotated.notes,clip.notes);
+    }
+
     #[test]
     fn medieval_decorations_keep_blocks_and_omit_only_nonportable_data(){
         let mut c=Blueprint::new([5,1,1],

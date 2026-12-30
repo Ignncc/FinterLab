@@ -174,11 +174,12 @@ impl Ui<'_> {
         // Unlike fill and hit testing, draw_scene accepts opposite corners.
         let bounds=[model[0],model[1],model[0]+model[2],model[1]+model[3]];
         let bounds=bounds.map(|v|v*self.scale);
-        let mut view=camera(clip.span,angle,model);
+        let mut view=camera(file.thumbnail.span.map(|n|n.max(1)),angle,model);
         view.scale*=self.scale;
-        let drawn=file.chests.draw(self.d,bounds,&file.model,view);
-        if !drawn && self.d.draw_scene(bounds,&file.model,view).is_err() {
-            self.label(self.lang.text("Sin miniatura","No preview"),model,MUTED,true);
+        if !file.thumbnail.draw(self.d,bounds,view) {
+            self.label(self.lang.text("Vista incompleta","Preview incomplete"),model,GOLD,true);
+        }else if file.thumbnail.reduced {
+            self.label(self.lang.text("Vista simplificada","Simplified preview"),[ax,ay+ah-14.,aw,12.],PAPER,true);
         }
         self.targets.push((model,Model));
         self.button([ax+1.,ay+(ah-18.)/2.,14.,18.],"<",View(-1),TILE);
@@ -831,7 +832,20 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         else if let Some(s)=p.pose_error.as_deref() {(s,RED)}
         else if let Some(s)=p.key_warning.as_deref().filter(|_|p.confirm.is_none() && matches!(p.page,Page::Controls|Page::Guide)) {(s,GOLD)}
         else{(hint.as_str(),MUTED)};
-    u.label(msg,[left,y+h-20.,w-18.,15.],tint,false);
+    let footer=[left,y+h-20.,w-18.,15.];
+    u.label(msg,footer,tint,false);
+    // Only expand the selected plan's own message, never a later error.
+    if let Some(file)=p.selected.as_ref().filter(|f|p.page==Page::Builds && !p.dropdown &&
+        p.confirm.is_none() && inside(footer,u.mouse) && f.clip.ignored>0 &&
+        crate::shelf::report_title(&f.clip,p.lang)==msg) {
+        let lines=file.clip.cargo_lines(p.lang);
+        let height=lines.len() as f32*13.+8.;
+        let top=footer[1]-height-2.;
+        u.recess([left,top,w-18.,height],DARK);
+        for (i,line) in lines.iter().enumerate() {
+            u.label(line,[left+5.,top+4.+i as f32*13.,w-28.,13.],PAPER,false);
+        }
+    }
     if p.dropdown && p.page==Page::Builds {
         use crate::shelf::Order::*;
         u.targets.clear();
@@ -1245,7 +1259,7 @@ mod tests {
         let name="Mi construcción en Chile · edición de verano.litematic".to_owned();
         let clip=Arc::new(clip);
         p.current=Some(Arc::new(crate::shelf::Project{name:name.clone(),clip:clip.clone(),pose:crate::scene::Pose::new([0;3],0,false).unwrap()}));
-        p.selected=Some(Arc::new(Sample{name:name.clone(),clip,model:mod_api::Scene::new(vec![]),chests:Default::default()}));
+        p.selected=Some(Arc::new(Sample{name:name.clone(),clip,thumbnail:Default::default()}));
         p.live=crate::scene::Pose::new([17,-53,-12],0,false);
         p.entries=Arc::new((0..90).map(|_|Entry{name:name.clone(),kind:Kind::Lite,bytes:135}).collect());
         let selected=p.selected.clone();

@@ -260,6 +260,24 @@ fn unpack_stacks(bytes:&mut &[u8],count:u8)->Result<Vec<Stack>,Error>{
     Ok(list)
 }
 
+// Categories are advisory and local to a file import. Saved guides from
+// previous versions carry only the total, so always retain a remainder.
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+pub struct ImportNotes {
+    pub slots:usize,
+    pub pots:usize,
+    pub shelves:usize,
+    pub ticks:usize,
+}
+impl ImportNotes {
+    pub fn merge(&mut self,other:Self) {
+        self.slots+=other.slots;
+        self.pots+=other.pots;
+        self.shelves+=other.shelves;
+        self.ticks+=other.ticks;
+    }
+}
+
 #[derive(Debug,Clone,PartialEq)]
 pub struct Blueprint {
     pub span:Pos,
@@ -270,6 +288,7 @@ pub struct Blueprint {
     pub omitted:usize,
     pub cargo:CargoMap,
     pub ignored:usize,
+    pub notes:ImportNotes,
     pub skipped_blocks:usize,
     pub skipped_regions:usize,
     pub adjusted_states:usize,
@@ -306,7 +325,7 @@ impl Blueprint {
                 return Err("Estado de bloque no válido.");
             }
         }
-        Ok(Self{span,palette,data,count,actors,omitted,cargo:CargoMap::new(),ignored:0,
+        Ok(Self{span,palette,data,count,actors,omitted,cargo:CargoMap::new(),ignored:0,notes:ImportNotes::default(),
             skipped_blocks:0,skipped_regions:0,adjusted_states:0,first_unknown:None,unresolved:Default::default()})
     }
 
@@ -394,6 +413,7 @@ impl Blueprint {
             out.unresolved.insert(index(size,p),name.clone());
         }
         out.ignored=self.ignored;
+        out.notes=self.notes;
         out.skipped_blocks=self.skipped_blocks;
         out.skipped_regions=self.skipped_regions;
         out.adjusted_states=self.adjusted_states;
@@ -421,18 +441,28 @@ impl Blueprint {
         self.cargo.iter().map(|(&i,c)|(p.remap(local(self.span,i)),self.facing_cargo(i,c,p.mirrored))).collect()
     }
     pub fn cargo_notice(&self,lang:crate::lang::Language)->String {
+        self.cargo_lines(lang).join(" · ")
+    }
+    pub fn cargo_lines(&self,lang:crate::lang::Language)->Vec<String> {
         let mut parts=Vec::new();
+        let ImportNotes{slots,pots,shelves,ticks}=self.notes;
+        let rest=self.ignored.saturating_sub(slots+pots+shelves+ticks);
         for (n,label) in [
             (self.skipped_regions,lang.text("regiones omitidas","regions skipped")),
             (self.skipped_blocks,lang.text("bloques omitidos","blocks skipped")),
-            (self.ignored,lang.text("datos omitidos","data entries skipped")),
+            (slots,lang.text("ranuras sin copiar","item slots skipped")),
+            (pots,lang.text("vasijas sin su diseño","pot designs skipped")),
+            (shelves,lang.text(if shelves==1 {"librería sin sus libros"}else{"librerías sin sus libros"},
+                               if shelves==1 {"bookshelf without books"}else{"bookshelves without books"})),
+            (ticks,lang.text("actualizaciones sin copiar","scheduled updates skipped")),
+            (rest,lang.text("datos sin copiar","data entries skipped")),
             (self.adjusted_states,lang.text("estados adaptados","states adjusted")),
         ] {
             if n>0 {parts.push(format!("{n} {label}"));}
         }
         if let Some(name)=&self.first_unknown {parts.push(format!("{} {name}",lang.text("Ej.:","Example:")));}
         if !self.cargo.is_empty(){parts.push(format!("{} {}",self.cargo.len(),lang.text("bloques con datos","blocks with data")));}
-        parts.join(" · ")
+        parts
     }
     pub fn same_blocks(&self,other:&Self)->bool {
         self.cargo==other.cargo && self.span==other.span && self.actors==other.actors && self.data.len()==other.data.len() &&

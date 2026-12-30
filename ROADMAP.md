@@ -16,6 +16,8 @@ Objetivo: construcción manual asistida en supervivencia. El servidor integrado 
 
 [Beta.4 · Hologramas](docs/0.9.9-beta.4.md). Candidata con catálogo de modelos de 26.3, reglas del paquete, siluetas especiales y marcas para estados desconocidos. Queda comprobar en Horizon la fidelidad de cada familia y el coste de carga.
 
+[Beta.4.1 · Vista previa e importación](docs/0.9.9-beta.4.1.md). Escenas contiguas y avisos de datos desglosados. Pendiente la revisión visual de los ocho ángulos en el cliente.
+
 **Beta.5:** compatibilidad, estabilidad y correcciones finales. **RC.1:** regresión completa y evaluación en Horizon. **0.9.9:** publicación estable solo tras autorización.
 
 ## 0.9.8 · Smart Building
