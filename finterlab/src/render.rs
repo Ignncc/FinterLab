@@ -1838,7 +1838,7 @@ mod tests {
             if pending==1 {
                 assert_eq!(view.frame.active,[stone]);
                 assert_eq!(view.frame.batches[stone][0].color>>24,GUIDE_MISSING_ALPHA);
-                assert_eq!(lines.len(),12);
+                assert_eq!(lines.len(),9); // three camera-facing sides
                 assert!(lines.iter().all(|line|line.color==0xff4295ff));
             }
         }
@@ -1861,7 +1861,7 @@ mod tests {
             let r=frame(&mut view,&clip,Some(&g.view),cam,64);
             let (edges,_)=view.outline.stage(&clip,view.map,cam,Some(&g.view),options,None,64);
             let expected=usize::from(mark!=Mark::Done);
-            assert_eq!((r.copies,edges.len()),(expected,12*expected));
+            assert_eq!((r.copies,edges.len()),(expected,7*expected)); // two visible sides
         }
     }
 

@@ -31,6 +31,12 @@ impl Mapping {
     pub fn point(self,p:Pos)->Pos {
         std::array::from_fn(|i|self.offset[i]+self.signs[i]*p[self.axes[i]])
     }
+    pub fn world_span(self,span:Pos)->Pos {self.axes.map(|a|span[a])}
+    pub fn source(self,p:Pos)->Pos {
+        let mut result=[0;3];
+        for a in 0..3 {result[self.axes[a]]=(p[a]-self.offset[a])*self.signs[a];}
+        result
+    }
     pub fn world_mask(self,mask:u8)->u8 {
         let mut out=0;
         for (face,a) in AXIS.into_iter().enumerate() {
@@ -89,11 +95,16 @@ const PLACEMENT:u8=2;
 const ERRORS:u8=3;
 const OUTLINE:u8=4;
 impl Geometry<'_> {
-    // Same face numbering and strides as the model masks. Only a matching
-    // pending cube can bury an edge: retain seams at materials and errors.
-    pub fn outline_mask(&self,p:Pos,i:usize,layer:bool)->u8 {
+    fn shape(&self,id:u16)->Shape {
+        self.shapes.get(usize::from(id)-1).copied().unwrap_or(Shape::Full)
+    }
+    // Both paths use the same lattice, visibility marks and layer cuts.
+    // The line pass treats complete glass volumes as enclosing surfaces too.
+    #[inline(always)]
+    fn face_mask<const MODE:u8>(&self,p:Pos,i:usize,layer:bool)->u8 {
         let id=self.clip.data[i];
-        if self.shapes.get(usize::from(id)-1)==Some(&Shape::Other){return 0;}
+        let kind=self.shape(id);
+        if MODE==OUTLINE && kind==Shape::Other {return 0;}
         let [w,_,d]=self.clip.span;
         let stride=[1,w as usize*d as usize,w as usize];
         let mut mask=0;
@@ -105,11 +116,21 @@ impl Geometry<'_> {
                 if p[a]+1==self.clip.span[a] {continue;}
                 i+stride[a]
             };
-            if self.clip.data[j]==id && self.guide.is_none_or(|g|matches!(g.marks[j],Mark::Unknown|Mark::Missing)) {
-                mask|=1<<face;
-            }
+            if !self.present::<MODE>(j){continue;}
+            let neighbour=self.clip.data[j];
+            let other=self.shape(neighbour);
+            if other==Shape::Full || (MODE==OUTLINE && other==Shape::Glass) ||
+                (kind==Shape::Glass && neighbour==id) {mask|=1<<face;}
         }
         mask
+    }
+    pub fn outline_mask(&self,p:Pos,i:usize,layer:bool)->u8 {
+        self.face_mask::<OUTLINE>(p,i,layer)
+    }
+    pub fn occludes(&self,p:Pos,y:Option<i32>)->bool {
+        if y.is_some_and(|row|row!=p[1]) {return false;}
+        let i=index(self.clip.span,p);
+        self.present::<OUTLINE>(i) && self.shape(self.clip.data[i])!=Shape::Other
     }
     #[cfg(test)]
     pub fn test_mask(&self,p:Pos)->u8 {
@@ -135,22 +156,7 @@ impl Geometry<'_> {
         if !self.faces {return 0;}
         let id=self.clip.data[i];
         let kind=self.shapes[usize::from(id)-1];
-        let [w,_,d]=self.clip.span;
-        let stride=[1,w as usize*d as usize,w as usize];
-        let mut mask=0;
-        for (face,a) in AXIS.into_iter().enumerate().skip(if layer {2}else{0}) {
-            let j=if face%2==0 {
-                if p[a]==0 {continue;}
-                i-stride[a]
-            }else{
-                if p[a]+1==self.clip.span[a] {continue;}
-                i+stride[a]
-            };
-            if !self.present::<MODE>(j){continue;}
-            let neighbour=self.clip.data[j];
-            if self.shapes[usize::from(neighbour)-1]==Shape::Full ||
-                (kind==Shape::Glass && neighbour==id) {mask|=1<<face;}
-        }
+        let mask=self.face_mask::<MODE>(p,i,layer);
         // Leave untagged quads of partial models and all guide conflicts
         // available. Never hide a surface against a finished/absent neighbour.
         if kind==Shape::Other || (MODE==GUIDE && self.guide.is_some_and(|v|v.marks[i].conflict())) {return mask;}
