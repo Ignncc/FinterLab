@@ -104,13 +104,14 @@ impl Ui<'_> {
         // the native skin but draw the caption at the menu's pixel scale.
         let native=self.scale==1. && icon.is_none() && h>=15. && self.d.text_width(name)<=w-8.;
         let caption=if native {name}else{""};
-        if self.d.widget_button(r.map(|v|v*self.scale),&mod_api::Text::literal(caption),active,hover).is_err(){
+        let drawn=self.d.widget_button(r.map(|v|v*self.scale),&mod_api::Text::literal(caption),active,hover).is_ok();
+        if !drawn {
             self.sprite("gui/sprites/widget/button",r);
         }
         if color==ACTIVE || color==PURPLE {self.fill([x+1.,y+1.,2.,h-2.],if color==PURPLE {PURPLE}else{LILAC});}
         if let Some(rows)=icon {
             self.glyph((x+w/2.-2.).floor(),(y+h/2.-2.).floor(),rows,PAPER);
-        }else if !native && !name.is_empty(){
+        }else if (!native || !drawn) && !name.is_empty(){
             self.label(name,[x+3.,y,w-6.,h],if active{PAPER}else{MUTED},true);
         }
         self.targets.push((r,cmd));
@@ -376,8 +377,10 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         let r=[start+3.,top,nav-6.,step-2.];
         u.button(r,"",Tab(page),if selected{ACTIVE}else{TILE});
         let tint=if selected{LILAC}else{PAPER};
-        u.label(page.label(p.lang),[start+17.,top,nav-22.,step-2.],tint,false);
-        // Original 5x5 glyphs, one horizontal run per stroke.
+        u.label(page.label(p.lang),[start+19.,top,nav-24.,step-2.],tint,false);
+        let at=[start+6.,top+(step-14.)/2.].map(|v|v*scale);
+        if p.nav_icons[i].as_ref().is_some_and(|stack|u.d.item_stack(stack,at,12.*scale)){continue;}
+        // Keep the navigation usable if the pack cannot draw an item.
         let glyph=[ [14,10,31,17,31],[12,31,17,17,31],[4,14,31,14,4],[31,14,4,4,4],
                     [31,21,31,21,31],[31,17,31,4,14],[31,17,21,17,31],[10,31,14,31,10] ][i];
         u.glyph(start+8.,top+step/2.-3.,glyph,tint);

@@ -426,6 +426,50 @@ mod tests {
         }
     }
     #[test]
+    fn creative_tilt_preflight_then_verified_undo_redo(){
+        use crate::placement::{World,Bounds,Task,History};
+        use crate::scene::{Operation,Scene,Mode};
+        struct Simulation<'a>(std::collections::BTreeMap<Pos,&'a str>);
+        impl<'a> World<&'a str> for Simulation<'a>{
+            fn read(&self,p:Pos)->Option<&'a str>{Some(self.0.get(&p).copied().unwrap_or("minecraft:air"))}
+            fn set(&mut self,p:Pos,s:&'a str)->bool{
+                if self.air(s){self.0.remove(&p);}else{self.0.insert(p,s);}
+                true
+            }
+            fn air(&self,s:&str)->bool{s=="minecraft:air"}
+        }
+        let name="minecraft:spruce_trapdoor[facing=north,half=bottom,open=false,powered=false,waterlogged=false]";
+        let clip=Blueprint::new([2,1,1],vec!["minecraft:oak_log[axis=y]".into(),name.into()],vec![1,2]).unwrap();
+        let pose=Pose::new([11,65,-15],0,false).unwrap().with_span(clip.span);
+        let mut world=Simulation(Default::default());
+        let resolve=|p|clip.palette.iter().map(|s|tilted(s,p)).collect::<Result<Vec<_>,_>>();
+        assert!(resolve(pose.rotated(2,1)).unwrap_err().contains(name));
+        assert!(world.0.is_empty());
+        let p=pose.rotated(0,1);
+        let states=resolve(p).unwrap();
+        let mut st=crate::State{clip:Some(clip.clone().into()),scene:Some(Scene::from_pose(p)),
+            mode:Some(Mode::Rings(Some(0))),..Default::default()};
+        st.report.frames=1;
+        st.report.copies=clip.count;
+        assert!(st.shortcut(crate::shortcuts::Shortcut::Place));
+        let submitted=st.prepare(Operation::Place).unwrap().0.unwrap();
+        assert_eq!(submitted,p);
+        let bounds=Bounds{player:[[-2.;3],[-1.;3]],border:[-64.,-64.,64.,64.],height:[0,300]};
+        let mut h:History<&str,u8>=History::default();
+        for op in [Operation::Check,Operation::Place,Operation::Undo,Operation::Redo] {
+            let cells=if matches!(op,Operation::Check|Operation::Place){
+                clip.cells(submitted).map(|(pos,i)|(pos,states[i].as_str())).collect()
+            }else{vec![]};
+            let mut task=Task::new(&h,op,1,cells,vec![]).unwrap();
+            while task.step(&mut h,&mut world,bounds,4).unwrap().is_none(){}
+            if matches!(op,Operation::Check|Operation::Undo){assert!(world.0.is_empty());}
+            else {
+                assert_eq!(world.0[&[11,65,-15]],"minecraft:oak_log[axis=z]");
+                assert_eq!(world.0[&[12,65,-15]],"minecraft:spruce_trapdoor[facing=north,half=top,open=true,powered=false,waterlogged=false]");
+            }
+        }
+    }
+    #[test]
     fn tilted_parts_preserve_connections_and_reject_impossible_planes(){
         let p=Pose::new([0;3],0,false).unwrap();
         for axis in [0,2] {

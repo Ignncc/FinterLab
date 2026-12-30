@@ -204,6 +204,7 @@ pub struct Panel {
     pub layer_supplies:Option<LayerSupplies>,
     pub supplies:Arc<Vec<crate::survival::Material>>,
     pub icons:Arc<crate::supplies::Catalog>,
+    pub nav_icons:Arc<[Option<mod_api::ItemStack>;Page::NAV.len()]>,
     pub progress:Option<String>,
     pub mat_done:usize,
     pub unverified:usize,
@@ -369,6 +370,7 @@ impl Panel {
     pub fn blocked(&self,c:Click)->bool {
         use Click::*;
         if let Slider(range)=c {return self.blocked(range.adjust(0));}
+        if !self.survival && matches!(c,Outline(crate::outline::Change::Advance|crate::outline::Change::Focus)){return true;}
         if self.pose_error.is_some() && matches!(c,Place|Check|Guide){return true;}
         self.busy && !matches!(c,Tab(_)|Close|Cancel|Preference(_)|StopBuild|RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_)|Outline(_)|DragArea|DragHud)
     }
@@ -548,6 +550,13 @@ impl FinterLab {
         };
         ui.live=p;
         ui.serial=serial;
+        // A ring click may be followed by opening the menu before the next
+        // world frame. Never offer confirmation for an unvalidated tilt.
+        if let (Some(pose),Some(clip),None)=(p,&copy,&oriented)
+            && (pose.turn!=0 || pose.mirrored) && ui.pose_error.is_none()
+            && !self.state().preview.as_ref().is_some_and(|v|v.matches(pose)) {
+            ui.pose_error=clipboard::resolve_preview(host,clip,pose).err().map(|e|ui.lang.diagnostic(e));
+        }
         let identity=Pose::new([0;3],0,false).ok_or("Invalid origin")?;
         ui.current=if let Some(clip)=oriented {
             let name=if copy.is_none() {ui.lang.text("Arco de prueba","Test arch").to_owned()}else{name};
@@ -773,6 +782,10 @@ impl FinterLab {
                 return;
             }
             let mut ui=Panel{lang,..Panel::default()};
+            // Resolve once per opening, independently of the material ledger.
+            ui.nav_icons=Arc::new(["map","bookshelf","compass","bricks","chest","spyglass","lever","comparator"]
+                .map(|id|mod_api::Identifier::parse(&format!("minecraft:{id}")).ok()
+                    .and_then(|name|host.item_key(&name)).map(mod_api::ItemStack::of)));
             let fs=host.data_files();
             if let Ok(path)=ConfigPath::new("recent-v1.json") && matches!(fs.stat(&path),Ok(Some(s)) if s.len<=160_000)
                 && let Ok(bytes)=fs.read(&path) && let Ok(mut list)=serde_json::from_slice::<Vec<String>>(&bytes) {

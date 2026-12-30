@@ -618,9 +618,9 @@ pub fn prepare(host:&dyn mod_api::ClientHost,clip:&Blueprint,pose:crate::scene::
             out.styles.push(Style{primary,details,approximate:approx});
         }
         let glass=name=="minecraft:glass" || name=="minecraft:tinted_glass" || name.ends_with("_stained_glass");
-        out.shapes.push(if proxy {Shape::Other}else if glass {Shape::Glass}
-            else if state.and_then(|s|facts.is_solid_render(s))==Some(true) {Shape::Full}else{Shape::Other});
-        let shape=out.shapes[out.shapes.len()-1];
+        let shape=if proxy {Shape::Other}else if glass {Shape::Glass}
+            else if state.and_then(|s|facts.is_solid_render(s))==Some(true) {Shape::Full}else{Shape::Other};
+        out.shapes.push(shape);
         out.outline.shape(shape,if shape==Shape::Other {
             state.and_then(|s|facts.collision(s))
         }else{None});
