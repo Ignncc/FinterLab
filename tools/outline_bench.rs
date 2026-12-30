@@ -35,6 +35,7 @@ fn compare_outline(){
         let (rotated,_)=prepare(Mapping::new(pose.rotated(1,1),false),None);
         std::hint::black_box(&rotated);
         let rotate=t.elapsed().as_micros();
+        let vertices=2*lines;
         let t=Instant::now();
         for j in 1..=64 {
             camera.eye[0]+=0.02;
@@ -43,6 +44,8 @@ fn compare_outline(){
             assert_eq!(s.built,0);
         }
         let pan=t.elapsed().as_nanos()/64;
+        let inner=cache.lines.len();
+        let calls=usize::from(lines>0)+usize::from(lines>4096);
         Arc::make_mut(&mut g.view.marks)[i]=Mark::Done;
         let n=cache.tiles.len();
         let t=Instant::now();
@@ -50,6 +53,6 @@ fn compare_outline(){
         let removed=n-cache.tiles.len();
         let (_,s)=cache.stage(&c,map,camera,Some(&g.view),Options::default(),None,8192);
         assert_eq!(s.built,0);
-        println!("{name} cold_us={cold} sections={built} runs={runs} lines={lines} buffers_B={memory} rotate_us={rotate} pan_ns={pan} invalidated={removed} patch_us={}",t.elapsed().as_micros());
+        println!("{name} cold_us={cold} sections={built} runs={runs} lines={lines} buffers_B={memory} rotate_us={rotate} pan_ns={pan} invalidated={removed} patch_us={} inner={inner} endpoints={vertices} batches={calls} rebuilt={}",t.elapsed().as_micros(),s.built);
     }
 }
