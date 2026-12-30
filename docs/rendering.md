@@ -1,6 +1,43 @@
 # Renderizado de planos en FinterLab
 
-**0.9.8 estable · Horizon Nightly `c666da0`.** Los apartados indican en qué beta se incorporó cada cambio. Para configurar la vista y entender `Partial preview`, consulta el [tutorial en español](tutorial-es.md) o el [tutorial en inglés](tutorial-en.md).
+**0.9.9-beta.2 · Horizon Nightly `c666da0`.** Los apartados indican en qué beta se incorporó cada cambio. Para configurar la vista y entender `Partial preview`, consulta el [tutorial en español](tutorial-es.md) o el [tutorial en inglés](tutorial-en.md) de la estable 0.9.8.
+
+## Giros y contornos en 0.9.9-beta.2
+
+### Coordenadas y estados
+
+En beta.1 se podía girar la posición de una trampilla de abeto con los anillos y obtener «Giro vertical incompatible» incluso con una inversión X de 180°. La lista de propiedades que admitía inclinaciones descartaba `facing` y `half` antes de resolver el estado. El [SDK](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-mod-vocab/src/host/block_states.rs) ofrece rotación horizontal y espejo. Se conservan esas operaciones en Y. Para X y Z, `clipboard::tilt_properties` transforma direcciones con la misma base de ejes con signo que `Pose::remap`.
+
+- La trampilla tiene un plano cerrado (`half`) y uno abierto (lado opuesto a `facing`). Si los intercambia el giro, se invierte `open` para conservar la bisagra, salvo si está alimentada. Si ninguno queda horizontal se rechaza. Una trampilla norte, inferior, cerrada, girada X 180° pasa a sur, superior, cerrada.
+- Se transforman ejes, frentes de seis direcciones compatibles y escaleras rectas representables. Al invertir la vertical se permutan mitades de losas, puertas y escaleras, lateralidad y conexiones compatibles. Se rechazan entre otros una losa vertical, un muro bajo invertido, propiedades desconocidas y una inclinación con entidades. Las reglas de orientación asistida de un clic siguen siendo independientes.
+- `resolve_preview` valida la paleta para la vista y la guía. Al inclinar se exige que el SDK devuelva el mismo bloque con la cadena canónica propuesta. `bridge::start` repite la resolución en el servidor antes de construir `Task`. Los errores de transformación interrumpen toda la solicitud. Se mantienen las exclusiones de contenido de creativo. F8 desactiva las acciones afectadas y el HUD indica el primer error.
+
+### Superficies y coste
+
+Beta.1 unía aristas colineales pero retenía la rejilla interior completa. `Geometry::outline_mask` consulta seis vecinos, incluidos los de otras secciones, y reúne las caras cubiertas entre cubos pendientes de la misma entrada. Se conserva una arista si al menos una cara adyacente queda libre. Una capa aislada conserva las caras superior e inferior. Se preservan formas parciales, cambios de material y conflictos. Dentro de un volumen totalmente cubierto se dibuja una caja local de referencia. «A través de bloques» mantiene la rejilla completa.
+
+`Cache::patch` invalida los tramos de la sección editada y de las colindantes si la celda toca un límite. Se conserva el índice espacial al girar si coincide la geometría; se rehacen los tramos orientados. Se mantiene la profundidad `WorldDepth::Tested` normal. [Horizon](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-client-render/src/gfx/world_primitives.rs) compara profundidad sin escribirla para esas primitivas. Las superficies transparentes pueden dejar visibles líneas posteriores. No se lee la profundidad de la GPU.
+
+Medianas de cinco ejecuciones por revisión en Codespaces. Cada par corresponde a `v0.9.9-beta.1` → `7699149` (cambio de Outline). Tiempos en **µs**, capacidad parcial en **bytes**.
+
+| Bloques | Secciones | Tramos | Líneas enviables | Preparación | Giro Y | Cámara | Cambio de celda | Capacidad |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 23 | 1 | 53 → 53 | 53 → 53 | 36 → 38 | 45 → 33 | 1,446 → 1,461 | 23 → 24 | 35.040 → 22.752 |
+| 13.824 | 8 | 1.875 → 288 | 1.875 → 288 | 16.923 → 1.703 | 16.847 → 1.614 | 40,936 → 8,280 | 4.853 → 383 | 3.660.416 → 302.720 |
+| 300.000 | 98 | 16.463 → 920 | 8.192 → 920 | 374.808 → 19.084 | 377.484 → 17.982 | 197,406 → 37,651 | 13.854 → 718 | 12.175.488 → 938.816 |
+
+Para reproducir, conservar los tres archivos históricos `dist/FinterLab-{prueba-23,cubo-24,300k}.schem` y el SDK enlazado. Ejecutar `python3 tools/outline_bench.py v0.9.9-beta.1 7699149`. El script añade la prueba en copias temporales. Usa CPU nativa optimizada, plantillas cúbicas incluso para el plano mixto, cámara sin recorte y cupo simulado de 8.192. El giro mide una preparación nueva sin guía. Cada recorrido mueve la cámara 64 veces, incluida la entrada al volumen, con cero reconstrucciones de la rejilla. Cambiar la primera celda invalidó una sección en cada caso. La capacidad suma rejilla y vectores de tramos y líneas; excluye tablas, asignador, planos y motor. Los tiempos pequeños variaron en ambas direcciones. La carga compartida del entorno afecta a los tiempos. No se midieron FPS, memoria total, WASM ni GPU.
+
+### Referencia de 0.9.7-beta.2
+
+Esa versión carecía de Smart Outline. Para comparar la rejilla de modelos se ejecutó el mismo `tools/render_bench.rs` en ambas revisiones, tres veces alternadas, con secciones de 16³. Mediana de las tres medianas, de `v0.9.7-beta.2` a 0.9.9-beta.2:
+
+| Sólido | Preparación (µs) | Cámara (µs) | Instancias en ambas | Rejilla en ambas |
+| --- | ---: | ---: | ---: | ---: |
+| 24³ | 314 → 313 | 15,359 → 15,419 | 576 | 16.512 B |
+| 100 × 30 × 100 | 6.732 → 6.817 | 105,147 → 108,192 | 3.000 | 349.984 B |
+
+En la simulación de colocación de 300.000 bloques las dos revisiones procesaron 293 tandas con la rejilla preparada, cero secciones reconstruidas y 37.504 B de máscara. Actualizar y visitar pasó de 194,222 a 196,036 µs por tanda (percentil 95 de 276,946 a 320,478 µs). No se aprecia una mejora de esta ruta. Los FPS históricos comunicados para 0.9.7-beta.1 corresponden a otra versión y a una partida real.
 
 ## Colocación en creativo en beta.5.1
 

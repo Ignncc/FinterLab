@@ -1,4 +1,12 @@
-# FinterLab · continuidad de 0.9.9-beta.1
+# FinterLab · continuidad de 0.9.9-beta.2
+
+## Vanilla UI & Rendering Fixes · 30 de diciembre de 2026
+
+- Base de `beta/0.9.9-polish`: `d9c6e27`, solo documentación después de `v0.9.9-beta.1`. Autorizadas beta.2 y regresión completa. `main` en `bee823e`, Latest `v0.9.8`. Mantener la Nightly, API y permisos. Esperar resultados y autorización antes de otra versión.
+- `bb9e94e` banco de Outline; `4dfcaed` transformaciones y validación previa en `clipboard`, `bridge`, `lang`, HUD y F8; `7699149` máscaras y cachés en `sections`, `outline` y `render`; `ad8ed72` panel, preferencias y deslizadores; `2ea4e02` ayudas; `ee54f86` conflictos y lectura única de pulsaciones; `3e4ed48` iconos, validación temprana, historial simulado y control del paquete; `f8dbc5c` entidades y temporización de ayudas.
+- `shortcuts::Bindings` compara los registros de `all_keybinds()` por propietario, contexto, tecla y modificadores. En `c666da0`, `client_input_reads.rs` enumera combinaciones de depuración sin indicar la tecla F3 adicional. Se separan esas combinaciones y la O predeterminada de `key.friends`, sin acción encontrada en el juego local en `play_keys.rs`. Se respetan las reasignaciones y las teclas de otros mods. La R física del usuario requiere contrastar sus opciones. `input_key` solo procesa `Press`. Recuperación del menú con `/flab`.
+- En Codespaces, `cargo check --locked --tests` y `FINTERLAB_PLANS="$PWD/dist" cargo test --locked --manifest-path finterlab/Cargo.toml -- --include-ignored`: 261 de biblioteca. Proyecto temporal Cargo con dependencias y módulos de `ci/plan/main.rs`, sin su prueba de integración: 61 con `--skip format:: --skip resume_data::`, 65 incluyendo persistencia. Verificador completo: 94, con solapamiento. `tools/verify_plans.py` correcto. Los tres archivos históricos pasaron `check-plan schem 5023`, ocho poses y comparación de los bytes descomprimidos. El verificador usa índices de paleta y simula el mundo. Las pruebas de anillos e historial inclinado usan estados canónicos de ejemplo.
+- [Comparación de CPU, alcance y límites](docs/rendering.md). [Guía de prueba de beta.2](docs/0.9.9-beta.2.md). Quedan pendientes la evaluación visual y los eventos físicos, la persistencia real y la confirmación de transformaciones y escrituras en Horizon.
 
 ## Interface & Experience · 29 de diciembre de 2026
 

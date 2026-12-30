@@ -1,19 +1,27 @@
-# FinterLab 0.9.9-beta.1 — Interface & Experience
+# FinterLab 0.9.9-beta.2 — Vanilla UI & Rendering Fixes
 
 **Beta de prueba** para Minecraft Horizon Nightly `c666da0` · API 0.2 · WASM · Mundo local de un jugador.
 
-[Descargar el mod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.9-beta.1/finterlab-0.9.9-beta.1.hmod) · [Tutorial 0.9.8 en español](https://github.com/Ignncc/FinterLab/blob/v0.9.8/docs/tutorial-es.md) · [0.9.8 English tutorial](https://github.com/Ignncc/FinterLab/blob/v0.9.8/docs/tutorial-en.md) · [Pruebas de la beta](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.9-beta.1) · [Estable 0.9.8](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8)
+[Descargar el mod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.9-beta.2/finterlab-0.9.9-beta.2.hmod) · [Tutorial 0.9.8 en español](https://github.com/Ignncc/FinterLab/blob/v0.9.8/docs/tutorial-es.md) · [0.9.8 English tutorial](https://github.com/Ignncc/FinterLab/blob/v0.9.8/docs/tutorial-en.md) · [Pruebas de la beta](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.9-beta.2) · [Estable 0.9.8](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8)
 
 FinterLab proyecta un plano sobre el terreno. En **supervivencia**, construyes con tus materiales y la guía comprueba cada bloque. En **creativo**, puedes colocar la estructura completa y deshacerla en un paso.
 
 ## Instalación y primer plano
 
-1. Cierra Horizon. En `horizon-mods/` de la instancia, sustituye la versión anterior por `finterlab-0.9.9-beta.1.hmod` sin descomprimir. Conserva tus planos, ajustes y guías.
+1. Cierra Horizon. En `horizon-mods/` de la instancia, sustituye la versión anterior por `finterlab-0.9.9-beta.2.hmod` sin descomprimir. Conserva tus planos, ajustes y guías.
 2. Para una instalación manual, comprueba que `horizon-mods.txt`, junto a `options.txt`, contenga una única línea `mod.finterlab:true` para este mod. Conserva las entradas de los demás mods.
-3. Abre una copia de un mundo local. Pulsa **F8 → Builds → Importar...**, copia [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.9-beta.1/FinterLab-Test.schem) y pulsa **Actualizar**. Selecciona el archivo y pulsa **Cargar plano**.
+3. Abre una copia de un mundo local. Pulsa **F8 → Builds → Importar...**, copia [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.9-beta.2/FinterLab-Test.schem) y pulsa **Actualizar**. Selecciona el archivo y pulsa **Cargar plano**.
 4. Usa **V** para mover y **R** para girar con el botón central. Suelta el botón. **Enter fija la guía en supervivencia y coloca bloques reales directamente en creativo.**
 
 En supervivencia, **J** activa Smart Placement y **O** cambia la vista. En creativo, **Superponer** empieza activo: usa **F8 → Construcción → Comprobar** antes de elegir **Colocar... → Confirmar**. [Controles de creativo](#controles-de-creativo) · [Construir en supervivencia](#construir-en-supervivencia) · [Archivos](#abrir-tus-archivos) · [Comandos](#controles).
+
+## Classic Vanilla
+
+F8 abre **Proyecto**. La barra lateral da acceso a Proyecto, Builds, Guía y capas, Construcción, Materiales, HUD, Controles y Ajustes. Si aún no hay plano, **Importar...** abre la carpeta y te lleva a Builds. Las miniaturas se preparan al seleccionar un plano.
+
+En **HUD** puedes arrastrar la vista de ejemplo y ajustar las escalas del menú y del HUD por separado (60–140 %). El valor se aplica al soltar el deslizador. Si el menú no cabe, se reduce para mantener los controles a la vista. Deja el puntero unos 350 ms sobre un control para ver su ayuda en español o inglés.
+
+Si aparece un conflicto, revisa **Guía y capas** o **Controles**. El aviso identifica las acciones de FinterLab que comparten tecla o la asignación externa comunicada por Horizon. Una combinación en conflicto queda inactiva hasta que la cambies. Usa `/flab` para recuperar el menú si F8 está ocupado.
 
 ## Smart Materials
 
@@ -36,6 +44,8 @@ Con la guía fijada en supervivencia, abre **F8 → Materiales**. Cada fila mues
 2. Pulsa **O** para alternar **Combinado**, **Holograma** y **Outline**. Sin elección guardada, supervivencia empieza en Combinado y creativo en Holograma. Puedes reasignar O en Controles → FinterLab o cambiar la vista en **F8 → Guía y capas → Smart Outline**.
 3. En Combinado ves las texturas del holograma y los contornos a la vez. Con la guía fijada, azul indica pendiente o sin verificar, amarillo orientación incorrecta y rojo material o cantidad incorrectos. Al verificar el bloque correcto desaparecen tanto el holograma como el contorno. Ambos vuelven al detectar que falta, salvo si activaste el filtro «Incorrectos». El HUD muestra progreso, pendientes y errores de la vista activa. **Inicio** vuelve a todas las capas. El avance opcional solo actúa al completar una capa seleccionada.
 4. En Smart Outline pulsa las muestras para cambiar de color o elige RGB libre en los ajustes de mods de Horizon. Ajusta grosor, opacidad, visión a través de bloques, filtro de errores, resaltado y avance. Restaurar valores recupera también los dos modos iniciales. Sólido/Transparente en Renderizado controla el acabado de los modelos.
+
+El contorno normal elimina líneas enterradas entre cubos pendientes iguales. Conserva las superficies, los cambios de material y los errores. Activa la visión a través de bloques para inspeccionar también la rejilla interior. Esta opción puede consumir más líneas. Las transparencias del motor pueden dejar ver aristas del fondo.
 
 **Vista parcial o reducida / Partial preview.** Horizon comparte los recursos de dibujo entre mods. FinterLab une aristas continuas y aprovecha las caras disponibles, pero pueden faltar detalles en pantalla. Acércate o aísla una capa. El recuento global, la colocación y la exportación usan el plano importado completo. Consulta `/flab status` para distinguir las omisiones de importación de los límites de dibujo.
 
@@ -75,7 +85,7 @@ Apagar Smart cancela el uso pendiente y permite verificar un intercambio ya envi
 - `/flab status` consulta el progreso. **`/flab cancel`** interrumpe el envío o solicita revertir lo colocado. Durante la restauración se oculta el holograma. Tras un error o cancelación vuelve la vista editable. Si ya se han creado entidades, espera el resultado y usa **Ctrl+Z** al terminar.
 - Mantén la zona cargada, en creativo, a solas y con el mundo abierto hasta recibir el resultado del servidor. Un cierre forzado puede dejar cambios parciales. Si un bloque cambió durante la restauración, revisa el aviso y la zona indicada.
 
-El resumen separa colocados, omitidos y rechazados. Los estados incompatibles se excluyen por separado. La estantería cincelada conserva la orientación y se coloca vacía. Una escritura incierta puede activar la restauración. Si falta la confirmación, revisa el chat y la zona antes de volver a colocar.
+Un giro incompatible detiene la operación antes de escribir y muestra el estado afectado. Vuelve a girar o usa `/flab paste` para recuperar la copia. Las exclusiones de contenido son independientes: el resumen separa colocados, omitidos y rechazados. La estantería cincelada conserva la orientación y se coloca vacía. Una escritura incierta puede activar la restauración. Si falta la confirmación, revisa el chat y la zona antes de volver a colocar.
 
 ## Ajustes de renderizado
 
@@ -295,6 +305,6 @@ Para importar mediante esos comandos, coloca una copia del archivo con el nombre
 - Presupuestos independientes: 16 MiB de entrada, 64 MiB descomprimidos, 64 MiB de celdas y 64 MiB de transferencia creativa (incluidos estados y entidades). La paleta usa índices de 16 bits. El formato de salida Sponge admite hasta 32.767 por eje. Los archivos muy grandes pueden exceder la memoria o el tiempo de ejecución de Horizon.
 - El lector admite hasta 262.144 etiquetas NBT. Las copias y guías limitan las entidades y los bloques con datos a 262.144 registros de cada tipo. El índice de errores de la guía añade un bit por celda (hasta 4 MiB); la comparación mantiene el máximo de 192 lecturas de bloques por ciclo.
 - Se omiten los componentes complejos de los carteles. Las actualizaciones pendientes del archivo se omiten y se contabilizan, sin ejecutarlas. Los materiales ausentes del registro local siguen sin admitirse.
-- Para escaleras y otros bloques direccionales usa Y. Las inclinaciones X y Z admiten cubos simples y troncos. Si una propiedad es incompatible, vuelve a `/flab paste`.
+- Los giros Y y los reflejos horizontales usan Horizon. X y Z admiten cubos simples, ejes y estados compatibles de trampillas, escaleras y otros bloques direccionales. Una trampilla puede cambiar entre abierta y cerrada para mantener la bisagra. Una losa simple vertical, una bisagra imposible o una propiedad sin transformación segura impiden colocar o fijar la guía. Prueba otra orientación.
 - El HUD indica cuántos bloques usan una representación aproximada, por ejemplo una escalera de esquina o un cubo de color para un modelo ausente. Al colocar se usa el estado registrado en Horizon.
 - Se comprueba cada destino dentro del mundo, en zona cargada y fuera del jugador. Con Superponer desactivado un bloque diferente detiene la operación. Los que ya coinciden quedan fuera del historial. Solo edita el dueño en creativo sin otros jugadores. Hay ocho pasos de historial en la sesión. Las modificaciones manuales posteriores se respetan al deshacer.

@@ -6,7 +6,9 @@ Objetivo: construcción manual asistida en supervivencia. El servidor integrado 
 
 ## 0.9.9 · Interface & Experience
 
-[Beta.1](docs/0.9.9-beta.1.md): navegación lateral, gestión de planos, lectura de progreso, materiales, atajos y HUD. Pendientes la validación visual y las pruebas en Horizon. Esperar resultados y autorización para la siguiente entrega.
+[Beta.1](docs/0.9.9-beta.1.md): navegación lateral, gestión de planos, lectura de progreso, materiales, atajos y HUD.
+
+[Beta.2](docs/0.9.9-beta.2.md): Classic Vanilla, giros compatibles, contornos de superficie, ayudas y conflictos de teclas. Pendiente la validación en Horizon. Esperar resultados y autorización antes de avanzar.
 
 ## 0.9.8 · Smart Building
 

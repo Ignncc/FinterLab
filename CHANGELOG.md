@@ -2,6 +2,13 @@
 
 Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## [0.9.9-beta.2 — Vanilla UI & Rendering Fixes](docs/0.9.9-beta.2.md) · 30 de diciembre de 2026
+
+- Classic Vanilla: botones de Horizon, ranuras e iconos del paquete activo, ocho apartados y deslizadores. Las ayudas ES/EN se ajustan a la ventana y evitan el control señalado.
+- Los anillos y los comandos comparten la transformación de estados. Se admiten inclinaciones representables, incluida la inversión de `spruce_trapdoor`. Un estado imposible bloquea la colocación y la guía con diagnóstico.
+- Smart Outline elimina aristas interiores entre cubos pendientes iguales y actualiza las secciones afectadas. La opción de atravesar conserva la rejilla interior.
+- Controles distingue duplicados internos, teclas de depuración y conflictos externos. Se conservan las asignaciones del usuario, la API 0.2 y el único permiso `registries`.
+
 ## [0.9.9-beta.1 — Interface & Experience](docs/0.9.9-beta.1.md) · 29 de diciembre de 2026
 
 - F8 adopta Classic Dark, ocho apartados, ayuda contextual ES/EN, escalado y confirmación al retirar o sustituir una guía.
