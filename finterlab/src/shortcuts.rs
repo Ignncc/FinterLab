@@ -21,6 +21,31 @@ const KEYS:[(Shortcut,&str,&str);11]=[
 const ALL:usize=Shortcut::AllLayers as usize;
 const SMART:usize=Shortcut::Smart as usize;
 const OUTLINE:usize=Shortcut::Outline as usize;
+pub const COUNT:usize=KEYS.len();
+impl Shortcut {
+    pub fn group(self)->usize {
+        match self {
+            Self::Undo|Self::Redo=>2,
+            Self::Smart|Self::Up|Self::Down|Self::AllLayers=>1,
+            _=>0,
+        }
+    }
+    pub fn title(self,l:Language)->&'static str {
+        match self {
+            Self::Rings=>"Rings",Self::Move=>"Gizmo",Self::Place=>l.text("Fijar / colocar","Pin / place"),
+            Self::AllLayers=>l.text("Todas las capas","All layers"),Self::Up=>l.text("Subir capa","Layer up"),
+            Self::Down=>l.text("Bajar capa","Layer down"),Self::Smart=>"Smart Placement",Self::Outline=>"Smart Outline",
+            Self::Menu=>l.text("Menú","Menu"),Self::Undo=>l.text("Deshacer","Undo"),Self::Redo=>l.text("Rehacer","Redo"),
+        }
+    }
+    pub fn assignment(self,reset:bool)->(Self,String,u32){
+        if reset {(self,KEYS[self as usize].2.into(),default_mods(self))}
+        else {(self,"key.keyboard.unknown".into(),0)}
+    }
+}
+pub fn inventory()->impl Iterator<Item=(Shortcut,&'static str)> {
+    (0..3).flat_map(|group|KEYS.into_iter().filter(move |(k,_,_)|k.group()==group).map(|(k,id,_)|(k,id)))
+}
 fn default_mods(action:Shortcut)->u32 {
     if matches!(action,Shortcut::Undo|Shortcut::Redo){2}else{0}
 }
@@ -93,10 +118,12 @@ impl Bindings {
             let mut next=old.clone();
             next.keys[action as usize]=(key.clone(),bits);
             next.check_external(&host.all_keybinds());
-            if let Some(other)=&next.external[action as usize] {
+            let clear=key=="key.keyboard.unknown" && bits==0;
+            if !clear && let Some(other)=&next.external[action as usize] {
                 return Err(format!("{} · {} {other}",next.label_for(action,l),l.text("En uso por","Used by")));
             }
-            if !old.available(action,&key,bits) {
+            if !clear && !old.available(action,&key,bits) {
+                if let Some(other)=next.warning_for_action(action,l){return Err(other);}
                 return Err(format!("{} · {}",next.label_for(action,l),l.text("Conflicto o tecla reservada","Conflict or reserved key")));
             }
             if !host.set_keybind(ID,KEYS[action as usize].1,&key,bits) {return Err(error.into());}
@@ -106,6 +133,8 @@ impl Bindings {
                 let mods=default_mods(action);
                 if (old.keys[i].0!=key || old.keys[i].1!=mods) && !host.set_keybind(ID,id,key,mods) {return Err(error.into());}
             }
+            let saved=Self::read(host);
+            if KEYS.iter().enumerate().any(|(i,&(a,_,k))|saved.keys[i].0!=k || saved.keys[i].1!=default_mods(a)){return Err(error.into());}
         }
         Ok(())
     }
@@ -141,8 +170,15 @@ impl Bindings {
     pub fn warning(&self,lang:Language)->Option<String>{
         self.warning_for(lang,None)
     }
+    pub fn warning_for_action(&self,a:Shortcut,l:Language)->Option<String>{
+        self.find_warning(l,None,Some(a))
+    }
     fn warning_for(&self,lang:Language,survival:Option<bool>)->Option<String>{
+        self.find_warning(lang,survival,None)
+    }
+    fn find_warning(&self,lang:Language,survival:Option<bool>,only:Option<Shortcut>)->Option<String>{
         for (i,(key,bits)) in self.keys.iter().enumerate(){
+            if only.is_some_and(|a|a!=KEYS[i].0){continue;}
             match (survival,KEYS[i].0) {
                 (Some(true),Shortcut::Undo|Shortcut::Redo) |
                 (Some(false),Shortcut::Smart|Shortcut::Up|Shortcut::Down|Shortcut::AllLayers)=>continue,
@@ -188,34 +224,39 @@ impl Bindings {
         let (key,bits)=&self.keys[OUTLINE];
         (self.resolve(key,*bits)==Some(Shortcut::Outline)).then(||self.label(OUTLINE,lang))
     }
-    fn hints(&self,lang:Language,survival:bool)->String {
-        self.warning_for(lang,Some(survival)).unwrap_or_else(||{
-            let action=if survival {lang.text("Fijar guía","Pin guide")}else{lang.text("Colocar","Place")};
-            format!("{} {}   ·   {} {}   ·   {} {action}",self.label(0,lang),lang.text("Anillos","Rings"),
-                self.label(1,lang),lang.text("Mover","Move"),self.label(2,lang))
-        })
-    }
-    fn guide_hints(&self,lang:Language)->String {
-        self.warning_for(lang,Some(true)).unwrap_or_else(||{
-            let mut text=String::new();
-            if let Some(key)=self.all_layers_label(lang){
-                text.push_str(&format!("{key} · {}    ",lang.text("Todas","All layers")));
-            }
-            text.push_str(&format!("{}/{} · {}    {} · {}",self.label_for(Shortcut::Up,lang),self.label_for(Shortcut::Down,lang),
-                lang.text("Capas","Layers"),self.label_for(Shortcut::Menu,lang),lang.text("Materiales","Materials")));
-            if self.keys[1].0!="key.keyboard.unknown" {
-                text.push_str(&format!("    {} · {}",self.label(1,lang),lang.text("Mover","Move")));
-            }
-            text
-        })
+    fn hints(&self,l:Language,survival:bool)->Hints {self.row(l,survival,false)}
+    fn guide_hints(&self,l:Language)->Hints {self.row(l,true,true)}
+    fn row(&self,l:Language,survival:bool,pinned:bool)->Hints {
+        use Shortcut::*;
+        let mut row=Hints{warning:self.warning_for(l,Some(survival)),..Default::default()};
+        let mut add=|a:Shortcut,name|{
+            let i=a as usize;
+            let (key,bits)=&self.keys[i];
+            if self.resolve(key,*bits)==Some(a){row.items.push((self.label(i,l),name));}
+        };
+        if pinned {
+            add(Up,l.text("Subir","Up"));add(Down,l.text("Bajar","Down"));
+            add(AllLayers,l.text("Todas","All layers"));add(Smart,"Smart");
+        }else{
+            add(Place,if survival {l.text("Fijar guía","Pin guide")}else{l.text("Colocar","Place")});
+            add(Rings,"Rings");
+        }
+        add(Move,l.text("Mover","Move"));add(Outline,"Outline");add(Menu,l.text("Menú","Menu"));
+        if !survival {add(Undo,Undo.title(l));add(Redo,Redo.title(l));}
+        row
     }
 }
 
 #[derive(Default)]
+pub struct Hints {
+    pub items:Vec<(String,&'static str)>,
+    pub warning:Option<String>,
+}
+#[derive(Default)]
 pub struct Keyboard {
     pub bindings:Option<Bindings>,
-    pub hints:Option<std::sync::Arc<str>>,
-    pub guide_hints:Option<std::sync::Arc<str>>,
+    pub hints:Option<std::sync::Arc<Hints>>,
+    pub guide_hints:Option<std::sync::Arc<Hints>>,
     pub armed:bool,
 }
 impl Keyboard {
@@ -270,6 +311,51 @@ impl State {
 mod tests {
     use super::*;
     use crate::scene::{Action,Operation,Ray,Scene};
+    #[derive(Default)]
+    struct KeyStore(std::collections::BTreeMap<String,(String,u32)>);
+    impl mod_api::Host for KeyStore {}
+    mod_api::impl_host_areas!(KeyStore);
+    impl mod_api::ClientHost for KeyStore {}
+    mod_api::impl_client_host_areas!(KeyStore,except(client_input));
+    impl mod_api::prelude::ClientInputClientHost for KeyStore {
+        fn mod_key(&self,id:&str,name:&str)->Option<(String,mod_api::ClientModifiers)>{
+            assert_eq!(id,ID);
+            self.0.get(name).map(|(key,m)|(key.clone(),mod_api::ClientModifiers::new(*m)))
+        }
+        fn set_keybind(&mut self,id:&str,name:&str,key:&str,mods:u32)->bool {
+            assert_eq!(id,ID);
+            self.0.insert(name.into(),(key.into(),mods));true
+        }
+        fn all_keybinds(&self)->Vec<mod_api::RegisteredKeyBind>{vec![]}
+    }
+    #[test]
+    fn inventory_clear_search_and_reset_survive_reactivation(){
+        use crate::shelf::{Click,Panel,Page};
+        let mut host=KeyStore::default();
+        let l=Language::English;
+        let mut p=Panel::default();p.lang=l;p.page=Page::Controls;
+        let actions=p.key_list().collect::<Vec<_>>();
+        assert_eq!(actions.len(),KEYS.len());
+        assert!(actions.windows(2).all(|p|p[0].group()<=p[1].group()));
+        for (i,(a,_,_)) in KEYS.into_iter().enumerate(){
+            assert_eq!(a as usize,i);
+            assert_eq!(actions.iter().filter(|&&k|k==a).count(),1);
+            Bindings::rebind(&mut host,Some(a.assignment(false)),l).unwrap();
+        }
+        p.bindings=Some(Bindings::read(&host).into());
+        assert_eq!(p.key_list().count(),COUNT);
+        assert!(p.key_list().all(|k|p.shortcut(k)=="–"));
+        assert!(p.bindings.as_ref().unwrap().guide_hints(l).items.is_empty());
+        p.queue(Click::KeySearch);
+        for c in "MOVE".chars(){p.push(Some(c));}
+        assert_eq!(p.key_list().collect::<Vec<_>>(),[Shortcut::Move]);
+        p.queue(Click::Assign(Shortcut::Move,true));
+        Bindings::rebind(&mut host,p.binding.take(),l).unwrap();
+        assert_eq!(Bindings::read(&host).resolve("key.keyboard.v",0),Some(Shortcut::Move));
+        assert_eq!(Bindings::read(&host).resolve("key.keyboard.f8",0),None);
+        Bindings::rebind(&mut host,None,l).unwrap();
+        assert_eq!(Bindings::read(&host).keys,keys().bindings.unwrap().keys);
+    }
     fn keys()->Keyboard {
         let mut k=Keyboard::default();
         let keys=KEYS.map(|(op,_,key)|(key.to_string(),default_mods(op)));
@@ -326,8 +412,8 @@ mod tests {
         assert_eq!(b.keys,saved);
         row.key="key.keyboard.j".into();
         b.check_external(&[row.clone()]);
-        assert!(!b.hints(Language::English,false).contains("Sprint"));
-        assert!(b.hints(Language::English,true).contains("Sprint"));
+        assert!(b.hints(Language::English,false).warning.is_none());
+        assert!(b.hints(Language::English,true).warning.unwrap().contains("Sprint"));
         row.key="key.keyboard.keypad.enter".into();
         b.check_external(&[row]);
         assert!(b.resolve("key.keyboard.keypad.enter",0).is_none());
@@ -419,8 +505,8 @@ mod tests {
     #[test]
     fn reset_respects_conflicts_context_modifiers_and_rebinding(){
         let mut k=keys().bindings.unwrap();
-        assert!(k.guide_hints(Language::Spanish).contains("Inicio · Todas"));
-        assert!(k.guide_hints(Language::English).contains("Home · All layers"));
+        assert!(k.guide_hints(Language::Spanish).items.contains(&("Inicio".into(),"Todas")));
+        assert!(k.guide_hints(Language::English).items.contains(&("Home".into(),"All layers")));
         let mut other=mod_api::RegisteredKeyBind::default();
         other.key="key.keyboard.home".into();
         other.context=KeyConflictContext::Gui;
@@ -540,10 +626,10 @@ mod tests {
         assert_eq!(k.resolve("key.keyboard.enter",0),None);
         assert_eq!(k.resolve("key.keyboard.p",0),None);
         assert_eq!(k.resolve("key.keyboard.p",2),Some(Shortcut::Place));
-        assert!(k.hints(Language::Spanish,false).contains("Ctrl+P"));
+        assert!(k.hints(Language::Spanish,false).items.iter().any(|(k,_)|k=="Ctrl+P"));
         k.keys[2]=k.keys[1].clone();
         assert_eq!(k.resolve("key.keyboard.v",0),None);
-        assert!(k.hints(Language::Spanish,false).contains("V repetido"));
+        assert!(k.hints(Language::Spanish,false).warning.unwrap().contains("V repetido"));
     }
 
     #[test]
@@ -552,13 +638,13 @@ mod tests {
         let mut k=keyboard.bindings.take().unwrap();
         k.keys[1]=("key.keyboard.m".into(),2);
         keyboard.configure(k.clone(),Language::English,true);
-        assert!(keyboard.guide_hints.as_deref().unwrap().contains("Ctrl+M · Move"));
-        assert!(keyboard.hints.as_deref().unwrap().contains("Enter Pin guide"));
+        assert!(keyboard.guide_hints.as_deref().unwrap().items.contains(&("Ctrl+M".into(),"Move")));
+        assert!(keyboard.hints.as_deref().unwrap().items.contains(&("Enter".into(),"Pin guide")));
         assert_eq!(keyboard.press("key.keyboard.m",KeyAction::Press,2,true),Some(Shortcut::Move));
         keyboard.configure(k.clone(),Language::Spanish,false);
-        assert!(keyboard.hints.as_deref().unwrap().contains("Enter Colocar"));
+        assert!(keyboard.hints.as_deref().unwrap().items.contains(&("Enter".into(),"Colocar")));
         k.keys[1]=("key.keyboard.unknown".into(),0);
-        assert!(!k.guide_hints(Language::English).contains("Move"));
+        assert!(!k.guide_hints(Language::English).items.iter().any(|(_,s)|*s=="Move"));
         keyboard.suspend();
         assert!(keyboard.hints.is_none() && keyboard.guide_hints.is_none());
     }
