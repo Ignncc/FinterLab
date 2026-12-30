@@ -1,6 +1,19 @@
 # Renderizado de planos en FinterLab
 
-**0.9.9-beta.2 · Horizon Nightly `c666da0`.** Los apartados indican en qué beta se incorporó cada cambio. Para configurar la vista y entender `Partial preview`, consulta el [tutorial en español](tutorial-es.md) o el [tutorial en inglés](tutorial-en.md) de la estable 0.9.8.
+**0.9.9-beta.2.1 · Horizon Nightly `c666da0`.** Los apartados indican en qué beta se incorporó cada cambio. Para configurar la vista y entender `Partial preview`, consulta el [tutorial en español](tutorial-es.md) o el [tutorial en inglés](tutorial-en.md) de la estable 0.9.8.
+
+## Visibilidad interior y exterior en 0.9.9-beta.2.1
+
+El recorrido de beta.2 al entrar en el cubo de 24 mantenía las 288 líneas del exterior y añadía 12 alrededor del ojo. Se habían perdido las normales al unir aristas. El motor comprueba la profundidad de las líneas con `GreaterEqual` y no la escribe ([primitivas de Horizon](https://github.com/horizon-rust/horizon/blob/c666da0/crates/horizon-client-render/src/gfx/world_primitives.rs#L198)). Un holograma transparente o ausente no garantiza que esa prueba descarte la pared lejana.
+
+1. `sections::Geometry::face_mask` usa la misma posición, vecinos, marcas y límites de capa para modelos y contornos. Las líneas tratan también el vidrio completo como superficie cerrada. La vista de errores aísla sus propios oclusores. `Done` y `Outside` dejan de cubrir caras. `Shape::Other` conserva sus contornos y no oculta un cubo vecino completo.
+2. Las plantillas de paleta identifican las normales de cada tramo en unidades de 1/256 de bloque. La caché de cada sección 16³ agrupa solo segmentos compatibles. Tras aplicar `Mapping::world_mask`, la posición de la cámara de la vista determina qué caras miran al ojo. La unión final elimina duplicados, conserva la división entre celdas y da prioridad al objetivo y a los errores. Una rotación de cámara puede cambiar el recorte de secciones; no obliga a rehacer toda la rejilla.
+3. En `visibility.rs`, un tramo paralelo a un eje comparte una única proyección hacia la cámara sobre los otros dos ejes. Se recorre esa proyección, se proyectan de vuelta los intervalos de celdas ocupadas y se restan de la línea. Puede quedar más de un trozo visible. Una línea en la envolvente que sale directamente del volumen termina la comprobación de inmediato. La trayectoria se calcula en coordenadas del plano y se vuelve a la rejilla fuente para leer las celdas. Se reutiliza el vector de intervalos.
+4. El presupuesto por vista de recorte es de 131.072 unidades compartidas entre pasos, celdas e intervalos. Si se agota, la vista se declara parcial. El motor comparte 4.096 líneas, 4.096 caras y 16.384 instancias; se reservan recursos para los controles. La opción explícita de atravesar bloques conserva la rejilla completa, con `WorldDepth::ThroughWalls`. El modo normal conserva `WorldDepth::Tested` y el desplazamiento de profundidad hacia la cámara.
+
+La habitación hueca de la prueba conserva 60 líneas interiores y 16 en las vistas frontales externas. Una cámara rodeada de bloques pendientes en un macizo no ve la caja artificial ni la envolvente trasera. La prueba de dos paredes comprueba cómo un obstáculo corta la línea lejana y cómo se vuelve a unir cuando la guía retira el obstáculo. La comparación de CPU y las limitaciones están en [validación de beta.2.1](validacion-0.9.9-beta.2.1.md).
+
+**Alcance.** La prueba geométrica no lee el búfer de profundidad de la GPU. Un hueco de textura, una geometría parcial o un bloque real transparente pueden diferir del volumen de colisión. Las líneas que tapan otras formas parciales requieren verificación visual. Cambiar el color o la cámara no cambia el progreso. Un parche invalida los tramos de la sección afectada y de los vecinos que comparten el límite; la rejilla se actualiza localmente.
 
 ## Giros y contornos en 0.9.9-beta.2
 

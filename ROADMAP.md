@@ -8,7 +8,9 @@ Objetivo: construcción manual asistida en supervivencia. El servidor integrado 
 
 [Beta.1](docs/0.9.9-beta.1.md): navegación lateral, gestión de planos, lectura de progreso, materiales, atajos y HUD.
 
-[Beta.2](docs/0.9.9-beta.2.md): Classic Vanilla, giros compatibles, contornos de superficie, ayudas y conflictos de teclas. Pendiente la validación en Horizon. Esperar resultados y autorización antes de avanzar.
+[Beta.2](docs/0.9.9-beta.2.md): giros compatibles, contornos de superficie, ayudas y conflictos de teclas. El usuario rechazó Classic Vanilla e informó de problemas de tamaño, posición de ayudas y visibilidad interior.
+
+[Beta.2.1](docs/0.9.9-beta.2.1.md): interfaz técnica de tamaño constante, HUD horizontal, gestión de atajos y recorte de contornos para la cámara activa. [Matriz y comparación](docs/validacion-0.9.9-beta.2.1.md). Esperar aprobación de la interfaz y resultados de Horizon antes de avanzar. La auditoría de beta.3 queda pendiente de autorización.
 
 ## 0.9.8 · Smart Building
 

@@ -1,4 +1,14 @@
-# FinterLab · continuidad de 0.9.9-beta.2
+# FinterLab · continuidad de 0.9.9-beta.2.1
+
+## Interface Overhaul & Outline Fixes · 30 de diciembre de 2026
+
+- [Prerelease `v0.9.9-beta.2.1`](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.9-beta.2.1) publicada en `4f49a0eef46adf617697b5e65f2d958704e8ceaa`. [Actions 52665896883](https://github.com/Ignncc/FinterLab/actions/runs/52665896883) correcta en una ejecución: `build` (267 pruebas, una omitida por el cubo externo, WASM de 18.180.942 bytes, SDK y `ci/check.py`) y `plan-checker` (94, incluida `universal_plan`).
+- Verificadas la etiqueta, las notas, los 30 archivos Rust, el README, el SHA-512 del WASM y las dos descargas públicas byte a byte. [Paquete](https://github.com/Ignncc/FinterLab/releases/download/v0.9.9-beta.2.1/finterlab-0.9.9-beta.2.1.hmod) de 4.585.082 bytes, SHA-256 `52bfb7b645b7489f09afde1a220aa1a0fbe1a3a18039e8b607a6ec98fd47bfc6`, coincidente con Actions. [Plano](https://github.com/Ignncc/FinterLab/releases/download/v0.9.9-beta.2.1/FinterLab-Test.schem) de 514 bytes, SHA-256 `4307461637e01b9d417f2717bf2bee66262545164fb12be623fc5593cc41095d`.
+- Pasaron tres pruebas auxiliares con datos en memoria: TSV, HUD y ayudas tras desplazar la lista. En el macizo de 300.000 bloques, Outline pasó de 920 a 132 líneas exteriores y de 932 a cero interiores. En la prueba de habitación hueca se conservaron 60 líneas interiores. La preparación de modelos sintéticos del macizo tardó más en el entorno compartido. Son mediciones de CPU nativa; el rendimiento en Horizon está pendiente.
+- El usuario descartó Classic Vanilla y señaló cambios de tamaño, ayudas alejadas del cursor y geometría indebida al entrar en el holograma. Autorización limitada a beta.2.1. Se mantiene `main` en `bee823e`, con `v0.9.8` estable y Latest.
+- Base `v0.9.9-beta.2` (`0dad4fe`), rama sincronizada inicialmente en `57f0400`. Secuencia: `bc215c5` banco comparativo, `2e58403` visibilidad, `cb2f33f` filtros y vistas, `aa41b05` controles, `e8a7cec` HUD, `621a643` interfaz y `4f49a0e` candidata.
+- [Guía de interfaz, inventario de acciones y pruebas](docs/0.9.9-beta.2.1.md) · [Matriz y resultados](docs/validacion-0.9.9-beta.2.1.md) · [Diagnóstico del contorno](docs/rendering.md). Codespaces: `cargo check --locked --tests`, 268 pruebas de biblioteca con el cubo externo, 61 aisladas y 94 del verificador. Pasaron `tools/verify_plans.py` y las ocho poses y reexportación de cada uno de los tres planos históricos. Estas comprobaciones excepcionales responden a la petición de beta.2.1.
+- El cliente real sigue pendiente. Recoger la aprobación de interfaz y las respuestas sobre el HUD, atajos, cámaras, colocación y restauración antes de considerar otra versión. No iniciar beta.3 ni su auditoría.
 
 ## Vanilla UI & Rendering Fixes · 30 de diciembre de 2026
 

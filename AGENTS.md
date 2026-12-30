@@ -11,7 +11,7 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 2. En `Ignncc/FinterLab`, **`main`** es la rama predeterminada y contiene
    la estable `v0.9.8`. Conservar `beta/0.9.8-smart-building` como histórica.
    **`beta/0.9.9-polish`** parte de `main` para Interface & Experience.
-   La autorización de Interface & Experience cubre hasta `v0.9.9-beta.2`.
+   La autorización de Interface & Experience cubre hasta `v0.9.9-beta.2.1`.
    Esperar resultados y autorización para avanzar. No mover etiquetas ni
    integrar betas en `main` por rutina.
 3. Leer [estado y pasos reproducibles](DEVELOPMENT_STATUS.md), luego
@@ -19,6 +19,26 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
    la tarea. [ROADMAP](ROADMAP.md) separa propuestas y trabajo implementado.
    Si la rama avanzó, comprobar el código y las versiones antes de asumir
    que siguen vigentes las cifras de este documento.
+
+### Interface Overhaul & Outline Fixes · 30 de diciembre de 2026
+
+- [Beta.2.1](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.9-beta.2.1)
+  publicada como prerelease en `4f49a0e` desde `0dad4fe`.
+  [Actions 52665896883](https://github.com/Ignncc/FinterLab/actions/runs/52665896883)
+  correcta: 267 pruebas de biblioteca, 94 del verificador, SDK y `ci/check.py`.
+  Ambas descargas públicas verificadas. En Codespaces, por petición expresa:
+  268 de biblioteca con el cubo externo, 61 aisladas, 94 del verificador,
+  tres auxiliares y comparación de CPU. No repetir por rutina.
+- F8 abre Builds de forma predeterminada. `Page::NAV`
+  identifica cada pestaña aunque se cambie el orden. Conservar `ui_corner`
+  0–4; el valor 5 es superior centrado. La tabla de Controles y los atajos
+  del HUD usan el registro de `shortcuts.rs`.
+- `sections::Geometry` comparte máscaras; `outline::Cache` conserva normales
+  y `visibility.rs` recorta los tramos frente a celdas completas en la vista
+  normal. La opción de atravesar sigue siendo explícita. Conservar la prueba
+  de habitación hueca y el recorte de dos paredes. [Validación y límites](docs/validacion-0.9.9-beta.2.1.md).
+- Esperar la aprobación de interfaz y las cinco pruebas de Horizon. No iniciar
+  beta.3, la auditoría de bloques ni la estable. Mantener v0.9.8 como Latest.
 
 ### Vanilla UI & Rendering Fixes · 30 de diciembre de 2026
 
