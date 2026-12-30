@@ -101,7 +101,7 @@ impl FinterLab {
                 if matches!(mark,Mark::Wrong|Mark::Reorient){conflicts.push((pos,state));}
                 mark
             };
-            let aim=if options.mode(true)!=crate::outline::Display::Hologram {
+            let aim=if options.mode(true).outlines() {
                 crate::smart::outline_targets(host,&guide)
             }else{[None;2]};
             let previous=std::mem::replace(&mut guide.last_hit,aim[1]);
@@ -136,8 +136,8 @@ impl FinterLab {
 }
 
 pub struct Hud {
-    title:String, short:String, detail:String, progress:f32, alert:bool,
-    keys:Arc<str>, positioned:bool, counts:String,
+    title:String, detail:String, progress:f32, alert:bool, positioned:bool,
+    keys:Option<Arc<crate::shortcuts::Hints>>,
 }
 
 // Preserve the complete location when shortening an instruction. Binary
@@ -171,7 +171,8 @@ pub(crate) fn fit(text:&str,positioned:bool,limit:f32,mut width:impl FnMut(&str)
 }
 
 impl Hud {
-    pub fn new(g:&Guide,report:crate::render::Report,lang:Language,keys:Option<Arc<str>>,smart:&crate::smart::Assist)->Self {
+    pub fn new(g:&Guide,report:crate::render::Report,lang:Language,keys:Option<Arc<crate::shortcuts::Hints>>,
+               smart:&crate::smart::Assist,prefs:crate::interface::Preferences,scene:Option<crate::scene::Scene>)->Self {
         let p=g.current();
         let t=g.total;
         let label=g.layer_name(lang);
@@ -183,25 +184,34 @@ impl Hud {
             else if outside>0 {format!(" · {outside} {}",lang.text("fuera","outside"))}else{String::new()};
         if report.sampled>0 || report.outlines_partial {warning.push_str(lang.text(" · Vista parcial"," · Partial preview"));}
         if report.pending>0 {warning.push_str(lang.text(" · Preparando"," · Preparing"));}
-        let prefix=if smart.enabled {lang.text("Smart Sí · ","Smart On · ")}else{lang.text("Smart No · ","Smart Off · ")};
-        let counts=format!("{} {} · {} {} · {} {}",lang.text("Correctos","Correct"),p.done,
-            lang.text("Faltan","Missing"),p.total.saturating_sub(p.done+p.wrong+p.unknown),lang.text("Errores","Wrong"),p.wrong);
-        let pending=p.total-p.done-p.wrong;
-        let short=format!("{prefix}{label} · {}/{} · {pending} {}{warning}",p.done,p.total,lang.text("pend.","left"));
-        let title=format!("{} · {short}   |   {} {}/{}",lang.text("Guía","Guide"),lang.text("Plano","Plan"),t.done,t.total);
-        let keys=keys.unwrap_or_else(||lang.text("F8 · Materiales","F8 · Materials").into());
+        let [x,y,z]=g.view.clip.span;
+        let mut fields=vec![if smart.enabled {"Smart".into()}else{lang.text("Guía","Guide").into()}];
+        if prefs.show[2]{fields.push(label);}
+        if prefs.show[4]{fields.push(format!("{}/{}",p.done,p.total));}
+        if prefs.show[0]{fields.push(format!("{x}×{y}×{z}"));}
+        if prefs.show[1] && let Some(s)=scene {fields.push(s.orientation(lang));}
+        if prefs.show[3] {
+            fields.push(format!("{} {}",t.total,lang.text("bloques","blocks")));
+            if !prefs.compact {fields.push(format!("{} {}",p.total.saturating_sub(p.done+p.wrong+p.unknown),lang.text("faltan","missing")));}
+        }
+        let mut title=fields.join(" · ");
+        if prefs.show[6] || report.failed() {title.push_str(&warning);}
         let notice=smart.notice();
         let positioned=notice.is_some() || g.hint_position().is_some();
-        Self{title,short,detail:notice.map_or_else(||g.hint(lang),|s|s.to_string()),progress:p.done as f32/p.total as f32,
-            alert:p.wrong>0,keys,positioned,counts}
+        let detail=if !prefs.show[6] {String::new()}else if let Some(s)=notice {s.to_string()}
+            else if positioned || !prefs.compact {g.hint(lang)}else{String::new()};
+        Self{title,detail,progress:p.done as f32/p.total.max(1) as f32,
+            alert:p.wrong>0 || report.failed(),keys,positioned}
     }
     pub fn draw(self,d:&mut dyn DrawContext,prefs:crate::interface::Preferences) {
         use crate::panel::*;
-        let color=if self.alert {RED}else{GREEN};
-        let title=if prefs.compact || (d.text_width(&self.title)+14.)*prefs.hud as f32/100.>d.size()[0]-8. {&self.short}else{&self.title};
-        let lines=[(title.as_str(),LILAC),(self.detail.as_str(),color),(self.counts.as_str(),PAPER),(&*self.keys,MUTED)];
-        let n=if prefs.compact {2}else if prefs.notices {4}else{3};
-        prefs.draw(d,&lines[..n],Some(self.progress),self.positioned);
+        let color=if self.alert {RED}else{PAPER};
+        let limit=(d.size()[0]-8.)*100./prefs.hud as f32-16.;
+        let title=if self.detail.is_empty(){self.title}else{
+            let text=format!("{} · {}",self.title,self.detail);
+            fit(&text,self.positioned,limit,|s|d.text_width(s)).into_owned()
+        };
+        prefs.draw(d,&[(&title,color)],Some(self.progress),self.keys.as_deref());
     }
 }
 

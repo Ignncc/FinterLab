@@ -170,7 +170,8 @@ impl State {
         let pose=if matches!(op,Operation::Place|Operation::Check) {
             if let Some(e)=self.preview.as_ref().and_then(|v|v.error.clone()) {return Err(e);}
             if self.report.pending>0 {return Err(self.lang.text("Espera a que se prepare la vista previa.","Wait for the preview to finish preparing.").into());}
-            let valid=self.mode.is_some_and(Mode::models) && self.report.accounted()==self.expected() && !self.report.incompatible
+            let visible=self.demo || self.rendering.outline.mode(false)!=outline::Display::Hidden;
+            let valid=visible && self.mode.is_some_and(Mode::models) && self.report.accounted()==self.expected() && !self.report.incompatible
                 && !self.report.no_camera && self.report.frames>0;
             let snapshot=self.scene.filter(|s|valid && !s.dragging()).and_then(|s|s.pose())
                 .ok_or(self.lang.text("Usa /flab all y suelta el control cuando veas el plano completo.",
@@ -593,7 +594,7 @@ impl Hooks for FinterLab {
     }
 
     fn setting_changed(&self,host:&mut dyn ClientHost,event:&mut mod_api::SettingChangedEvent<'_>) {
-        if event.key.starts_with("ui_") {
+        if event.key.starts_with("ui_") || event.key.starts_with("hud_") {
             let prefs=interface::Preferences::read(host);
             let lang=language(host);
             let mut st=self.state();st.prefs=prefs;st.lang=lang;st.keys.suspend();
@@ -714,7 +715,9 @@ impl Hooks for FinterLab {
             let dy=event.scroll[1];
             let over_model=p.targets.iter().any(|(r,c)|*c==Model && shelf::inside(*r,event.screen.mouse));
             if dy!=0. {
-                if p.page==shelf::Page::Materials {p.queue(if dy<0. {MatNext}else{MatPrev});}
+                if p.dropdown || p.capture.is_some() || p.number.is_some(){return Flow::Cancel;}
+                if p.page==shelf::Page::Controls {p.queue(Scroll(if dy<0. {1}else{-1}));}
+                else if p.page==shelf::Page::Materials {p.queue(if dy<0. {MatNext}else{MatPrev});}
                 else if over_model {p.queue(View(if dy>0. {1}else{-1}));}
                 else if p.page==shelf::Page::Builds {p.queue(if dy<0. {Next}else{Prev});}
             }
@@ -848,30 +851,29 @@ impl Hooks for FinterLab {
             let state=self.state();
             let Some(mode)=state.mode else {return};
             if !state.prefs.enabled {return;}
-            let hud=state.guide.as_ref().map(|g|guide::Hud::new(g,state.report,state.lang,state.keys.guide_hints.clone(),&state.smart));
+            let hud=state.guide.as_ref().map(|g|guide::Hud::new(g,state.report,state.lang,state.keys.guide_hints.clone(),&state.smart,state.prefs,state.scene));
             (mode,state.scene,state.report,state.expected(),state.corners[1].is_some(),state.keys.hints.clone(),
                 state.active().map_or(0,|c|c.actors.len()),state.active().map_or(0,|c|c.omitted),state.overlay(),state.lang,hud,
                 state.build.as_ref().map(|b|(b.label.clone(),b.counts)),state.prefs,
                 state.preview.as_ref().and_then(|v|v.error.clone()))
         };
         let draw=&mut *event.draw;
-        let [width,_]=draw.size();
         if let Some((label,counts))=progress {
             let color=if matches!(counts.stage,progress::Stage::Reverting|progress::Stage::Paused){0xffff9975}else{0xffbeadff};
-            prefs.draw(draw,&[(&label,color)],Some(counts.done as f32/counts.total.max(1) as f32),false);
+            prefs.draw(draw,&[(&label,color)],Some(counts.done as f32/counts.total.max(1) as f32),None);
             return;
         }
         if let Some(hud)=hud {hud.draw(draw,prefs);return;}
         if let Some(e)=error.filter(|_|mode.models()) {
             let msg=lang.diagnostic(e);
             let (reason,state)=msg.split_once(" · ").unwrap_or((&msg,"/flab status"));
-            prefs.draw(draw,&[(reason,panel::RED),(state,panel::PAPER)],None,false);
+            prefs.draw(draw,&[(reason,panel::RED),(state,panel::PAPER)],None,None);
             return;
         }
-        let reduced=||format!("{} · {expected} {}",lang.text("Vista reducida","Partial preview"),lang.text("en el plano","in plan"));
+        let reduced=||lang.text("Vista reducida","Partial preview").to_string();
         let entities=||format!("{actors} ent. · {omitted} {}",lang.text("omitidas","skipped"));
         let release=lang.text("Suelta para fijar","Release to confirm");
-        let mut color=0xffc9a5ff;
+        let mut color=panel::PAPER;
         let line=if report.failed() {
             color=0xffffa679;
             lang.text("FinterLab  ·  Revisa /flab status","FinterLab  ·  Check /flab status").to_owned()
@@ -900,30 +902,24 @@ impl Hooks for FinterLab {
                 if scene.dragging() {
                     format!("{}  {}  ·  {release}",AXES[axis],scene.min[axis])
                 } else {format!("{}  ·  {}",AXES[axis],lang.text("Arrastra con botón central","Drag with middle button"))}
-            } else if mode.models() {
-                format!("{}  ·  {}/{} {}",mode.label(lang),report.copies+report.excluded,expected,lang.text("bloques","blocks"))
             } else {mode.label(lang).to_string()};
             let suffix=if report.sampled>0 || report.outlines_partial {reduced()}else{suffix};
-            let suffix=if actors+omitted>0 {format!("{suffix} · {}",entities())}else{suffix};
+            let suffix=if prefs.show[6] && actors+omitted>0 {format!("{suffix} · {}",entities())}else{suffix};
             let suffix=if report.approximate>0 {
                 format!("{suffix} · {} {}",report.approximate,lang.text("aprox.","approx."))
             } else {suffix};
-            format!("FinterLab  ·  {w}×{h}×{d}  ·  {}  ·  {suffix}",scene.orientation(lang))
+            let mut fields=vec![suffix];
+            if prefs.show[0]{fields.push(format!("{w}×{h}×{d}"));}
+            if prefs.show[1]{fields.push(scene.orientation(lang));}
+            if prefs.show[3] && mode.models(){fields.push(format!("{expected} {}",lang.text("bloques","blocks")));}
+            if prefs.show[4] && mode.models() && !prefs.compact {
+                fields.push(format!("{} {}",report.copies+report.excluded,lang.text("en vista","in view")));
+            }
+            fields.join(" · ")
         } else {lang.text("FinterLab  ·  Esperando vista  ·  /flab status","FinterLab  ·  Waiting for preview  ·  /flab status").to_owned()};
         let line=if overlay {color=0xffffc48d;format!("{} · {line}",lang.text("Superponer","Overlay"))}else{line};
-        let line=if draw.text_width(&line)+16.0>width {
-            if overlay {lang.text("FinterLab · Superponer activo","FinterLab · Overlay on").into()}
-            else if report.failed() {"FinterLab · /flab status".to_string()}
-            else if let Some(spin)=scene.and_then(|s|s.spin) {
-                format!("{}  {:+}°",AXES[spin.hit.axis],if spin.moved {(spin.steps%4)*90} else {90})
-            } else if omitted>0 {format!("FinterLab · {}",entities())}
-            else if report.sampled>0 || report.outlines_partial {reduced()}
-            else {format!("FinterLab · {}",mode.label(lang))}
-        } else {line};
-        if !prefs.compact && prefs.notices && mode.models() && !report.failed() && scene.is_some_and(|s|!s.dragging())
-            && let Some(hints)=hints {
-            prefs.draw(draw,&[(&line,color),(&hints,panel::MUTED)],None,false);
-        }else {prefs.draw(draw,&[(&line,color)],None,false);}
+        let keys=hints.as_deref().filter(|_|mode.models() && !report.failed() && scene.is_some_and(|s|!s.dragging()));
+        prefs.draw(draw,&[(&line,color)],None,keys);
     }
 }
 
@@ -939,6 +935,9 @@ mod tests {
         state.report.incompatible=true;
         assert!(state.prepare(Operation::Place).is_err());
         state.report.incompatible=false;
+        state.rendering.outline.modes[0]=outline::Display::Hidden;
+        assert!(state.prepare(Operation::Place).is_err());
+        state.rendering.outline.modes[0]=outline::Display::Combined;
         assert!(state.prepare(Operation::Check).is_ok());
         assert!(state.prepare(Operation::Place).is_ok());
     }
