@@ -9,6 +9,9 @@ mod placement;
 mod progress;
 mod scene;
 mod render;
+mod catalog;
+mod model_index;
+mod silhouette;
 mod special;
 mod sections;
 mod shelf;
@@ -445,6 +448,7 @@ impl Hooks for FinterLab {
 
     fn standalone_models(&self,_:&RegistrationContext,event:&mut StandaloneModelsEvent<'_>) {
         event.models.extend(render::model_paths());
+        catalog::register(event.forms);
     }
 
     fn model_baking_completed(&self,host:&mut dyn ClientHost,_:&mut ModelBakingCompletedEvent) {

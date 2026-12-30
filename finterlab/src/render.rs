@@ -240,52 +240,7 @@ const BOOKSHELF:&str="minecraft:block/chiseled_bookshelf_inventory";
 pub fn model_paths()->Vec<String> {
     let mut paths=std::collections::BTreeSet::from(MODELS.map(str::to_owned));
     paths.extend([crate::special::CHEST,crate::special::LECTERN,BOOKSHELF].map(str::to_owned));
-    for name in "stone cobblestone mossy_cobblestone mossy_stone_bricks cracked_stone_bricks smooth_stone bricks granite polished_granite andesite polished_andesite diorite polished_diorite bedrock dirt coarse_dirt grass_block gravel sand sandstone smooth_sandstone red_sandstone glass tinted_glass iron_block emerald_block netherite_block copper_block coal_block redstone_block lapis_block quartz_block smooth_quartz amethyst_block obsidian netherrack nether_bricks blackstone polished_blackstone basalt deepslate cobbled_deepslate deepslate_bricks deepslate_tiles tuff calcite terracotta prismarine prismarine_bricks dark_prismarine sea_lantern glowstone snow_block ice packed_ice end_stone end_stone_bricks purpur_block".split_whitespace() {
-        paths.insert(format!("minecraft:block/{name}"));
-    }
-    for base in ["oak","spruce","birch","jungle","acacia","dark_oak","cherry","mangrove","pale_oak"] {
-        for suffix in ["planks","log","wood","stairs","stairs_inner","stairs_outer","slab","slab_top","leaves","trapdoor_bottom","trapdoor_top","trapdoor_open","fence_post","fence_side"] {
-            paths.insert(format!("minecraft:block/{base}_{suffix}"));
-        }
-        paths.insert(format!("minecraft:block/stripped_{base}_log"));
-        paths.insert(format!("minecraft:block/stripped_{base}_wood"));
-    }
-    for base in ["stone","cobblestone","stone_brick","brick","quartz","sandstone",
-                 "nether_brick","deepslate_brick","deepslate_tile","cobbled_deepslate"] {
-        for suffix in ["stairs","stairs_inner","stairs_outer","slab","slab_top"] {
-            paths.insert(format!("minecraft:block/{base}_{suffix}"));
-        }
-    }
-    for base in ["cobblestone","mossy_cobblestone","stone_brick","mossy_stone_brick","granite","diorite","andesite","sandstone","red_sandstone","brick","prismarine","nether_brick","red_nether_brick","blackstone","polished_blackstone","polished_blackstone_brick","cobbled_deepslate","polished_deepslate","deepslate_brick","deepslate_tile","tuff","polished_tuff","tuff_brick","mud_brick","end_stone_brick","resin_brick"] {
-        for suffix in ["wall_post","wall_side","wall_side_tall"] {
-            paths.insert(format!("minecraft:block/{base}_{suffix}"));
-        }
-    }
-    for base in ["nether_brick","crimson","warped","bamboo"] {
-        for part in ["post","side"] {paths.insert(format!("minecraft:block/{base}_fence_{part}"));}
-    }
-    for base in ["oak","spruce","birch","jungle","acacia","dark_oak","cherry","mangrove","pale_oak",
-        "bamboo","crimson","warped","iron"] {
-        for half in ["bottom","top"] {for hinge in ["left","right"] {for open in ["","_open"] {
-            paths.insert(format!("minecraft:block/{base}_door_{half}_{hinge}{open}"));
-        }}}
-        for suffix in ["bottom","top","open"] {
-            paths.insert(format!("minecraft:block/{base}_trapdoor_{suffix}"));
-        }
-    }
-    // Small decorations and plants from the installed resource pack.
-    for id in "short_grass fern vine azalea_leaves flowering_azalea_leaves moss_block honeycomb_block pumpkin crafting_table bookshelf furnace ladder lantern soul_lantern flower_pot potted_red_tulip potted_poppy potted_fern potted_dandelion red_tulip poppy cornflower dandelion oxeye_daisy polished_calcite polished_calcite_bricks cinnabar_bricks pearlescent_froglight".split_whitespace(){
-        paths.insert(format!("minecraft:block/{id}"));
-    }
-    for dye in ["white","light_gray","gray","black","brown","red","orange","yellow","lime",
-                "green","cyan","light_blue","blue","purple","magenta","pink"] {
-        for suffix in ["wool","carpet","concrete","terracotta","stained_glass","stained_glass_pane_post","stained_glass_pane_side","stained_glass_pane_noside"] {
-            paths.insert(format!("minecraft:block/{dye}_{suffix}"));
-        }
-    }
-    for suffix in ["post","side","noside"] {
-        paths.insert(format!("minecraft:block/glass_pane_{suffix}"));
-    }
+    paths.extend(crate::catalog::names());
     paths.into_iter().collect()
 }
 
@@ -466,6 +421,14 @@ fn orient_model(copy:&mut ModelInstance,name:&str) {
     rotate_y(copy,turns);
 }
 
+// Block-state rotations use negative X then negative Y, around the centre.
+fn rotate_x(copy:&mut ModelInstance,turns:u8) {
+    for _ in 0..turns {
+        let a=copy.transform;
+        copy.transform=[a[0],a[1],a[2],a[3],a[8],a[9],a[10],a[11],-a[4],-a[5],-a[6],1.-a[7]];
+    }
+}
+
 fn rotate_y(copy:&mut ModelInstance,turns:usize) {
     for _ in 0..turns {
         let a=copy.transform;
@@ -488,6 +451,13 @@ fn connected_models(name:&str)->Option<Vec<(String,usize)>> {
     let pane=id.ends_with("glass_pane");
     let fence=id.ends_with("_fence");
     let wall=id.ends_with("_wall");
+    if id.ends_with("_shelf") {
+        let turn=crate::special::turns(name,"");
+        let state=if prop(name,"powered")==Some("true") {
+            prop(name,"side_chain").unwrap_or("unconnected")
+        }else{"unpowered"};
+        return Some(vec![(format!("minecraft:block/{id}"),turn),(path(state),turn)]);
+    }
     if !pane && !fence && !wall{return None;}
     if !wall || prop(name,"up")!=Some("false"){parts.push((path("post"),0));}
     for (turn,key) in ["north","east","south","west"].into_iter().enumerate() {
@@ -559,70 +529,81 @@ pub fn prepare(host:&dyn mod_api::ClientHost,clip:&Blueprint,pose:crate::scene::
         handle
     };
     let mut groups=std::collections::HashMap::new();
+    let mut catalog=crate::catalog::Catalog::new();
     for name in palette {
         let state=host.block_state_id(name);
-        // Resolve every required part together. If one is missing, keep
-        // the original fallback and report an approximate representation.
-        let requested=connected_models(name);
-        let multipart=requested.as_ref().and_then(|parts|parts.iter().map(|(path,turn)|
-            Some((lookup(path)?,*turn))).collect::<Option<Vec<_>>>());
-        let primary=multipart.as_ref().and_then(|parts|parts.first());
-        let path=if primary.is_none(){model_name(name)}else{None};
-        let shelf=path.as_deref()==Some(BOOKSHELF);
-        let model=primary.map(|p|p.0).or_else(||path.as_deref().and_then(&mut lookup));
-        let primary_turn=primary.map_or(0,|p|p.1);
-        let proxy=model.is_none();
         let special=crate::special::model(name);
-        let Some(handle)=model.or_else(||if shelf {lookup("minecraft:block/bookshelf")}else{None})
-            .or_else(||if special.is_some() || shelf {lookup("minecraft:block/oak_planks")}else{None})
-            .or_else(||lookup("minecraft:block/white_concrete"))
-            .or_else(||lookup(MODELS[0])) else {
-            out.error=Some("Falta el modelo de reserva de la vista previa.".into());return out;
-        };
-        let color=if (proxy && special.is_none() && !shelf) || name.contains("grass_block") || name.contains("_leaves") {
-            state.and_then(|s|facts.map_color(s)).filter(|&v|v>0 && v<64)
-                .and_then(|v|facts.map_color_rgba(v*4+2))
-                .map(|[r,g,b,_]|u32::from_be_bytes([255,r,g,b]))
-                .unwrap_or(if proxy {0xffaab3bd}else{0xff91bd59})
-        } else {0xffff_ffff};
-        let approx=proxy || special==Some(crate::special::CHEST) || name.contains("has_book=true")
-            || (shelf && name.contains("_occupied=true"))
-            || (requested.is_some() && multipart.is_none()) || name.contains("shape=inner")
-            || name.contains("shape=outer") || name.contains("_trapdoor[")
-            || name.contains("waterlogged=true") || name.contains("snowy=true");
-        // Multiple orientations of one material share a draw submission.
-        let group=detail_group(handle,&mut groups,&mut out.models);
-        let mut copy=ModelInstance::at([0.;3],if proxy {0xffff_ffff}else{color})
-            .with_color(if proxy {color}else{0xffff_ffff});
-        if proxy && let Some(path)=special {
-            // Keep the silhouette even if a resource pack invalidates the model.
-            let part=|[x,y,z]:[f32;3],[w,h,d]:[f32;3]|{
-                let mut piece=copy;
-                piece.transform=[w,0.,0.,x, 0.,h,0.,y, 0.,0.,d,z].map(|v|v/16.);
-                let mut part=Part::new(group,piece,crate::special::turns(name,path),map);
-                part.masks=[0;64]; // inset faces never touch an adjacent cell
-                part
-            };
-            let (primary,details)=if path==crate::special::CHEST {
-                (part([1.,0.,1.],[14.,9.,14.]),vec![part([1.,9.,1.],[14.,5.,14.]),part([7.,8.,15.],[2.,4.,1.])])
-            }else{
-                (part([4.,2.,4.],[8.,11.,8.]),vec![part([0.;3],[16.,2.,16.]),part([0.,13.,2.],[16.,2.,12.])])
-            };
-            out.styles.push(Style{primary,details,approximate:true});
-        }else{
-            if !proxy {orient_model(&mut copy,name);}
-            let primary=Part::new(group,copy,primary_turn,map);
-            let details=multipart.as_ref().map(|parts|parts.iter().skip(1).map(|(model,turn)|
-                Part::new(detail_group(*model,&mut groups,&mut out.models),copy,*turn,map)).collect())
-                .unwrap_or_default();
-            out.styles.push(Style{primary,details,approximate:approx});
+        let visual=crate::silhouette::visual(name);
+        let id=name.split('[').next().unwrap_or(name);
+        let tint=state.and_then(|s|facts.map_color(s)).filter(|&v|v>0 && v<64)
+            .and_then(|v|facts.map_color_rgba(v*4+2))
+            .map(|[r,g,b,_]|u32::from_be_bytes([255,r,g,b]));
+        let leaf=id.ends_with("_leaves") || matches!(id,"minecraft:grass_block"|"minecraft:vine"|
+            "minecraft:short_grass"|"minecraft:tall_grass"|"minecraft:fern"|"minecraft:large_fern");
+        let mut copy=ModelInstance::at([0.;3],if leaf {tint.unwrap_or(0xff91bd59)}else{0xffffffff});
+        // Resolve a whole multipart group or fall back as a unit. A missing first piece
+        // must not leave an invisible model with only its overlay registered.
+        let mut approx=name.contains("has_book=true") || name.contains("waterlogged=true");
+        let mut parts=Vec::new();
+        let mut proxy_boxes=None;
+        if visual.is_none() && let Some(pieces)=catalog.resolve(host,name) {
+            for piece in pieces {
+                let mut local=copy;
+                let baked=piece.uv.as_deref().and_then(&mut lookup);
+                let handle=if let Some(handle)=baked {handle}else{
+                    let Some(handle)=lookup(&piece.model) else{parts.clear();break};
+                    approx|=piece.uv.is_some();
+                    rotate_x(&mut local,piece.x);
+                    rotate_y(&mut local,piece.y as usize);
+                    handle
+                };
+                parts.push(Part::new(detail_group(handle,&mut groups,&mut out.models),local,0,map));
+            }
         }
-        let glass=name=="minecraft:glass" || name=="minecraft:tinted_glass" || name.ends_with("_stained_glass");
-        let shape=if proxy {Shape::Other}else if glass {Shape::Glass}
+        if parts.is_empty() && (visual.is_none() || special==Some(crate::special::CHEST)) {
+            approx=true;
+            // Also supports packs that do not expose blockstate resources to WASM.
+            let connected=connected_models(name).and_then(|pieces|pieces.into_iter().map(|(path,turn)|
+                Some((lookup(&path)?,turn))).collect::<Option<Vec<_>>>());
+            if let Some(pieces)=connected {
+                for (handle,turn) in pieces {
+                    parts.push(Part::new(detail_group(handle,&mut groups,&mut out.models),copy,turn,map));
+                }
+            }else if let Some(path)=model_name(name) && let Some(handle)=lookup(&path) {
+                orient_model(&mut copy,name);
+                parts.push(Part::new(detail_group(handle,&mut groups,&mut out.models),copy,0,map));
+            }
+        }
+        if parts.is_empty() {
+            approx=true;
+            let Some(handle)=lookup("minecraft:block/white_concrete").or_else(||lookup(MODELS[0]))
+                .or_else(||lookup("minecraft:block/oak_planks")) else {
+                out.error=Some("Falta el modelo de reserva de la vista previa.".into());return out;
+            };
+            let group=detail_group(handle,&mut groups,&mut out.models);
+            let (color,mut boxes)=if let Some(v)=visual {(v.color,v.boxes)}else{
+                (tint.unwrap_or(0xffe875cf),crate::silhouette::collision(state.and_then(|s|facts.collision(s))))
+            };
+            if boxes.is_empty(){boxes.push([0.25,0.25,0.25,0.75,0.75,0.75]);}
+            for &bounds in &boxes {
+                let [x,y,z,a,b,c]=bounds.map(|v|v as f32);
+                let mut piece=ModelInstance::at([0.;3],0xffffffff).with_color(color);
+                piece.transform=[a-x,0.,0.,x, 0.,b-y,0.,y, 0.,0.,c-z,z];
+                let mut part=Part::new(group,piece,0,map);
+                part.masks=[0;64];
+                parts.push(part);
+            }
+            proxy_boxes=Some(mod_api::StateCollision::Fixed(boxes));
+        }
+        let mut iter=parts.into_iter();
+        let Some(primary)=iter.next() else {out.error=Some(format!("Modelo vacío · {id}"));return out;};
+        out.styles.push(Style{primary,details:iter.collect(),approximate:approx});
+        let glass=id=="minecraft:glass" || id=="minecraft:tinted_glass" || id.ends_with("_stained_glass");
+        let shape=if proxy_boxes.is_some() {Shape::Other}else if glass {Shape::Glass}
             else if state.and_then(|s|facts.is_solid_render(s))==Some(true) {Shape::Full}else{Shape::Other};
         out.shapes.push(shape);
         out.outline.shape(shape,if shape==Shape::Other {
-            state.and_then(|s|facts.collision(s))
+            proxy_boxes.or_else(||state.and_then(|s|facts.collision(s)))
         }else{None});
     }
     out.frame.batches.resize_with(out.models.len(),Vec::new);

@@ -1,0 +1,139 @@
+//! World previews use registered file models, never world IDs guessed from local ordinals.
+//! Only resolve the imported palette. The active pack supplies the actual blockstate rules.
+use crate::{model_index, survival::prop};
+use mod_api::{Host, Identifier, PackType, StandaloneModelForm};
+use serde_json::Value;
+use std::collections::HashMap;
+
+fn entries()->impl Iterator<Item=(&'static str,u16)> {
+    model_index::MODELS.lines().map(|line|match line.split_once(' ') {
+        Some((key,mask))=>(key,u16::from_str_radix(mask,16).unwrap_or(0)),
+        None=>(line,0),
+    })
+}
+pub fn names()->impl Iterator<Item=String> {
+    entries().map(|(key,_)|format!("minecraft:block/{key}"))
+}
+fn locked(key:&str,t:u8)->String {format!("finterlab:uv/{key}_{t}")}
+pub fn register(forms:&mut Vec<StandaloneModelForm>) {
+    for (key,mask) in entries() {
+        for t in 1u8..16 {
+            if mask&(1<<t)!=0 {
+                forms.push(StandaloneModelForm::Rotated{id:locked(key,t),
+                    model:format!("minecraft:block/{key}"),turns:[t/4,t%4,0],uvlock:true});
+            }
+        }
+    }
+}
+fn test(name:&str,key:&str,options:&str)->bool {
+    let Some(actual)=prop(name,key) else{return false};
+    let neg=options.starts_with('!');
+    options.trim_start_matches('!').split('|').any(|v|v==actual)!=neg
+}
+fn condition(name:&str,v:&Value)->bool {
+    v.as_object().is_some_and(|terms|terms.iter().all(|(k,v)|match k.as_str() {
+        "OR"=>v.as_array().is_some_and(|a|a.iter().any(|x|condition(name,x))),
+        "AND"=>v.as_array().is_some_and(|a|a.iter().all(|x|condition(name,x))),
+        _=>v.as_str().is_some_and(|s|test(name,k,s)),
+    }))
+}
+fn matches_variant(name:&str,key:&str)->bool {
+    key.is_empty() || key.split(',').all(|pair|pair.split_once('=').is_some_and(|(k,v)|test(name,k,v)))
+}
+fn choice(value:&Value)->Option<&Value> {
+    let Some(parts)=value.as_array() else{return Some(value)};
+    // Stable per palette. Do not change the material when the guide moves.
+    let weight=|v:&Value|v.get("weight").and_then(Value::as_u64).unwrap_or(1).min(u32::MAX as u64);
+    let mut slot=42u64.checked_rem(parts.iter().map(weight).sum())?;
+    parts.iter().find(|p|{let n=weight(p);if slot<n {true}else{slot-=n;false}})
+}
+#[derive(Debug)]
+pub struct Piece {
+    pub model:String,
+    pub uv:Option<String>,
+    pub x:u8,
+    pub y:u8,
+}
+fn piece(v:&Value)->Option<Piece> {
+    let v=choice(v)?;
+    let id=v.get("model")?.as_str()?;
+    let model=if id.contains(':'){id.to_owned()}else{format!("minecraft:{id}")};
+    if model.len()>256 {return None;}
+    let turn=|key:&str|match v.get(key) {
+        None=>Some(0u8),
+        Some(value)=>{let a=value.as_i64()?; (a%90==0).then_some((a/90).rem_euclid(4) as u8)}
+    };
+    let (x,y)=(turn("x")?,turn("y")?);
+    let uv=if x+y!=0 && v.get("uvlock").and_then(Value::as_bool)==Some(true) {
+        model.strip_prefix("minecraft:block/").map(|key|locked(key,x*4+y))
+    }else{None};
+    Some(Piece{model,uv,x,y})
+}
+fn select(name:&str,def:&Value)->Option<Vec<Piece>> {
+    if let Some(variants)=def.get("variants").and_then(Value::as_object) {
+        let (_,v)=variants.iter().find(|(key,_)|matches_variant(name,key))?;
+        return Some(vec![piece(v)?])
+    }
+    let mut selected=Vec::new();
+    for part in def.get("multipart")?.as_array()? {
+        if part.get("when").is_none_or(|w|condition(name,w)) {
+            if selected.len()>=32 {return None;}
+            selected.push(piece(part.get("apply")?)?);
+        }
+    }
+    (!selected.is_empty()).then_some(selected)
+}
+
+#[derive(Default)]
+pub struct Catalog {
+    definitions:HashMap<String,Option<Value>>,
+    remaining:usize,
+}
+impl Catalog {
+    pub fn new()->Self {Self{remaining:8*1024*1024,..Self::default()}}
+    pub fn resolve(&mut self,host:&dyn Host,name:&str)->Option<Vec<Piece>> {
+        let id=name.split('[').next()?;
+        let (namespace,path)=id.split_once(':')?;
+        let def=self.definitions.entry(id.to_owned()).or_insert_with(||{
+            if self.remaining==0 {return None;}
+            let key=Identifier::parse(&format!("{namespace}:blockstates/{path}.json")).ok()?;
+            let data=host.resource(PackType::ClientResources,&key)?;
+            if data.len()>512*1024 || data.len()>self.remaining {return None;}
+            self.remaining-=data.len();
+            serde_json::from_slice(&data).ok()
+        });
+        select(name,def.as_ref()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn registration_covers_families_and_uv_forms() {
+        let names:std::collections::HashSet<_>=names().collect();
+        assert_eq!(names.len(),2540);
+        for id in ["polished_deepslate_stairs_inner","mossy_stone_brick_stairs","spruce_shelf_unpowered",
+            "dark_oak_shelf_right","polished_deepslate_slab_top","iron_bars_post","hopper","wall_torch"] {
+            assert!(names.contains(&format!("minecraft:block/{id}")),"{id}");
+        }
+        let mut forms=Vec::new();
+        register(&mut forms);
+        assert!(forms.iter().any(|f|f.id()==locked("oak_stairs",11)));
+    }
+    #[test]
+    fn actual_properties_select_oriented_parts() {
+        let v=json!({"variants":{"facing=north,half=top":{"model":"block/steps","x":180,"y":270,"uvlock":true}}});
+        let p=select("minecraft:steps[half=top,facing=north,waterlogged=false]",&v).unwrap();
+        assert_eq!((p[0].x,p[0].y),(2,3));
+        assert_eq!(p[0].uv.as_deref(),Some("finterlab:uv/steps_11"));
+        assert!(select("minecraft:steps[facing=east,half=top]",&v).is_none());
+        let m=json!({"multipart":[{"apply":{"model":"block/body"}},
+            {"when":{"AND":[{"powered":"true"},{"OR":[{"side_chain":"right|left"},{"facing":"west"}]}]},
+             "apply":[{"model":"block/pin","weight":1}] }]});
+        assert_eq!(select("minecraft:spruce_shelf[powered=true,side_chain=left]",&m).unwrap().len(),2);
+        assert_eq!(select("minecraft:spruce_shelf[powered=false,side_chain=left]",&m).unwrap().len(),1);
+        assert!(select("minecraft:stone",&json!({"variants":{"":[]}})).is_none());
+    }
+}
