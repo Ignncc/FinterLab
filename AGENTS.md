@@ -11,7 +11,7 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 2. En `Ignncc/FinterLab`, **`main`** es la rama predeterminada y contiene
    la estable `v0.9.8`. Conservar `beta/0.9.8-smart-building` como histórica.
    **`beta/0.9.9-polish`** parte de `main` para Interface & Experience.
-   La autorización de Interface & Experience cubre `v0.9.9-beta.1`.
+   La autorización de Interface & Experience cubre hasta `v0.9.9-beta.2`.
    Esperar resultados y autorización para avanzar. No mover etiquetas ni
    integrar betas en `main` por rutina.
 3. Leer [estado y pasos reproducibles](DEVELOPMENT_STATUS.md), luego
@@ -19,6 +19,19 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
    la tarea. [ROADMAP](ROADMAP.md) separa propuestas y trabajo implementado.
    Si la rama avanzó, comprobar el código y las versiones antes de asumir
    que siguen vigentes las cifras de este documento.
+
+### Vanilla UI & Rendering Fixes · 30 de diciembre de 2026
+
+- [0.9.9-beta.2](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.9-beta.2)
+  publicada como prerelease en `0dad4fe`. [Actions 52657154793](https://github.com/Ignncc/FinterLab/actions/runs/52657154793)
+  correcta: 260 pruebas de biblioteca, 94 del verificador, SDK y `ci/check.py`.
+  Ambas descargas verificadas. Por petición expresa, en Codespaces: 261 de
+  biblioteca con el cubo externo, 61 aisladas, 94 del verificador, tres planos
+  históricos y [comparación de CPU](docs/rendering.md). No repetir por rutina.
+- Classic Vanilla, ayudas y conflictos de teclado en F8. Conservar la validación
+  de la paleta transformada antes de crear la tarea y las máscaras de Outline
+  entre secciones. [Cinco pruebas en Horizon](docs/0.9.9-beta.2.md) pendientes.
+  Esperar resultados y autorización. No iniciar beta.3 ni publicar estable.
 
 ### Interface & Experience · 29 de diciembre de 2026
 
