@@ -697,9 +697,11 @@ impl Hooks for FinterLab {
     }
     fn screen_mouse_button_released_pre(&self,host:&dyn ClientHost,event:&mut mod_api::ScreenMouseButtonReleasedPreEvent<'_>)->Flow {
         if host.mod_screen()!=Some(shelf::ID) || event.button!=0 {return Flow::Continue;}
-        if let Some(p)=self.desk().panel.as_mut() && p.drag.is_some(){
-            p.drag_to(event.screen.mouse);p.drag=None;
-            p.queue(shelf::Click::Preference(interface::Edit::Position));
+        if let Some(p)=self.desk().panel.as_mut(){
+            if p.drag.is_some(){
+                p.drag_to(event.screen.mouse);p.drag=None;
+                p.queue(shelf::Click::Preference(interface::Edit::Position));
+            }else {p.release_slider(event.screen.mouse);}
         }
         Flow::Cancel
     }

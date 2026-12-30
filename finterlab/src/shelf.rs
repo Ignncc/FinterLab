@@ -139,7 +139,7 @@ impl Page {
 #[derive(Debug,Copy,Clone,PartialEq,Eq)]
 pub enum Click {
     Capture(Shortcut), Bind, ResetKeys,
-    Tab(Page), Preference(crate::interface::Edit), DragArea, DragHud,
+    Tab(Page), Preference(crate::interface::Edit), DragArea, DragHud, Slider(Range),
     ToggleSmart, SmartSlot(i32), ToggleOrientation, ToggleVisual, ToggleStrict,
     RenderMode, Faces, Frustum, Strength(i32), GizmoSize(i32),
     Outline(crate::outline::Change),
@@ -148,6 +148,32 @@ pub enum Click {
     Close, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
     Filter(Option<Kind>), Sort, Prev, Next, View(i32), Model, Preview, Show, Save,
     Move, Rings, Rotate, Flip, Overlay, Check, Place, Cancel, Confirm, Hide, Paste, Undo, Redo,
+}
+
+#[derive(Debug,Copy,Clone,PartialEq,Eq)]
+pub enum Range { Menu,Hud,Gizmo,Strength,Width,Opacity }
+impl Range {
+    pub fn limits(self)->(i32,i32,i32){
+        match self {
+            Self::Menu|Self::Hud|Self::Gizmo=>(60,140,10),
+            Self::Strength=>(25,150,5),Self::Width=>(1,5,1),Self::Opacity=>(10,100,10),
+        }
+    }
+    pub fn value(self,p:&Panel)->i32{
+        match self {
+            Self::Menu=>p.prefs.menu.into(),Self::Hud=>p.prefs.hud.into(),
+            Self::Gizmo=>p.rendering.gizmo_size as i32,Self::Strength=>p.rendering.strength() as i32,
+            Self::Width=>p.rendering.outline.width.into(),Self::Opacity=>p.rendering.outline.opacity.into(),
+        }
+    }
+    pub fn adjust(self,delta:i32)->Click {
+        use crate::{interface::Edit,outline::Change};
+        match self {
+            Self::Menu=>Click::Preference(Edit::Menu(delta as i8)),Self::Hud=>Click::Preference(Edit::Hud(delta as i8)),
+            Self::Gizmo=>Click::GizmoSize(delta),Self::Strength=>Click::Strength(delta),
+            Self::Width=>Click::Outline(Change::Width(delta as i8)),Self::Opacity=>Click::Outline(Change::Opacity(delta as i8)),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -163,6 +189,7 @@ pub struct Panel {
     pub page:Page,
     pub prefs:crate::interface::Preferences,
     pub drag:Option<([f32;2],Rect)>,
+    pub sliding:Option<(Range,Rect,i32)>,
     pub bindings:Option<Arc<Bindings>>,
     pub capture:Option<Shortcut>,
     pub binding:Option<(Shortcut,String,u32)>,
@@ -341,6 +368,7 @@ impl Panel {
 
     pub fn blocked(&self,c:Click)->bool {
         use Click::*;
+        if let Slider(range)=c {return self.blocked(range.adjust(0));}
         if self.pose_error.is_some() && matches!(c,Place|Check|Guide){return true;}
         self.busy && !matches!(c,Tab(_)|Close|Cancel|Preference(_)|StopBuild|RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_)|Outline(_)|DragArea|DragHud)
     }
@@ -348,6 +376,7 @@ impl Panel {
     pub fn queue(&mut self,what:Click) {
         use Click::*;
         if self.pending.is_some() || self.blocked(what){return;}
+        self.sliding=None;
         self.hover=None;
         if self.confirm.is_some() && !matches!(what,Cancel|Confirm|Close){return;}
         self.notice=None;
@@ -395,15 +424,33 @@ impl Panel {
     }
 
     pub fn drag_to(&mut self,at:[f32;2]) {
+        if let Some((range,[x,_,w,_],value))=&mut self.sliding {
+            let (min,max,step)=range.limits();
+            let t=((at[0]-*x)/w.max(1.)).clamp(0.,1.);
+            *value=min+(t*((max-min)/step) as f32).round() as i32*step;
+        }
         if let Some((grab,area))=self.drag {
             self.prefs.corner=4;
             self.prefs.position=std::array::from_fn(|i|((at[i]-grab[i]-area[i])*100./area[i+2].max(1.)).round().clamp(0.,100.) as u8);
         }
     }
+    pub fn release_slider(&mut self,at:[f32;2]){
+        self.drag_to(at);
+        if let Some((range,_,value))=self.sliding.take(){
+            let delta=value-range.value(self);
+            if delta!=0 {self.queue(range.adjust(delta));}
+        }
+    }
     pub fn click(&mut self,at:[f32;2]) {
         use Click::*;
         if let Some((rect,what))=self.targets.iter().rev().find(|(r,_)|inside(*r,at)).copied() {
-            if matches!(what,DragArea|DragHud) && self.pending.is_none() {
+            if let Slider(range)=what {
+                if self.pending.is_none() && !self.blocked(what) {
+                    self.hover=None;
+                    self.sliding=Some((range,rect,range.value(self)));
+                    self.drag_to(at);
+                }
+            }else if matches!(what,DragArea|DragHud) && self.pending.is_none() {
                 let target=|c|self.targets.iter().find(|(_,v)|*v==c).map(|v|v.0);
                 if let (Some([x,y,w,h]),Some([_,_,a,b]))=(target(DragArea),target(DragHud)) {
                     let grab=if what==DragHud {[at[0]-rect[0],at[1]-rect[1]]}else{[a/2.,b/2.]};
@@ -608,6 +655,7 @@ impl FinterLab {
             }
             OpenFolder=>{
                 if !host.open_folder(ClientFolder::Data){return Err(format!("{} {ROOT}",ui.lang.text("Abre la carpeta","Open folder")));}
+                if ui.page==Page::Project {ui.page=Page::Builds;}
                 ui.notice=Some((ui.lang.text("Añade tus archivos y pulsa Actualizar.","Add files and press Refresh.").into(),false));
             }
             Refresh=>ui.scan(host,ui.folder.clone())?,

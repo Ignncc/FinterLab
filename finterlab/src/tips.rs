@@ -55,6 +55,7 @@ pub fn message(p:&Panel,c:Click)->String {
             Edit::Notices=>t("Activa consejos y avisos opcionales. Los errores se mantienen.","Toggle tips and notices. Errors stay visible."),
             Edit::ResetGeneral=>t("Restaura idioma, avisos y escala del menú.","Reset language, tips and menu scale."),
         },
+        Slider(range)=>return message(p,range.adjust(0)),
         DragArea|DragHud=>t("Arrastra para fijar la posición personalizada.","Drag to set a custom position."),
         ResetKeys=>t("Restaura solo los atajos de FinterLab.","Restore only FinterLab shortcuts."),
         SmartSlot(_)=>t("0: solo barra. 1–9: reposición desde la mochila.","0: hotbar only. 1–9: refill from backpack."),
@@ -113,7 +114,7 @@ pub fn message(p:&Panel,c:Click)->String {
 }
 
 pub fn draw(d:&mut dyn DrawContext,p:&Panel,targets:&[(Rect,Click)],mouse:[f32;2],now:u64)->Option<Hover> {
-    if p.drag.is_some() || p.capture.is_some(){return None;}
+    if p.drag.is_some() || p.sliding.is_some() || p.capture.is_some(){return None;}
     let &(rect,action)=targets.iter().rev().find(|(r,_)|inside(*r,mouse))?;
     let since=p.hover.filter(|&(a,r,_)|a==action && rect==r).map_or(now,|h|h.2);
     if now.saturating_sub(since)>=350 {

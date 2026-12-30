@@ -2,23 +2,24 @@
 //! rectangles as mouse targets so resizing and text truncation never move a hit.
 use mod_api::{DrawContext,SceneView};
 use crate::lang::Language;
-use crate::shelf::{inside,Page,Click,Kind,Panel,Rect,Sample,ROOT};
+use crate::shelf::{inside,Page,Click,Kind,Panel,Range,Rect,Sample,ROOT};
 use Click::*;
 use crate::shortcuts::Shortcut as Key;
 
-pub const PAPER:u32=0xffe8ecf2;
-pub const MUTED:u32=0xffb0bdce;
-pub const LILAC:u32=0xffa78bfa;
-pub const GREEN:u32=0xff6ee7a9;
-pub const GOLD:u32=0xfff5c66a;
-pub const RED:u32=0xfffb8291;
-pub const BG:u32=0xff141820;
-pub const TILE:u32=0xff20252e;
-pub const EDGE:u32=0xff414858;
-const DARK:u32=0xff0c1017;
-const PURPLE:u32=0xff6545ae;
-const HOVER:u32=0xff394153;
-const ACTIVE:u32=0xff392f54;
+pub const PAPER:u32=0xffffffff;
+pub const MUTED:u32=0xffdedede;
+pub const LILAC:u32=0xffdbc1ff;
+pub const GREEN:u32=0xff91f481;
+pub const GOLD:u32=0xffffda70;
+pub const RED:u32=0xffff9999;
+pub const BG:u32=0xffc6c6c6;
+pub const TILE:u32=0xff414141;
+pub const EDGE:u32=0xff656565;
+const DARK:u32=0xff161616;
+const PURPLE:u32=0xff894dbb;
+const HOVER:u32=0xff666666;
+const ACTIVE:u32=0xff505050;
+const INK:u32=0xff303030;
 
 pub fn bar(d:&mut dyn DrawContext,[x,y,w,h]:Rect,progress:f32,tint:u32) {
     let step=w/20.;
@@ -34,6 +35,7 @@ struct Ui<'a> {
     d:&'a mut dyn DrawContext,
     scale:f32,
     lang:Language,
+    panel:&'a Panel,
     mouse:[f32;2],
     targets:Vec<(Rect,Click)>,
 }
@@ -53,7 +55,7 @@ fn camera([w,h,d]:[i32;3],step:i32,[_,_,width,height]:Rect)->SceneView {
 impl Ui<'_> {
     fn fill(&mut self,r:Rect,color:u32){self.d.fill(r.map(|v|v*self.scale),color);}
     fn text(&mut self,v:&str,x:f32,y:f32,tint:u32) {
-        self.d.text_scaled(v,[(x*self.scale).floor(),(y*self.scale).floor()],tint,false,self.scale);
+        self.d.text_scaled(v,[(x*self.scale).floor(),(y*self.scale).floor()],tint,tint!=INK,self.scale);
     }
     fn label(&mut self,s:&str,r:Rect,tint:u32,center:bool) {
         let [x,y,w,h]=r;
@@ -77,16 +79,56 @@ impl Ui<'_> {
         self.d.quad([[x-r,m],[x,y+r],[x,y+r*2.],[x-r,m+r]].map(|a|a.map(|v|v*self.scale)),0xffa87bff);
         self.d.quad([[x,y+r],[x+r,m],[x+r,m+r],[x,y+r*2.]].map(|a|a.map(|v|v*self.scale)),0xff7752d8);
     }
+    fn recess(&mut self,[x,y,w,h]:Rect,color:u32){
+        self.fill([x,y,w,h],PAPER);
+        self.fill([x,y,w-1.,h-1.],DARK);
+        self.fill([x+1.,y+1.,w-2.,h-2.],color);
+    }
+    fn sprite(&mut self,name:&str,r:Rect){
+        self.d.gui_nine_slice(name,r.map(|v|v*self.scale),PAPER);
+    }
+    fn glyph(&mut self,x:f32,y:f32,rows:[u8;5],color:u32){
+        for (row,bits) in rows.into_iter().enumerate(){
+            for col in 0..5 {if bits&(1<<col)!=0 {self.fill([x+col as f32,y+row as f32,1.,1.],color);}}
+        }
+    }
     fn button(&mut self,r:Rect,name:&str,cmd:Click,color:u32) {
-        let hover=inside(r,self.mouse);
+        let active=!self.panel.blocked(cmd);
+        let hover=active && inside(r,self.mouse);
         let [x,y,w,h]=r;
-        let fill=if hover {if color==PURPLE {0xffa176f9}else{HOVER}}else{color};
-        self.fill(r,DARK);
-        self.fill([x+1.,y+1.,w-2.,h-2.],if hover || color==ACTIVE {LILAC}else{EDGE});
-        self.fill([x+2.,y+2.,w-3.,h-3.],fill);
-        if color==ACTIVE {self.fill([x,y+h-2.,w,2.],LILAC);}
-        self.label(name,[x+2.,y,w-4.,h],if color==ACTIVE {LILAC}else{PAPER},true);
+        let icon=match name {
+            "<"=>Some([8,4,2,4,8]),">"=>Some([2,4,8,4,2]),"×"=>Some([17,10,4,10,17]),
+            "-"=>Some([0,0,31,0,0]),"+"=>Some([4,4,31,4,4]),_=>None,
+        };
+        // Native buttons record focus and narration. At other scales keep
+        // the native skin but draw the caption at the menu's pixel scale.
+        let native=self.scale==1. && icon.is_none() && h>=15. && self.d.text_width(name)<=w-8.;
+        let caption=if native {name}else{""};
+        if self.d.widget_button(r.map(|v|v*self.scale),&mod_api::Text::literal(caption),active,hover).is_err(){
+            self.sprite("gui/sprites/widget/button",r);
+        }
+        if color==ACTIVE || color==PURPLE {self.fill([x+1.,y+1.,2.,h-2.],if color==PURPLE {PURPLE}else{LILAC});}
+        if let Some(rows)=icon {
+            self.glyph((x+w/2.-2.).floor(),(y+h/2.-2.).floor(),rows,PAPER);
+        }else if !native && !name.is_empty(){
+            self.label(name,[x+3.,y,w-6.,h],if active{PAPER}else{MUTED},true);
+        }
         self.targets.push((r,cmd));
+    }
+    fn slider(&mut self,[x,y,w,h]:Rect,range:Range){
+        let (min,max,step)=range.limits();
+        let value=self.panel.sliding.filter(|v|v.0==range).map_or_else(||range.value(self.panel),|v|v.2);
+        let r=[x+17.,y,w-34.,h];
+        self.fill(r,DARK);
+        self.sprite("gui/sprites/widget/slider",r);
+        let t=(value-min) as f32/(max-min) as f32;
+        self.sprite(if inside(r,self.mouse) {"gui/sprites/widget/slider_handle_highlighted"}
+            else {"gui/sprites/widget/slider_handle"},[r[0]+(r[2]-8.)*t,y,8.,h]);
+        let unit=if range==Range::Width {" px"}else{"%"};
+        self.label(&format!("{value}{unit}"),r,PAPER,true);
+        self.targets.push((r,Slider(range)));
+        self.button([x,y,16.,h],"-",range.adjust(-step),TILE);
+        self.button([x+w-16.,y,16.,h],"+",range.adjust(step),TILE);
     }
     fn key_button(&mut self,p:&Panel,key:Key,r:Rect){
         let waiting=p.capture==Some(key);
@@ -96,8 +138,8 @@ impl Ui<'_> {
     fn field(&mut self,r:Rect,value:&str,hint:&str,cmd:Click,focus:Option<Click>){
         let [x,y,w,h]=r;
         let typing=focus==Some(cmd);
-        self.fill(r,DARK);
-        self.fill([x,y+h-1.,w,1.],if typing{LILAC}else{0xff393e58});
+        self.fill(r,0xff000000);
+        self.sprite(if typing {"gui/sprites/widget/text_field_highlighted"}else{"gui/sprites/widget/text_field"},r);
         let mut v=if value.is_empty() && !typing {hint.into()}else{value.to_owned()};
         if typing {
             v.push('_');
@@ -112,12 +154,12 @@ impl Ui<'_> {
         let [x,y,w,h]=r;
         self.label(&file.name,[x+4.,y,w-8.,16.],PAPER,true);
         let area=[x,y+17.,w,h-35.];
-        self.fill(area,TILE);
+        self.recess(area,TILE);
         let [ax,ay,aw,ah]=area;
         let mut dx=12.;
-        while dx<aw {self.fill([ax+dx,ay,1.,ah],0x0ac1b3ff);dx+=12.;}
+        while dx<aw {self.fill([ax+dx,ay,1.,ah],0x14ffffff);dx+=12.;}
         let mut dy=12.;
-        while dy<ah {self.fill([ax,ay+dy,aw,1.],0x0ac1b3ff);dy+=12.;}
+        while dy<ah {self.fill([ax,ay+dy,aw,1.],0x14ffffff);dy+=12.;}
         let model=[ax+16.,ay+1.,aw-32.,ah-2.];
         let clip=&file.clip;
         // Unlike fill and hit testing, draw_scene accepts opposite corners.
@@ -160,7 +202,7 @@ impl Ui<'_> {
             Filter::Pending=>tr("Pendientes","Pending"),Filter::Enough=>tr("Suficientes","Enough"),Filter::Complete=>tr("Completos","Complete"),
         };
         let order=match p.mat_sort {
-            Order::Pending=>tr("↓ Pendiente","↓ Pending"),Order::Reverse=>"Z–A",Order::Missing=>tr("↓ Falta","↓ Missing"),Order::Name=>"A–Z",Order::Total=>"↓ Total",
+            Order::Pending=>tr("Pendiente","Pending"),Order::Reverse=>"Z–A",Order::Missing=>tr("Falta","Missing"),Order::Name=>"A–Z",Order::Total=>"Total",
         };
         self.button([x+w-179.,y,88.,17.],filter,MatFilter,if p.mat_filter==Filter::All{TILE}else{ACTIVE});
         self.button([x+w-88.,y,88.,17.],order,MatSort,TILE);
@@ -189,14 +231,14 @@ impl Ui<'_> {
                     Some(_)=>(GOLD,tr("Parcial","Partial")),
                     None=>(MUTED,"–"),
                 }};
-            self.fill([x,top,w,ROW-1.],if i%2==0 {TILE}else{0xff191e26});
+            self.fill([x,top,w,ROW-1.],if i%2==0 {TILE}else{0xff353535});
             self.fill([x,top,2.,ROW-1.],tint);
             let slot=[x+4.,top+5.,19.,19.];
-            self.fill(slot,EDGE);
-            self.fill([slot[0]+1.,slot[1]+1.,slot[2]-2.,slot[3]-2.],DARK);
+            self.recess(slot,0xff8b8b8b);
+            self.sprite("gui/sprites/container/slot",slot);
             // Native inventory model, including non-block ingredients.
-            if !icon(&m.id,self.d,[slot[0]*self.scale,slot[1]*self.scale],19.*self.scale) {
-                self.label("?",slot,MUTED,true);
+            if !icon(&m.id,self.d,[(slot[0]+1.)*self.scale,(slot[1]+1.)*self.scale],17.*self.scale) {
+                self.cube(slot[0]+9.,slot[1]+4.,5.);
             }
             let title=p.icons.name(&m.id);
             self.label(title,[x+28.,top,w-106.,14.],PAPER,false);
@@ -251,8 +293,10 @@ impl Ui<'_> {
                 if p.filter==kind {ACTIVE}else{TILE});
         }
         if matches.is_empty() {
-            self.label(if p.entries.is_empty(){tr("Carpeta vacía","Empty folder")}else{tr("Sin resultados","No results")},
-                [x,y+38.,w,h-58.],MUTED,true);
+            if p.entries.is_empty() {
+                self.placeholder([x,y+38.,w,h-58.],tr("Carpeta vacía","Empty folder"),
+                    tr("Usa Importar y luego Actualizar","Use Import, then Refresh"));
+            }else {self.label(tr("Sin resultados","No results"),[x,y+38.,w,h-58.],MUTED,true);}
         }
         for (row,&index) in matches.iter().skip(offset).take(rows).enumerate() {
             let item=&p.entries[index];
@@ -260,12 +304,12 @@ impl Ui<'_> {
             let r=[x,top,w,18.];
             let selected=p.selected.as_ref().is_some_and(|v|v.name==item.name);
             let hover=inside(r,self.mouse);
-            self.fill(r,if hover {HOVER}else if selected {ACTIVE}else{0xff191e26});
-            let (icon,tint)=match item.kind {
-                Kind::Folder=>(">",GOLD),Kind::Schem=>("S",LILAC),Kind::Lite=>("L",GREEN),
+            self.fill(r,if hover {HOVER}else if selected {ACTIVE}else{0xff333333});
+            let (glyph,tint)=match item.kind {
+                Kind::Folder=>([3,31,17,17,31],GOLD),Kind::Schem=>([31,17,21,17,31],PAPER),Kind::Lite=>([4,14,21,14,4],GREEN),
             };
             self.fill([x,top,2.,18.],tint);
-            self.text(icon,x+6.,top+5.,tint);
+            self.glyph(x+6.,top+6.,glyph,tint);
             let large=item.bytes>crate::format::FILE_MAX as u64;
             let detail=if item.kind==Kind::Folder {String::new()} else if large {"!".into()}
                 else if let Some(Some((count,_)))=p.counts.get(index) {count.to_string()}
@@ -295,11 +339,19 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     let [sw,sh]=d.size().map(|v|(v/scale).round());
     let mouse=mouse.map(|v|v/scale);
     let tr=|es,en|p.lang.text(es,en);
-    let mut u=Ui{d,scale,mouse,lang:p.lang,targets:Vec::with_capacity(32)};
+    let mut u=Ui{d,scale,mouse,lang:p.lang,panel:p,targets:Vec::with_capacity(32)};
     let screen=u.d.size();
-    u.d.fill([0.,0.,screen[0],screen[1]],0x9006090f);
-    let full=(sw-12.).min(636.);
-    let h=(sh-12.).min(368.);
+    u.d.fill([0.,0.,screen[0],screen[1]],0x80000000);
+    let roomy=matches!(p.page,Page::Builds|Page::Materials) || p.preview.is_some();
+    let full=(sw-12.).min(if roomy {568.}else{482.});
+    let preferred=match p.page {
+        Page::Builds=>if p.selected.is_some(){320.}else{(138.+20.*p.matches().len() as f32).clamp(244.,320.)},
+        Page::Materials=>(159.+32.*p.material_count() as f32).clamp(244.,352.),
+        Page::Project if p.preview.is_some()=>320.,
+        Page::Building|Page::Settings if !p.survival || p.page==Page::Settings=>224.,
+        _=>244.,
+    };
+    let h=(sh-12.).min(preferred);
     let start=((sw-full)/2.).floor();
     let y=((sh-h)/2.).floor();
     let nav=96.;
@@ -307,17 +359,17 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     let w=full-nav;
     let right=x+w;
     u.fill([start-2.,y-2.,full+4.,h+4.],DARK);
-    u.fill([start-1.,y-1.,full+2.,h+2.],EDGE);
+    u.fill([start-1.,y-1.,full+2.,h+2.],PAPER);
+    u.fill([start,y,full+1.,h+1.],EDGE);
     u.fill([start,y,full,h],BG);
-    u.fill([start,y,nav,h],TILE);
-    u.fill([start,y,full,27.],TILE);
-    u.fill([start,y,nav,2.],LILAC);
+    u.recess([x+2.,y+26.,w-5.,h-29.],0xff303030);
+    u.fill([start+2.,y+2.,2.,20.],PURPLE);
     u.cube(start+14.,y+7.,7.);
-    u.text("FinterLab",start+27.,y+10.,PAPER);
-    u.text(p.page.label(p.lang),x+9.,y+10.,LILAC);
-    u.label(if p.survival {tr("Supervivencia","Survival")}else{tr("Creativo","Creative")},[right-118.,y+4.,88.,19.],MUTED,true);
+    u.text("FinterLab",start+27.,y+10.,INK);
+    u.text(p.page.label(p.lang),x+9.,y+10.,INK);
+    u.label(if p.survival {tr("Supervivencia","Survival")}else{tr("Creativo","Creative")},[right-118.,y+4.,88.,19.],INK,true);
     u.button([right-23.,y+4.,19.,19.],"×",Close,TILE);
-    let step=((h-49.)/8.).floor().min(32.);
+    let step=((h-49.)/8.).floor().min(24.);
     for (i,page) in Page::NAV.into_iter().enumerate() {
         let top=y+30.+i as f32*step;
         let selected=page==p.page || page==Page::Guide && matches!(p.page,Page::Rendering|Page::Outline);
@@ -328,11 +380,9 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         // Original 5x5 glyphs, one horizontal run per stroke.
         let glyph=[ [14,10,31,17,31],[12,31,17,17,31],[4,14,31,14,4],[31,14,4,4,4],
                     [31,21,31,21,31],[31,17,31,4,14],[31,17,21,17,31],[10,31,14,31,10] ][i];
-        for (row,bits) in glyph.into_iter().enumerate(){
-            for col in 0..5 {if bits&(1<<col)!=0 {u.fill([start+8.+col as f32,top+step/2.-3.+row as f32,1.,1.],tint);}}
-        }
+        u.glyph(start+8.,top+step/2.-3.,glyph,tint);
     }
-    u.label(env!("CARGO_PKG_VERSION"),[start+3.,y+h-19.,nav-6.,18.],MUTED,true);
+    u.label(env!("CARGO_PKG_VERSION"),[start+3.,y+h-19.,nav-6.,18.],INK,true);
     let mut rows=p.rows;
     let mut offset=p.offset;
     let left=x+9.;
@@ -372,9 +422,11 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
             (tr("Avisos y pistas","Notices and tips"),if p.prefs.notices{tr("Sí","On")}else{tr("No","Off")},Edit::Notices),
         ].into_iter().enumerate(){
             let row=top+i as f32*28.;
-            u.label(name,[left,row,lw,23.],PAPER,false);
-            u.button([rx,row,rw,23.],value,Preference(edit),TILE);
+            u.label(name,[left,row,lw,20.],PAPER,false);
+            u.button([rx,row,rw,20.],value,Preference(edit),TILE);
         }
+        u.label(tr("Escala del menú","Menu scale"),[left,top+56.,lw,20.],PAPER,false);
+        u.slider([rx,top+56.,rw,20.],Range::Menu);
         u.button([left,bottom-23.,w-18.,23.],tr("Restaurar preferencias generales","Reset general preferences"),Preference(Edit::ResetGeneral),TILE);
         hint=tr("Idioma, avisos y escala del menú.","Language, notices and menu scale.").into();
     } else if p.page==Page::Hud {
@@ -390,13 +442,10 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         ].into_iter().enumerate(){
             u.button([left,top+i as f32*step,lw,bh],text,Preference(edit),if i==0 && v.enabled{ACTIVE}else{TILE});
         }
-        for (i,(title,value,minus,plus)) in [("HUD",v.hud,Edit::Hud(-10),Edit::Hud(10)),
-            (tr("Menú","Menu"),v.menu,Edit::Menu(-10),Edit::Menu(10))].into_iter().enumerate(){
+        for (i,(title,range)) in [("HUD",Range::Hud),(tr("Menú","Menu"),Range::Menu)].into_iter().enumerate(){
             let row=top+(i+3) as f32*step;
-            u.label(title,[left,row,lw-85.,bh],PAPER,false);
-            u.button([left+lw-84.,row,21.,bh],"-",Preference(minus),TILE);
-            u.label(&format!("{value}%"),[left+lw-63.,row,42.,bh],LILAC,true);
-            u.button([left+lw-21.,row,21.,bh],"+",Preference(plus),TILE);
+            u.label(title,[left,row,36.,bh],PAPER,false);
+            u.slider([left+37.,row,lw-37.,bh],range);
         }
         u.button([left,top+5.*step,lw,bh],tr("Restaurar HUD","Reset HUD"),Preference(Edit::ResetHud),TILE);
         let area=[rx,top,rw,body];
@@ -405,7 +454,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         let factor=v.hud as f32/100.;
         let preview=v.bounds(area,[rw*0.62*factor,if v.compact{23.}else{41.}*factor]);
         let [a,b,c,h]=preview;
-        u.fill(preview,BG);
+        u.fill(preview,DARK);
         u.fill([a,b,2.,h],LILAC);
         let ratio=p.stats.map_or(0.65,|s|s.done as f32/s.total.max(1) as f32);
         let text=format!("Y 64 · {:.0}%",ratio*100.);
@@ -442,8 +491,8 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         if p.progress.is_some() {
             u.label(&p.guidance,[left,top+119.,w-18.,17.],GOLD,false);
             u.button([left,bottom-22.,lw,20.],tr("Materiales","Materials"),Tab(Page::Materials),TILE);
-            u.button([rx,bottom-22.,rw/2.-1.,20.],"< Error",Navigate(-1),TILE);
-            u.button([rx+rw/2.+1.,bottom-22.,rw/2.-1.,20.],"Error >",Navigate(1),TILE);
+            u.button([rx,bottom-22.,rw/2.-1.,20.],tr("Anterior","Prev error"),Navigate(-1),TILE);
+            u.button([rx+rw/2.+1.,bottom-22.,rw/2.-1.,20.],tr("Siguiente","Next error"),Navigate(1),TILE);
         }
         hint=format!("{key} · {}",tr("Manual: solo barra. 1–9: reposición automática.","Manual: hotbar only. 1–9: automatic refill."));
     } else if p.page==Page::Building && p.confirm.is_none() {
@@ -479,15 +528,13 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
             u.label(label,[left+17.,row,lw-66.,bh],PAPER,false);
             u.label(&format!("#{color:06X}"),[left+lw-46.,row,44.,bh],MUTED,false);
         }
-        for (i,(name,value,minus,plus)) in [
-            (tr("Grosor","Width"),format!("{} px",v.width),C::Width(-1),C::Width(1)),
-            (tr("Opacidad","Opacity"),format!("{}%",v.opacity),C::Opacity(-10),C::Opacity(10)),
+        for (i,(name,range)) in [
+            (tr("Grosor","Width"),Range::Width),
+            (tr("Opacidad","Opacity"),Range::Opacity),
         ].into_iter().enumerate(){
             let row=top+step*(4+i) as f32;
-            u.label(name,[left,row,lw-78.,bh],PAPER,false);
-            u.button([left+lw-76.,row,19.,bh],"-",Outline(minus),TILE);
-            u.label(&value,[left+lw-57.,row,38.,bh],LILAC,true);
-            u.button([left+lw-19.,row,19.,bh],"+",Outline(plus),TILE);
+            u.label(name,[left,row,50.,bh],PAPER,false);
+            u.slider([left+51.,row,lw-51.,bh],range);
         }
         for (i,(name,on,action)) in [
             (tr("A través de bloques","Through blocks"),v.through,C::Through),
@@ -510,7 +557,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
     } else if p.page==Page::Rendering {
         let v=p.rendering;
         let toggle=|on|if on {tr("Activado","On")}else{tr("Desactivado","Off")};
-        let step=(body/if v.solid {4.}else{5.}).floor().min(34.);
+        let step=(body/if v.solid {4.}else{5.}).floor().min(26.);
         u.label(tr("Render 3D","Rendering"),[left,y+33.,w-200.,17.],LILAC,false);
         u.button([right-184.,y+33.,88.,17.],"Smart Outline",Tab(Page::Outline),ACTIVE);
         u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Tab(Page::Guide),TILE);
@@ -523,16 +570,14 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
             u.label(label,[left,row,w-126.,step-4.],PAPER,false);
             u.button([right-111.,row,102.,step-4.],value,action,if i==0 {PURPLE}else{TILE});
         }
-        for (i,(label,value,less,more)) in [
-            (tr("Tamaño del gizmo","Gizmo size"),v.gizmo_size,GizmoSize(-10),GizmoSize(10)),
-            (tr("Opacidad relativa","Relative opacity"),v.strength(),Strength(-5),Strength(5)),
+        for (i,(label,range)) in [
+            (tr("Tamaño del gizmo","Gizmo size"),Range::Gizmo),
+            (tr("Opacidad relativa","Relative opacity"),Range::Strength),
         ].into_iter().enumerate(){
             if i==1 && v.solid {break;}
             let row=top+step*(3+i) as f32;
-            u.label(label,[left,row,w-126.,step-4.],PAPER,false);
-            u.button([right-111.,row,23.,step-4.],"-",less,TILE);
-            u.label(&format!("{value}%"),[right-88.,row,56.,step-4.],LILAC,true);
-            u.button([right-32.,row,23.,step-4.],"+",more,TILE);
+            u.label(label,[left,row,lw,step-4.],PAPER,false);
+            u.slider([rx,row,rw,step-4.],range);
         }
         hint=tr("Solo cambia la vista. El mundo se conserva.","Preview only. World blocks stay unchanged.").into();
     } else if p.page==Page::Materials && p.progress.is_none() && p.supplies.is_empty() {
@@ -580,12 +625,11 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         u.button([right-222.,y+33.,61.,17.],p.order.label(p.lang),Sort,TILE);
         u.button([right-158.,y+33.,81.,17.],tr("Importar...","Import..."),OpenFolder,TILE);
         u.button([right-74.,y+33.,65.,17.],tr("Actualizar","Refresh"),Refresh,TILE);
-        (rows,offset)=u.listing(p,[left,top,lw,body]);
+        let list_width=if p.selected.is_some(){lw}else{w-18.};
+        (rows,offset)=u.listing(p,[left,top,list_width,body]);
         if let Some(sample)=&p.selected {
             u.sample([rx,top,rw,body-23.],sample,p.angle);
             u.button([rx,bottom-20.,rw,20.],tr("Cargar plano","Load build"),Show,PURPLE);
-        } else {
-            u.placeholder([rx,top,rw,body],tr("Elige un plano","Choose a plan"),".schem / .schematic / .litematic");
         }
         hint=if p.order==crate::shelf::Order::Blocks && p.indexed<p.entries.len() {
             format!("{} {}/{}",tr("Contando bloques","Counting blocks"),p.indexed,p.entries.len())
@@ -596,6 +640,17 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         u.sample([left,top,w-18.,body],sample,p.angle);
         u.button([right-105.,y+31.,96.,19.],tr("Volver","Back"),Tab(Page::Project),TILE);
         hint=tr("La miniatura no mueve el plano.","The preview does not move the plan.").into();
+    } else if p.page==Page::Project && p.live.is_none() && p.current.is_none(){
+        u.label(tr("Abrir un plano","Open a plan"),[left,y+32.,w-18.,18.],PAPER,false);
+        u.recess([left,top,w-18.,62.],TILE);
+        u.label(tr("Elige un archivo de Builds o importa uno nuevo.","Choose a build or import a new file."),[left+5.,top+6.,w-28.,16.],PAPER,false);
+        u.label(".schem  /  .schematic  /  .litematic",[left+5.,top+23.,w-28.,14.],MUTED,false);
+        u.label(ROOT,[left+5.,top+39.,w-28.,15.],MUTED,false);
+        u.button([left,top+68.,lw,20.],tr("Abrir Builds","Open Builds"),Tab(Page::Builds),PURPLE);
+        u.button([rx,top+68.,rw,20.],tr("Importar...","Import..."),OpenFolder,TILE);
+        u.label(tr("Copiar una selección del mundo","Copy a selection from the world"),[left,top+100.,w-18.,18.],PAPER,false);
+        u.label("/flab pos1    /flab pos2    /flab copy",[left,top+120.,w-18.,16.],MUTED,false);
+        hint=tr("Selecciona las dos esquinas antes de copiar.","Select both corners before copying.").into();
     } else if p.page==Page::Project {
         let live=p.live.is_some();
         let pinned=p.stats.is_some();
@@ -624,7 +679,14 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
                     u.label(title,[left+5.,row,lw-59.,14.],tint,false);
                     u.label(&n.to_string(),[left+lw-54.,row,52.,14.],PAPER,true);
                 }
-            } else {u.label(tr("Sin verificación","Not verified"),[left+5.,top+56.,lw-10.,17.],MUTED,false);}
+            } else {
+                u.label(status,[left+5.,top+54.,lw-10.,16.],PAPER,false);
+                if let Some(pose)=p.live {
+                    let [a,b,c]=pose.min;
+                    u.label(&format!("X {a}  Y {b}  Z {c}"),[left+5.,top+72.,lw-10.,15.],MUTED,false);
+                    u.label(&crate::scene::Scene::from_pose(pose).orientation(p.lang),[left+5.,top+89.,lw-10.,15.],MUTED,false);
+                }
+            }
             u.label(&count,[left+5.,top+31.,lw-10.,16.],LILAC,false);
             u.field([left,bottom-19.,lw-52.,19.],&p.filename,tr("Nombre...","Name..."),Name,p.focus);
             u.button([left+lw-50.,bottom-19.,50.,19.],tr("Guardar","Save"),Save,TILE);
@@ -640,10 +702,12 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
             if p.survival {
                 u.button([rx,top+step*3.,rw,bh],if p.smart {tr("Smart · Sí","Smart · On")}else{tr("Smart · No","Smart · Off")},ToggleSmart,if p.smart{ACTIVE}else{TILE});
                 u.button([rx,top+step*4.,rw,bh],if pinned {tr("Materiales","Materials")}else{tr("Fijar guía","Pin guide")},if pinned{Tab(Page::Materials)}else{Guide},TILE);
-            }else {u.button([rx,top+step*3.,rw,bh],tr("Colocar...","Place..."),Place,TILE);}
+            }else {
+                u.button([rx,top+step*3.,rw,bh],tr("Comprobar","Check"),Check,TILE);
+                u.button([rx,top+step*4.,rw,bh],tr("Colocar...","Place..."),Place,TILE);
+            }
             u.button([rx,top+step*5.,rw,bh],tr("Quitar guía...","Remove guide..."),Hide,TILE);
         }else if p.current.is_some(){u.button([rx,top,rw,21.],tr("Volver a mostrar","Show again"),Paste,PURPLE);}
-        else {u.placeholder([rx,top,rw,body],tr("Abre Builds","Open Builds"),".schem / .litematic");}
         hint=if p.focus==Some(Name){format!("{ROOT}{}",p.folder)}else if let Some(pose)=p.live {
             let [a,b,c]=pose.min;format!("{status} · {} {a} {b} {c} · {}",tr("Origen","Origin"),p.progress.as_deref().unwrap_or(""))
         }else{tr("Importa un archivo o copia una selección.","Import a file or copy a selection.").into()};
@@ -684,8 +748,8 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
                     let all=tr("Todas las capas","All layers");
                     let caption=format!("{all} · {}",p.shortcut(Key::AllLayers));
                     u.button([rx,top+3.*step,rw,bh],&caption,Layer(0),ACTIVE);
-                    u.button([rx,top+4.*step,bw,bh],"< Error",Navigate(-1),TILE);
-                    u.button([rx+bw+4.,top+4.*step,bw,bh],"Error >",Navigate(1),TILE);
+                    u.button([rx,top+4.*step,bw,bh],tr("Anterior","Prev error"),Navigate(-1),TILE);
+                    u.button([rx+bw+4.,top+4.*step,bw,bh],tr("Siguiente","Next error"),Navigate(1),TILE);
                 } else {
                     u.label(tr("Construye a mano","Build by hand"),[rx,top+2.*step,rw,bh],GREEN,true);
                     u.button([rx,top+3.*step,rw,bh],tr("Fijar guía","Pin guide"),Guide,PURPLE);
@@ -713,15 +777,14 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
              }
              else if p.survival {tr("Fija la guía para consultar materiales y progreso.","Pin the guide for materials and progress.").into()}
              else if p.overlay {tr("Se reemplazan bloques. El aire deja el mundo intacto.","Blocks are replaced. Air leaves the world intact.").into()}
-             else {tr("< y > giran la miniatura. Girar 90° cambia el plano.","< and > rotate the preview. Turn 90° changes the plan.").into()};
+             else {tr("Girar 90° cambia el plano en el mundo.","Turn 90° rotates the plan in the world.").into()};
     }
-    u.fill([x,y+h-19.,w,19.],0xff101320);
-    for &(r,c) in &u.targets {if p.blocked(c) {u.d.fill(r.map(|v|v*scale),0x99141820);}}
+    u.fill([x+4.,y+h-20.,w-9.,15.],DARK);
     let (msg,tint)=if p.capture.is_some(){(tr("Pulsa la nueva combinación · Esc cancela","Press a new combination · Esc cancels"),LILAC)}else if let Some((s,err))=p.notice.as_ref().filter(|(_,err)|*err || p.prefs.notices) {(s.as_str(),if *err{GOLD}else{GREEN})}
         else if let Some(s)=p.pose_error.as_deref() {(s,RED)}
         else if let Some(s)=p.key_warning.as_deref().filter(|_|p.prefs.notices && p.confirm.is_none() && !matches!(p.page,Page::Materials|Page::Rendering) && p.focus.is_none()) {(s,GOLD)}
         else{(hint.as_str(),MUTED)};
-    u.label(msg,[left,y+h-19.,w-18.,19.],tint,false);
+    u.label(msg,[left,y+h-20.,w-18.,15.],tint,false);
     for (r,_) in &mut u.targets {*r=r.map(|v|v*scale);}
     (u.targets,rows,offset)
 }
@@ -734,6 +797,12 @@ mod tests {
     struct TestDraw([f32;2],usize);
     impl DrawContext for TestDraw {
         fn size(&self)->[f32;2]{self.0}
+        fn widget_button(&mut self,r:Rect,_:&mod_api::Text,_:bool,_:bool)->Result<(),mod_api::TextFormError>{
+            self.fill(r,0);Ok(())
+        }
+        fn gui_nine_slice(&mut self,name:&str,r:Rect,_:u32){
+            assert!(name.starts_with("gui/sprites/"));self.fill(r,0);
+        }
         fn fill(&mut self,[x,y,w,h]:Rect,_:u32) {
             assert!(x>=0. && y>=0. && w>0. && h>0. && x+w<=self.0[0] && y+h<=self.0[1]);
         }
@@ -782,6 +851,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn vanilla_ranges_snap_at_release_and_do_not_resize_during_drag(){
+        for (page,range) in [(Page::Settings,Range::Menu),(Page::Hud,Range::Hud),(Page::Rendering,Range::Gizmo),
+            (Page::Rendering,Range::Strength),(Page::Outline,Range::Width),(Page::Outline,Range::Opacity)] {
+            let mut p=Panel::default();
+            p.page=page;
+            p.rendering.solid=false;
+            p.targets=paint(&mut TestDraw([410.,240.],0),[0.;2],&p,|_,_,_,_|false).0;
+            let [x,y,w,h]=p.targets.iter().find(|(_,c)|*c==Slider(range)).unwrap().0;
+            let before=range.value(&p);
+            p.click([x+w/2.,y+h/2.]);
+            p.drag_to([900.,y]);
+            assert_eq!(p.sliding.unwrap().2,range.limits().1);
+            assert_eq!(range.value(&p),before);
+            assert!(p.pending.is_none());
+            p.release_slider([-2.,y]);
+            assert_eq!(p.pending,Some(range.adjust(range.limits().0-before)));
+            assert!(p.sliding.is_none());
+        }
+    }
     #[test]
     fn classic_hud_drag_clamps_independently_of_menu_scale(){
         for menu in [60,100,140] {

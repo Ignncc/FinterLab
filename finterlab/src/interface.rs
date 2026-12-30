@@ -100,7 +100,7 @@ impl Preferences {
         let width=lines.iter().map(|(s,_)|d.text_width(s)).fold(0.,f32::max)+14.;
         let r=self.bounds([4.,4.,sw-8.,sh-8.],[width*scale,height*scale]);
         let [x,y,w,h]=r;
-        d.fill(r,0xee141820);
+        d.fill(r,0xdd171717);
         d.fill([x,y,2.*scale,h],LILAC);
         for (i,&(line,tint)) in lines.iter().enumerate(){
             let s=crate::guide::fit(line,positioned && i==1,w/scale-13.,|v|d.text_width(v));
