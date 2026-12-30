@@ -113,6 +113,48 @@ pub fn message(p:&Panel,c:Click)->String {
     }.into()
 }
 
+fn overlap([x,y,w,h]:Rect,[a,b,u,v]:Rect)->f32 {
+    ((x+w).min(a+u)-x.max(a)).max(0.)*((y+h).min(b+v)-y.max(b)).max(0.)
+}
+
+// Prefer unused space beside the menu. In small windows minimize the
+// occupied control area, never covering the pointer or the hovered control.
+fn place([sw,sh]:[f32;2],[w,h]:[f32;2],anchor:Rect,targets:&[(Rect,Click)])->Option<Rect>{
+    let [x,y,u,v]=anchor;
+    let right=sw-w-2.;
+    let bottom=sh-h-2.;
+    if right<2. || bottom<2. {return None;}
+    let mut best=None;
+    let mut score=f32::INFINITY;
+    for a in [x+u+5.,x-w-5.,x+(u-w)/2.,2.,right] {
+        for b in [y+(v-h)/2.,y+v+5.,y-h-5.,2.,bottom] {
+            let r=[a.clamp(2.,right),b.clamp(2.,bottom),w,h];
+            if overlap(r,[x-2.,y-2.,u+4.,v+4.])>0. {continue;}
+            let area=targets.iter().map(|&(t,_)|overlap(t,r)).sum::<f32>();
+            let distance=(r[0]-x+(w-u)/2.).abs()+(r[1]-y+(h-v)/2.).abs();
+            let cost=area*10.+distance;
+            if cost<score {best=Some(r);score=cost;}
+        }
+    }
+    best
+}
+
+fn wrap(text:&str,limit:f32,mut width:impl FnMut(&str)->f32)->Vec<String>{
+    let mut lines=Vec::new();
+    let mut rest=text.trim();
+    while !rest.is_empty() && lines.len()<5 {
+        if width(rest)<=limit {lines.push(rest.to_owned());break;}
+        let fit=crate::guide::fit(rest,false,limit,&mut width);
+        if lines.len()==4 {lines.push(fit.into_owned());break;}
+        let prefix=fit.trim_end_matches('…');
+        let cut=prefix.rfind(' ').unwrap_or(prefix.len());
+        if cut==0 {break;}
+        lines.push(rest[..cut].to_owned());
+        rest=rest[cut..].trim_start();
+    }
+    lines
+}
+
 pub fn draw(d:&mut dyn DrawContext,p:&Panel,targets:&[(Rect,Click)],mouse:[f32;2],now:u64)->Option<Hover> {
     if p.drag.is_some() || p.sliding.is_some() || p.capture.is_some(){return None;}
     let &(rect,action)=targets.iter().rev().find(|(r,_)|inside(*r,mouse))?;
@@ -120,29 +162,42 @@ pub fn draw(d:&mut dyn DrawContext,p:&Panel,targets:&[(Rect,Click)],mouse:[f32;2
     if now.saturating_sub(since)>=350 {
         let [sw,sh]=d.size();
         let text=message(p,action).replace('§',"");
-        let limit=(sw-18.).min(224.);
+        let limit=(sw-18.).min((sw*0.45).clamp(116.,208.));
         if limit<20. || sh<52. {return None;}
-        let mut lines=vec![String::new()];
-        for word in text.split_whitespace(){
-            let i=lines.len()-1;
-            if !lines[i].is_empty() && d.text_width(&lines[i])+d.text_width(word)+5.>limit {
-                if i==3 {break;}
-                lines.push(String::new());
-            }
-            let i=lines.len()-1;
-            if !lines[i].is_empty(){lines[i].push(' ');}
-            lines[i].push_str(word);
-        }
+        let lines=wrap(&text,limit,|v|d.text_width(v));
+        if lines.is_empty(){return None;}
         let w=lines.iter().map(|s|d.text_width(s)).fold(0.,f32::max).min(limit)+12.;
         let h=lines.len() as f32*11.+8.;
-        let x=(mouse[0]+7.).min(sw-w-2.).max(1.);
-        let y=if rect[1]+rect[3]+h+5.<=sh {rect[1]+rect[3]+3.}else{(rect[1]-h-3.).max(0.)};
-        d.fill([x,y,w,h],LILAC);
-        d.fill([x+1.,y+1.,w-2.,h-2.],BG);
+        let Some([x,y,_,_])=place([sw,sh],[w,h],rect,targets) else{return Some((action,rect,since));};
+        d.fill([x,y,w,h],0xff080808);
+        d.fill_gradient([x+1.,y+1.,w-2.,h-2.],0xff9868c2,0xff512a72);
+        d.fill([x+2.,y+2.,w-4.,h-4.],0xff18151b);
         for (i,s) in lines.iter().enumerate(){
-            let text=crate::guide::fit(s,false,limit,|v|d.text_width(v));
-            d.text(&text,[x+6.,y+5.+11.*i as f32],PAPER,false);
+            d.text(s,[x+6.,y+5.+11.*i as f32],PAPER,true);
         }
     }
     Some((action,rect,since))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn prefers_space_outside_controls_even_at_corners(){
+        for x in [0.,100.,220.] {for y in [0.,80.,180.] {
+            let anchor=[x,y,72.,24.];
+            let rect=place([292.,204.],[130.,52.],anchor,&[(anchor,Click::Close)]).unwrap();
+            assert_eq!(overlap(rect,anchor),0.);
+            assert_eq!(overlap(rect,[0.,0.,292.,204.]),130.*52.);
+        }}
+        let crowded=[( [0.,0.,150.,180.],Click::Model)];
+        let r=place([320.,180.],[120.,48.],[80.,44.,42.,16.],&crowded).unwrap();
+        assert_eq!(overlap(r,crowded[0].0),0.);
+    }
+    #[test]
+    fn wraps_long_localized_names_without_splitting_utf8(){
+        let lines=wrap("Ctrl+Á · construcción_árbol_muy_largo.schem",72.,|s|s.chars().count() as f32*6.);
+        assert!(lines.iter().all(|s|s.chars().count()<=12));
+        assert_eq!(lines.join(""),"Ctrl+Á ·construcción_árbol_muy_largo.schem");
+    }
 }
