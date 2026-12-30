@@ -19,6 +19,7 @@ pub fn message(p:&Panel,c:Click)->String {
         Redo=>Some(Key::Redo),Outline(Change::Cycle)=>Some(Key::Outline),_=>None,
     };
     if let Some(k)=key {
+        if let Some(w)=p.bindings.as_ref().and_then(|b|b.warning_for_action(k,p.lang)){return w;}
         let action=match k {
             Key::Menu=>t("Abre FinterLab en un mundo local.","Open FinterLab in a local world."),
             Key::Move=>t("Mueve con el botón central. Desfija la guía.","Move with middle mouse. Unpins the guide."),
@@ -35,6 +36,15 @@ pub fn message(p:&Panel,c:Click)->String {
         return format!("{} · {action}",p.shortcut(k));
     }
     match c {
+        KeySearch=>t("Busca una acción o tecla.","Find an action or key."),
+        Scroll(_)=>t("Desplaza la lista de acciones.","Scroll the action list."),
+        Assign(_,true)=>t("Restaura el atajo de esta acción.","Restore this action's shortcut."),
+        Assign(_,false)=>t("Deja la acción sin tecla. /flab abre el menú.","Clear the binding. /flab opens the menu."),
+        Pick(_)=>t("Edita el color RGB o hexadecimal.","Edit RGB or hex color."),
+        Fold=>t("Muestra u oculta las transformaciones.","Show or hide transformations."),
+        ChooseOrder|SetOrder(_)=>t("Ordena la biblioteca de planos.","Sort your builds."),
+        Coord(..)=>t("Arrastra o escribe la coordenada y pulsa Enter. Desfija la guía.","Drag or type a coordinate and press Enter. Unpins the guide."),
+        Turn(..)=>t("Giro relativo de 90° por paso. Desfija la guía.","Relative rotation in 90° steps. Unpins the guide."),
         Tab(page)=>match page {
             Page::Project=>t("Consulta el plano y el progreso verificado.","View the plan and verified progress."),
             Page::Builds=>t("Busca, importa o carga un plano.","Find, import or load a plan."),
@@ -48,6 +58,13 @@ pub fn message(p:&Panel,c:Click)->String {
             Page::Outline=>t("Elige contornos por estado verificado.","Choose outlines by verified status."),
         },
         Preference(edit)=>match edit {
+            Edit::Side=>t("Alterna la barra izquierda y derecha.","Switch sidebar between left and right."),
+            Edit::Icons=>t("Alterna iconos y nombres completos.","Toggle icons and full labels."),
+            Edit::First=>t("Elige la página inicial si no se recuerda la última.","Choose the start page when last page is off."),
+            Edit::Remember=>t("Abre la última pestaña visitada.","Open the last visited tab."),
+            Edit::Shift(..)=>t("Cambia la posición de esta pestaña.","Reorder this tab."),
+            Edit::Alpha(_)=>t("Cambia solo la opacidad del fondo del HUD.","Adjust HUD background opacity only."),
+            Edit::Field(_)=>t("Muestra u oculta este dato del HUD.","Show or hide this HUD field."),
             Edit::Toggle=>t("Muestra u oculta el HUD del mundo.","Show or hide the in-world HUD."),
             Edit::Compact=>t("Alterna resumen y detalles de la guía.","Switch between summary and detailed guide."),
             Edit::Corner=>t("Cambia de esquina o recupera la posición propia.","Cycle corners or restore custom placement."),
@@ -71,6 +88,9 @@ pub fn message(p:&Panel,c:Click)->String {
         Strength(_)=>t("Ajusta la opacidad relativa del holograma.","Adjust relative hologram opacity."),
         GizmoSize(_)=>t("Escala flechas, anillos y sus zonas de selección.","Scale handles, rings and hit areas."),
         Outline(change)=>match change {
+            Change::Models=>t("Muestra u oculta el holograma.","Show or hide hologram models."),
+            Change::Lines=>t("Muestra u oculta los contornos.","Show or hide outlines."),
+            Change::Rgb(..)=>t("Canales 0–255 o #RRGGBB. Enter aplica.","Channels 0–255 or #RRGGBB. Enter applies."),
             Change::Color(_)=>t("Cambia el color. RGB libre en Ajustes de mods.","Cycle color. Custom RGB in mod settings."),
             Change::Width(_)=>t("Cambia el grosor en píxeles.","Change stroke width in pixels."),
             Change::Opacity(_)=>t("Ajusta solo la opacidad de líneas.","Adjust line opacity independently."),
@@ -99,7 +119,6 @@ pub fn message(p:&Panel,c:Click)->String {
         Search=>t("Busca por nombre de archivo.","Search by file name."),
         Name=>t("Escribe un nombre nuevo sin extensión.","Enter a new name without extension."),
         Filter(_)=>t("Filtra archivos por formato.","Filter files by format."),
-        Sort=>t("Nombre, tamaño, tipo, uso reciente o bloques. El recuento puede tardar.","Name, size, type, recent or blocks. Counting can take time."),
         View(_)|Model=>t("Gira solo la miniatura.","Rotate only the preview."),
         Preview=>t("Prepara una miniatura del plano activo.","Prepare an active plan preview."),
         Show=>t("Abre la vista en el mundo. Ajusta y confirma después.","Preview in the world. Adjust and confirm later."),
@@ -116,30 +135,20 @@ pub fn message(p:&Panel,c:Click)->String {
     }.into()
 }
 
+#[cfg(test)]
 fn overlap([x,y,w,h]:Rect,[a,b,u,v]:Rect)->f32 {
     ((x+w).min(a+u)-x.max(a)).max(0.)*((y+h).min(b+v)-y.max(b)).max(0.)
 }
 
-// Prefer unused space beside the menu. In small windows minimize the
-// occupied control area, never covering the pointer or the hovered control.
-fn place([sw,sh]:[f32;2],[w,h]:[f32;2],anchor:Rect,targets:&[(Rect,Click)])->Option<Rect>{
-    let [x,y,u,v]=anchor;
+// Mouse and hit targets are already in screen coordinates.
+fn place([sw,sh]:[f32;2],[w,h]:[f32;2],[x,y]:[f32;2])->Option<Rect>{
     let right=sw-w-2.;
     let bottom=sh-h-2.;
     if right<2. || bottom<2. {return None;}
-    let mut best=None;
-    let mut score=f32::INFINITY;
-    for a in [x+u+5.,x-w-5.,x+(u-w)/2.,2.,right] {
-        for b in [y+(v-h)/2.,y+v+5.,y-h-5.,2.,bottom] {
-            let r=[a.clamp(2.,right),b.clamp(2.,bottom),w,h];
-            if overlap(r,[x-2.,y-2.,u+4.,v+4.])>0. {continue;}
-            let area=targets.iter().map(|&(t,_)|overlap(t,r)).sum::<f32>();
-            let distance=(r[0]-x+(w-u)/2.).abs()+(r[1]-y+(h-v)/2.).abs();
-            let cost=area*10.+distance;
-            if cost<score {best=Some(r);score=cost;}
-        }
-    }
-    best
+    let a=if x+8.<=right {x+8.}else{x-w-8.};
+    let b=if y+8.<=bottom {y+8.}else{y-h-8.};
+    let r=[a.clamp(2.,right),b.clamp(2.,bottom),w,h];
+    (!inside(r,[x,y])).then_some(r)
 }
 
 fn wrap(text:&str,limit:f32,mut width:impl FnMut(&str)->f32)->Vec<String>{
@@ -159,7 +168,7 @@ fn wrap(text:&str,limit:f32,mut width:impl FnMut(&str)->f32)->Vec<String>{
 }
 
 pub fn draw(d:&mut dyn DrawContext,p:&Panel,targets:&[(Rect,Click)],mouse:[f32;2],now:u64)->Option<Hover> {
-    if p.drag.is_some() || p.sliding.is_some() || p.capture.is_some(){return None;}
+    if p.drag.is_some() || p.sliding.is_some() || p.capture.is_some() || p.number.is_some(){return None;}
     let &(rect,action)=targets.iter().rev().find(|(r,_)|inside(*r,mouse))?;
     if !p.prefs.notices && !(p.pose_error.is_some() && matches!(action,Click::Place|Click::Check|Click::Guide)){
         return None;
@@ -174,10 +183,9 @@ pub fn draw(d:&mut dyn DrawContext,p:&Panel,targets:&[(Rect,Click)],mouse:[f32;2
         if lines.is_empty(){return None;}
         let w=lines.iter().map(|s|d.text_width(s)).fold(0.,f32::max).min(limit)+12.;
         let h=lines.len() as f32*11.+8.;
-        let Some([x,y,_,_])=place([sw,sh],[w,h],rect,targets) else{return Some((action,rect,since));};
-        d.fill([x,y,w,h],0xff080808);
-        d.fill_gradient([x+1.,y+1.,w-2.,h-2.],0xff9868c2,0xff512a72);
-        d.fill([x+2.,y+2.,w-4.,h-4.],0xff18151b);
+        let Some([x,y,_,_])=place([sw,sh],[w,h],mouse) else{return Some((action,rect,since));};
+        d.fill([x,y,w,h],EDGE);
+        d.fill([x+1.,y+1.,w-2.,h-2.],BG);
         for (i,s) in lines.iter().enumerate(){
             d.text(s,[x+6.,y+5.+11.*i as f32],PAPER,true);
         }
@@ -219,16 +227,14 @@ mod tests {
         assert_eq!(d.0.concat(),"minecraft:spruce_trapdoor");
     }
     #[test]
-    fn prefers_space_outside_controls_even_at_corners(){
+    fn stays_near_pointer_even_at_corners(){
         for x in [0.,100.,220.] {for y in [0.,80.,180.] {
-            let anchor=[x,y,72.,24.];
-            let rect=place([292.,204.],[130.,52.],anchor,&[(anchor,Click::Close)]).unwrap();
-            assert_eq!(overlap(rect,anchor),0.);
+            let rect=place([292.,204.],[130.,52.],[x,y]).unwrap();
+            assert!(!inside(rect,[x,y]));
+            assert!((x-x.clamp(rect[0],rect[0]+rect[2])).abs()<=8.);
+            assert!((y-y.clamp(rect[1],rect[1]+rect[3])).abs()<=8.);
             assert_eq!(overlap(rect,[0.,0.,292.,204.]),130.*52.);
         }}
-        let crowded=[( [0.,0.,150.,180.],Click::Model)];
-        let r=place([320.,180.],[120.,48.],[80.,44.,42.,16.],&crowded).unwrap();
-        assert_eq!(overlap(r,crowded[0].0),0.);
     }
     #[test]
     fn wraps_long_localized_names_without_splitting_utf8(){

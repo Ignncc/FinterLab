@@ -19,10 +19,6 @@ impl Order {
         match self {Self::Name=>"A–Z",Self::Largest=>lang.text("Mayor","Largest"),
             Self::Smallest=>lang.text("Menor","Smallest"),Self::Format=>lang.text("Tipo","Type"),Self::Recent=>lang.text("Reciente","Recent"),Self::Blocks=>lang.text("Bloques","Blocks")}
     }
-    fn next(self)->Self {
-        match self {Self::Name=>Self::Largest,Self::Largest=>Self::Smallest,
-            Self::Smallest=>Self::Format,Self::Format=>Self::Recent,Self::Recent=>Self::Blocks,Self::Blocks=>Self::Name}
-    }
 }
 
 impl Kind {
@@ -122,9 +118,9 @@ impl Sample {
 }
 
 #[derive(Default,Debug,Copy,Clone,PartialEq,Eq)]
-pub enum Page { #[default] Project, Builds, Guide, Building, Materials, Hud, Controls, Settings, Rendering, Outline }
+pub enum Page { Project, #[default] Builds, Guide, Building, Materials, Hud, Controls, Settings, Rendering, Outline }
 impl Page {
-    pub const NAV:[Self;8]=[Self::Project,Self::Builds,Self::Guide,Self::Building,Self::Materials,Self::Hud,Self::Controls,Self::Settings];
+    pub const NAV:[Self;8]=[Self::Builds,Self::Project,Self::Building,Self::Materials,Self::Guide,Self::Hud,Self::Controls,Self::Settings];
     pub fn label(self,l:Language)->&'static str {
         match self {
             Self::Project=>l.text("Proyecto","Project"), Self::Builds=>"Builds",
@@ -138,7 +134,8 @@ impl Page {
 
 #[derive(Debug,Copy,Clone,PartialEq,Eq)]
 pub enum Click {
-    Capture(Shortcut), Bind, ResetKeys,
+    Coord(usize,i32),Turn(usize,i32),Pick(usize),Fold,ChooseOrder,SetOrder(Order),
+    Capture(Shortcut), Bind, ResetKeys, KeySearch, Assign(Shortcut,bool), Scroll(i32),
     Tab(Page), Preference(crate::interface::Edit), DragArea, DragHud, Slider(Range),
     ToggleSmart, SmartSlot(i32), ToggleOrientation, ToggleVisual, ToggleStrict,
     RenderMode, Faces, Frustum, Strength(i32), GizmoSize(i32),
@@ -146,33 +143,64 @@ pub enum Click {
     Guide, Layer(i32), Navigate(i32), MatScope(bool), MatPrev, MatNext, MatSearch,
     MatFilter, MatSort, StopBuild, MatExport, MatReset,
     Close, OpenFolder, Refresh, Parent, Select(usize), Search, Name, Reset,
-    Filter(Option<Kind>), Sort, Prev, Next, View(i32), Model, Preview, Show, Save,
+    Filter(Option<Kind>), Prev, Next, View(i32), Model, Preview, Show, Save,
     Move, Rings, Rotate, Flip, Overlay, Check, Place, Cancel, Confirm, Hide, Paste, Undo, Redo,
 }
 
 #[derive(Debug,Copy,Clone,PartialEq,Eq)]
-pub enum Range { Menu,Hud,Gizmo,Strength,Width,Opacity }
+pub enum Range { Menu,Hud,Alpha,Gizmo,Strength,Width,Opacity,Slot,Coord(usize),Turn(usize),Channel(usize,usize),Hex(usize) }
 impl Range {
     pub fn limits(self)->(i32,i32,i32){
         match self {
             Self::Menu|Self::Hud|Self::Gizmo=>(60,140,10),
+            Self::Alpha=>(0,100,5),
             Self::Strength=>(25,150,5),Self::Width=>(1,5,1),Self::Opacity=>(10,100,10),
+            Self::Slot=>(0,9,1),Self::Channel(..)=>(0,255,1),Self::Hex(_)=>(0,0xffffff,1),
+            Self::Coord(1)=>(-20_000_000,19_999_999,1),Self::Coord(_)=>(-30_000_000,29_999_999,1),
+            Self::Turn(_)=>(-270,270,90),
         }
     }
     pub fn value(self,p:&Panel)->i32{
         match self {
             Self::Menu=>p.prefs.menu.into(),Self::Hud=>p.prefs.hud.into(),
+            Self::Alpha=>p.prefs.alpha.into(),
             Self::Gizmo=>p.rendering.gizmo_size as i32,Self::Strength=>p.rendering.strength() as i32,
             Self::Width=>p.rendering.outline.width.into(),Self::Opacity=>p.rendering.outline.opacity.into(),
+            Self::Coord(a)=>p.live.map_or(0,|v|v.min[a]),Self::Turn(_)=>0,Self::Slot=>p.smart_slot.into(),
+            Self::Channel(i,k)=>((p.rendering.outline.colors[i]>>(16-8*k))&255) as i32,
+            Self::Hex(i)=>p.rendering.outline.colors[i] as i32,
         }
     }
     pub fn adjust(self,delta:i32)->Click {
         use crate::{interface::Edit,outline::Change};
         match self {
             Self::Menu=>Click::Preference(Edit::Menu(delta as i8)),Self::Hud=>Click::Preference(Edit::Hud(delta as i8)),
+            Self::Alpha=>Click::Preference(Edit::Alpha(delta as i8)),
             Self::Gizmo=>Click::GizmoSize(delta),Self::Strength=>Click::Strength(delta),
             Self::Width=>Click::Outline(Change::Width(delta as i8)),Self::Opacity=>Click::Outline(Change::Opacity(delta as i8)),
+            Self::Slot=>Click::SmartSlot(delta),Self::Coord(i)=>Click::Coord(i,delta),Self::Turn(i)=>Click::Turn(i,delta),
+            Self::Channel(i,_)|Self::Hex(i)=>Click::Outline(Change::Rgb(i,delta as u32)),
         }
+    }
+    pub fn format(self,value:i32)->String{
+        match self {
+            Self::Hex(_)=>format!("#{value:06X}"),Self::Width=>format!("{value} px"),
+            Self::Coord(_)|Self::Slot|Self::Channel(..)=>value.to_string(),
+            Self::Turn(_)=>format!("{value:+}°"),_=>format!("{value}%"),
+        }
+    }
+    fn apply(self,p:&mut Panel,value:i32){
+        let old=self.value(p);
+        if value==old {return;}
+        let arg=match self {
+            Self::Channel(i,k)=>{
+                let shift=16-8*k;
+                (Self::Hex(i).value(p)&!(255<<shift))|(value<<shift)
+            }
+            Self::Hex(_)=>value,
+            _=>value-old,
+        };
+        p.queue(self.adjust(arg));
     }
 }
 
@@ -190,6 +218,14 @@ pub struct Panel {
     pub prefs:crate::interface::Preferences,
     pub drag:Option<([f32;2],Rect)>,
     pub sliding:Option<(Range,Rect,i32)>,
+    pub press_x:f32,
+    pub moved:bool,
+    pub number:Option<(Range,String)>,
+    pub picker:Option<usize>,
+    pub folded:bool,
+    pub dropdown:bool,
+    pub key_query:String,
+    pub key_offset:usize,
     pub bindings:Option<Arc<Bindings>>,
     pub capture:Option<Shortcut>,
     pub binding:Option<(Shortcut,String,u32)>,
@@ -354,14 +390,22 @@ impl Panel {
 
     pub fn push(&mut self,c:Option<char>) {
         use Click::*;
+        if let Some((_,s))=&mut self.number {
+            if let Some(c)=c {
+                if !c.is_control() && c!='§' && s.len()<12 {s.push(c);}
+            }else{s.pop();}
+            self.notice=None;
+            return;
+        }
         let field=match self.focus {Some(Search)=>&mut self.query,Some(Name)=>&mut self.filename,
-            Some(MatSearch) if self.page==Page::Materials=>&mut self.mat_query,_=>return};
+            Some(KeySearch)=>&mut self.key_query,Some(MatSearch) if self.page==Page::Materials=>&mut self.mat_query,_=>return};
         match c {
             None=>{field.pop();}
             Some(c) if !c.is_control() && c!='§' && field.chars().count()<48=>field.push(c),
             _=>return,
         }
         if self.focus==Some(Search){self.filter_files();}
+        if self.focus==Some(KeySearch){self.key_offset=0;self.hover=None;}
         if self.focus==Some(MatSearch){self.filter_materials();self.mat_save=8;}
         self.targets.clear();
         self.notice=None;
@@ -370,6 +414,7 @@ impl Panel {
     pub fn blocked(&self,c:Click)->bool {
         use Click::*;
         if let Slider(range)=c {return self.blocked(range.adjust(0));}
+        if self.survival && matches!(c,Place|Check|Undo|Redo|Overlay|StopBuild){return true;}
         if !self.survival && matches!(c,Outline(crate::outline::Change::Advance|crate::outline::Change::Focus)){return true;}
         if self.pose_error.is_some() && matches!(c,Place|Check|Guide){return true;}
         self.busy && !matches!(c,Tab(_)|Close|Cancel|Preference(_)|StopBuild|RenderMode|Faces|Frustum|Strength(_)|GizmoSize(_)|Outline(_)|DragArea|DragHud)
@@ -379,6 +424,8 @@ impl Panel {
         use Click::*;
         if self.pending.is_some() || self.blocked(what){return;}
         self.sliding=None;
+        self.number=None;
+        self.dropdown=false;
         self.hover=None;
         if self.confirm.is_some() && !matches!(what,Cancel|Confirm|Close){return;}
         self.notice=None;
@@ -386,19 +433,28 @@ impl Panel {
         self.focus=None;
         self.targets.clear();
         match what {
+            Pick(i)=>self.picker=(self.picker!=Some(i)).then_some(i),
+            Fold=>self.folded=!self.folded,
+            SetOrder(order)=>{self.order=order;self.reorder();}
             Capture(action)=>self.capture=Some(action),
-            Search|Name|MatSearch=>self.focus=Some(what),
+            Scroll(n)=>{
+                let max=self.key_list().count().saturating_sub(self.rows.max(1));
+                self.key_offset=self.key_offset.saturating_add_signed(n as isize).min(max);
+                self.focus=Some(KeySearch);
+            }
+            Assign(action,reset)=>{self.binding=Some(action.assignment(reset));self.pending=Some(Bind);}
+            Search|Name|MatSearch|KeySearch=>self.focus=Some(what),
             MatFilter=>{self.mat_filter=self.mat_filter.next();self.filter_materials();self.mat_save=1;}
             MatSort=>{self.mat_sort=self.mat_sort.next();self.filter_materials();self.mat_save=1;}
             MatReset=>{self.mat_query.clear();self.filter_materials();self.mat_save=1;}
             Filter(k)=>{self.filter=k;self.filter_files();}
-            Sort=>{self.order=self.order.next();self.reorder();}
             Reset=>{self.query.clear();self.filter_files();}
             Prev|Next=>self.page(what==Next),
             View(step)=>self.angle=(self.angle+step).rem_euclid(8),
             Model=>self.angle=(self.angle+1)%8,
             Tab(page)=>{
                 self.page=page;
+                self.picker=None;
                 self.preview=None;
                 self.drag=None;
                 self.angle=0;
@@ -428,8 +484,15 @@ impl Panel {
     pub fn drag_to(&mut self,at:[f32;2]) {
         if let Some((range,[x,_,w,_],value))=&mut self.sliding {
             let (min,max,step)=range.limits();
-            let t=((at[0]-*x)/w.max(1.)).clamp(0.,1.);
-            *value=min+(t*((max-min)/step) as f32).round() as i32*step;
+            let dx=at[0]-self.press_x;
+            if dx.abs()>=1. {self.moved=true;}
+            if matches!(range,Range::Coord(_)|Range::Turn(_)){
+                let initial=if let Range::Coord(a)=*range {self.live.map_or(0,|v|v.min[a])}else{0};
+                *value=(initial+(dx/(if step==90 {14.}else{3.})).round() as i32*step).clamp(min,max);
+            }else if !matches!(range,Range::Hex(_)) && self.moved {
+                let t=((at[0]-*x)/w.max(1.)).clamp(0.,1.);
+                *value=min+(t*(max-min) as f32).round() as i32;
+            }
         }
         if let Some((grab,area))=self.drag {
             self.prefs.corner=4;
@@ -439,16 +502,28 @@ impl Panel {
     pub fn release_slider(&mut self,at:[f32;2]){
         self.drag_to(at);
         if let Some((range,_,value))=self.sliding.take(){
-            let delta=value-range.value(self);
-            if delta!=0 {self.queue(range.adjust(delta));}
+            if !self.moved || matches!(range,Range::Hex(_)){self.number=Some((range,String::new()));}
+            else {range.apply(self,value);}
         }
     }
     pub fn click(&mut self,at:[f32;2]) {
         use Click::*;
+        self.number=None;
+        if self.dropdown {
+            let pick=self.targets.iter().find(|(r,c)|matches!(c,SetOrder(_)) && inside(*r,at)).copied();
+            self.dropdown=false;
+            self.targets.clear();
+            if let Some((_,c))=pick{self.queue(c);}
+            return;
+        }
         if let Some((rect,what))=self.targets.iter().rev().find(|(r,_)|inside(*r,at)).copied() {
-            if let Slider(range)=what {
+            if what==ChooseOrder && !self.blocked(what) {self.dropdown=true;self.hover=None;}
+            else if let Slider(range)=what {
                 if self.pending.is_none() && !self.blocked(what) {
                     self.hover=None;
+                    self.focus=None;
+                    self.capture=None;
+                    self.press_x=at[0];self.moved=false;
                     self.sliding=Some((range,rect,range.value(self)));
                     self.drag_to(at);
                 }
@@ -466,6 +541,11 @@ impl Panel {
     pub fn shortcut(&self,action:Shortcut)->String {
         self.bindings.as_ref().map_or_else(||"–".into(),|b|b.label_for(action,self.lang))
     }
+    pub fn key_list(&self)->impl Iterator<Item=Shortcut>+'_ {
+        let q=self.key_query.to_lowercase();
+        crate::shortcuts::inventory().filter(move |&(a,id)|q.is_empty() || id.contains(&q)
+            || a.title(self.lang).to_lowercase().contains(&q) || self.shortcut(a).to_lowercase().contains(&q)).map(|(a,_)|a)
+    }
     fn read_keys(&mut self,host:&dyn ClientHost) {
         let bindings=Bindings::read(host);
         self.key_warning=bindings.warning(self.lang).map(Arc::from);
@@ -481,14 +561,48 @@ impl Panel {
     }
     pub fn key(&mut self,key:&str)->bool {
         use Click::*;
+        if self.dropdown {
+            if key=="key.keyboard.escape" {self.dropdown=false;self.targets.clear();}
+            return true;
+        }
+        if self.number.is_some(){
+            match key {
+                "key.keyboard.escape"=>{self.number=None;self.notice=None;}
+                "key.keyboard.backspace"=>self.push(None),
+                "key.keyboard.enter"|"key.keyboard.keypad.enter"=>{
+                    if let Some((range,s))=self.number.take(){
+                        let n=if matches!(range,Range::Hex(_)){
+                            let raw=s.strip_prefix('#').unwrap_or(&s);
+                            if raw.len()==6 && raw.bytes().all(|c|c.is_ascii_hexdigit()) {i32::from_str_radix(raw,16).ok()}else{None}
+                        }else{s.parse::<i32>().ok()};
+                        let (min,max,_)=range.limits();
+                        if let Some(v)=n.filter(|v|(min..=max).contains(v) && (!matches!(range,Range::Turn(_)) || v%90==0)){
+                            self.notice=None;
+                            range.apply(self,v);
+                        }else{
+                            self.number=Some((range,s));
+                            self.notice=Some((format!("{} · {} … {}",self.lang.text("Valor inválido","Invalid value"),range.format(min),range.format(max)),true));
+                        }
+                    }
+                }
+                _=>{}
+            }
+            return true;
+        }
         match key {
+            "key.keyboard.escape" if self.picker.is_some()=>self.picker=None,
             "key.keyboard.escape" if self.confirm.is_some()=>self.queue(Cancel),
             _ if self.confirm.is_some()=>{},
             "key.keyboard.escape" if self.preview.is_some()=>self.queue(Tab(Page::Project)),
+            "key.keyboard.escape" if self.prefs.remember && Page::NAV.contains(&self.page)=>return false,
             "key.keyboard.escape" if self.page!=Page::Project=>self.queue(Tab(match self.page {
                 Page::Rendering|Page::Outline=>Page::Guide,_=>Page::Project,
             })),
             "key.keyboard.escape"=>return false,
+            "key.keyboard.backspace" if self.page==Page::Controls=>self.push(None),
+            "key.keyboard.tab" if self.page==Page::Controls=>self.queue(KeySearch),
+            "key.keyboard.page.up" if self.page==Page::Controls=>self.queue(Scroll(-(self.rows as i32))),
+            "key.keyboard.page.down" if self.page==Page::Controls=>self.queue(Scroll(self.rows as i32)),
             "key.keyboard.tab" if self.page==Page::Materials=>self.queue(MatSearch),
             "key.keyboard.backspace" if self.page==Page::Materials=>self.push(None),
             "key.keyboard.page.down"|"key.keyboard.right" if self.page==Page::Materials=>self.queue(MatNext),
@@ -601,7 +715,7 @@ impl FinterLab {
             }
             StopBuild=>{let message=self.cancel_build(host)?;ui.notice=Some((message,false));}
             MatExport if ui.page==Page::Materials=>ui.export_materials(host)?,
-            Outline(change) if ui.page==Page::Outline=>{
+            Outline(change) if matches!(ui.page,Page::Guide|Page::Outline|Page::Rendering)=>{
                 let result=self.change_outline(host,ui.survival,change);
                 ui.rendering.outline=self.state().rendering.outline;
                 result?;
@@ -724,10 +838,13 @@ impl FinterLab {
                 ui.serial=state.serial;
                 ui.notice=Some((note,ui.overlay));
             }
-            Move|Rings|Rotate|Flip|Hide=>{
+            Move|Rings|Rotate|Flip|Hide|Coord(..)|Turn(..)=>{
                 let action=match button {
                     Move=>Action::Show(Mode::All),Rings=>Action::Show(Mode::Rings(None)),
-                    Rotate=>Action::Rotate(1),Flip=>Action::Flip(0),_=>Action::Clear,
+                    Rotate=>Action::Rotate(1),Flip=>Action::Flip(0),
+                    Coord(axis,n)=>Action::Move(axis,n),
+                    Turn(axis,n)=>Action::Turn(axis,(n/90).rem_euclid(4) as u8),
+                    _=>Action::Clear,
                 };
                 let mut state=self.state();
                 if state.serial!=ui.serial || ui.live.is_none(){return Err(ui.lang.text("La vista cambió. Abre la biblioteca otra vez.","The view changed. Reopen the library.").into());}
@@ -783,7 +900,7 @@ impl FinterLab {
             }
             let mut ui=Panel{lang,..Panel::default()};
             // Resolve once per opening, independently of the material ledger.
-            ui.nav_icons=Arc::new(["map","bookshelf","compass","bricks","chest","spyglass","lever","comparator"]
+            ui.nav_icons=Arc::new(["bookshelf","map","bricks","chest","compass","spyglass","lever","comparator"]
                 .map(|id|mod_api::Identifier::parse(&format!("minecraft:{id}")).ok()
                     .and_then(|name|host.item_key(&name)).map(mod_api::ItemStack::of)));
             let fs=host.data_files();
@@ -798,6 +915,7 @@ impl FinterLab {
                 ui.notice=Some((lang.diagnostic(e),true));
             }
             if let Err(e)=self.snapshot(host,&mut ui){ui.notice=Some((lang.diagnostic(e),true));}
+            ui.page=ui.prefs.start();
             let mut d=self.desk();d.open=0;d.panel=Some(ui);
             return;
         }
@@ -811,6 +929,14 @@ impl FinterLab {
         if ui.mat_save>0 {
             ui.mat_save-=1;
             if closed || ui.pending.is_some() || ui.mat_save==0 {ui.save_preferences(host);}
+        }
+        if ui.prefs.remember && (closed || ui.pending.is_some()) {
+            let main=if matches!(ui.page,Page::Rendering|Page::Outline){Page::Guide}else{ui.page};
+            if let Some(i)=Page::NAV.iter().position(|&p|p==main) && i!=ui.prefs.last as usize {
+                host.set_setting(ID,"ui_last",&i.to_string());
+                ui.prefs.last=i as u8;
+                self.state().prefs.last=i as u8;
+            }
         }
         if closed {return;}
         if ui.indexing() && ui.pending.is_none(){ui.index_one(host);}
@@ -991,18 +1117,18 @@ mod tests {
         p.filter_files();
         let original=p.clone();
         p.offset=2;
-        p.queue(Click::Sort);
+        p.queue(Click::SetOrder(Order::Largest));
         assert_eq!(p.matches(),[0,1,3,2]);
         assert_eq!(p.offset,0);
         assert_eq!(original.matches(),[0,1,2,3]);
-        p.queue(Click::Sort);
+        p.queue(Click::SetOrder(Order::Smallest));
         assert_eq!(p.matches(),[0,2,1,3]);
-        p.queue(Click::Sort);
+        p.queue(Click::SetOrder(Order::Format));
         assert_eq!(p.matches(),[0,2,3,1]);
-        p.queue(Click::Sort);
+        p.queue(Click::SetOrder(Order::Recent));
         assert_eq!(p.matches(),original.matches());
-        p.queue(Click::Sort);p.queue(Click::Sort);
-        p.queue(Click::Sort);
+        p.queue(Click::SetOrder(Order::Blocks));p.queue(Click::SetOrder(Order::Name));
+        p.queue(Click::SetOrder(Order::Largest));
         p.queue(Click::Search);
         for c in "schem".chars(){p.push(Some(c));}
         assert_eq!(p.matches(),[3,2]);

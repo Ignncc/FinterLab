@@ -11,8 +11,8 @@ impl Filter {
     }
 }
 
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-pub enum Order { #[default] Missing, Name, Total, Reverse, Pending }
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Order { Missing, #[default] Name, Total, Reverse, Pending }
 impl Order {
     pub fn next(self) -> Self {
         match self { Self::Missing => Self::Name, Self::Name => Self::Reverse, Self::Reverse => Self::Pending, Self::Pending => Self::Total, Self::Total => Self::Missing }
@@ -206,7 +206,7 @@ impl Panel {
             Some("enough")=>Filter::Enough, Some("complete")=>Filter::Complete, Some("pending") => Filter::Pending, Some("missing") => Filter::Missing, _ => Filter::All,
         };
         self.mat_sort = match v["order"].as_str() {
-            Some("reverse")=>Order::Reverse, Some("pending")=>Order::Pending, Some("name") => Order::Name, Some("total") => Order::Total, _ => Order::Missing,
+            Some("reverse")=>Order::Reverse, Some("pending")=>Order::Pending, Some("missing") => Order::Missing, Some("total") => Order::Total, _ => Order::Name,
         };
         self.mat_query = v["query"].as_str().unwrap_or_default().chars()
             .filter(|&c| !c.is_control() && c!='§').take(48).collect();
@@ -350,7 +350,7 @@ mod tests {
             Material{id:"brick".into(),total:64,placed:0,need:64,have:Some(64)},
             Material{id:"stone".into(),total:100,placed:100,need:0,have:None},
         ]);
-        for (filter,ids) in [(Filter::Enough,vec![1]),(Filter::Pending,vec![0,1]),(Filter::Complete,vec![2]),(Filter::Missing,vec![0])] {
+        for (filter,ids) in [(Filter::Enough,vec![1]),(Filter::Pending,vec![1,0]),(Filter::Complete,vec![2]),(Filter::Missing,vec![0])] {
             ui.mat_filter=filter;ui.filter_materials();
             assert_eq!(**ui.mat_indices.as_ref().unwrap(),ids);
         }
@@ -363,6 +363,7 @@ mod tests {
 
     #[test]
     fn smart_materials_stack_limits() {
+        assert_eq!([64,74,587].map(|n|quantity(n,Some(64))),["1 + 0","1 + 10","9 + 11"]);
         assert_eq!([74,150,320,32].map(|n| quantity(n,Some(64))), ["1 + 10","2 + 22","5 + 0","0 + 32"]);
         assert_eq!(quantity(33,Some(16)), "2 + 1");
         assert_eq!(quantity(64,Some(1)),"64 + 0");
@@ -372,6 +373,8 @@ mod tests {
     #[test]
     fn smart_materials_inventory_and_filtered_order() {
         let mut ui = Panel::default();
+        assert_eq!(ui.mat_sort,Order::Name);
+        ui.mat_sort=Order::Missing;
         ui.supplies = Arc::new(vec![
             Material { id:"minecraft:oak_log".into(), total:3, placed:0, need:3, have:None },
             Material { id:"minecraft:glass".into(), total:1, placed:0, need:1, have:None },
