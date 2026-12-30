@@ -103,6 +103,7 @@ struct State {
     overlay_disabled:bool,
     clip_name:String,
     preview:Option<render::Prepared>,
+    catalog:Arc<catalog::Catalog>,
     scene: Option<Scene>,
     mode: Option<Mode>,
     report: Report,
@@ -458,6 +459,7 @@ impl Hooks for FinterLab {
         });
         let mut state=self.state();
         state.palette=palette;
+        state.catalog=Arc::default();
         state.preview=None;
         state.report=Report::default();
         drop(state);
@@ -625,6 +627,17 @@ impl Hooks for FinterLab {
         self.tick_inventory(host);
         self.tick_guide(host);
         self.tick_library(host);
+        let pending_catalog={
+            let state=self.state();
+            let active=state.guide.as_ref().map(|g|&g.view.clip).or_else(||state.active());
+            active.filter(|clip|!state.catalog.current(clip)).cloned()
+        };
+        if let Some(clip)=pending_catalog {
+            let resolved=catalog::Catalog::load(host,&clip);
+            let mut state=self.state();
+            state.catalog=Arc::new(resolved);
+            state.preview=None;
+        }
         if let Some(serial)=bridge::pump(host){
             let mut state=self.state();
             if state.serial==serial {state.stop_build();}
@@ -827,7 +840,8 @@ impl Hooks for FinterLab {
         let view=if let Some(source)=source.filter(|_|mode.models()) {
             let Some(pose)=scene.pose() else {self.state().report=Report::default();return;};
             if cache.as_ref().is_none_or(|v|!v.matches(pose)) {
-                cache=Some(render::prepare(host,source,pose,guide.is_some(),settings.faces,cache));
+                let catalog=self.state().catalog.clone();
+                cache=Some(render::prepare(host,source,pose,guide.is_some(),settings.faces,cache,&catalog));
             }
             cache.as_mut().map(|v|{v.set_faces(settings.faces);(v,source)})
         } else {None};

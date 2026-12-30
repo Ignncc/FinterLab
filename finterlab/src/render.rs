@@ -500,7 +500,7 @@ fn hidden_by_neighbours(clip:&Blueprint,full:&[bool],at:Pos,glass:Option<usize>)
 }
 
 pub fn prepare(host:&dyn mod_api::ClientHost,clip:&Blueprint,pose:crate::scene::Pose,
-               pinned:bool,faces:bool,previous:Option<Prepared>)->Prepared {
+               pinned:bool,faces:bool,previous:Option<Prepared>,catalog:&crate::catalog::Catalog)->Prepared {
     use mod_api::{HostBlockStates,Identifier};
     let mut out=Prepared::new(pose,pinned,faces);
     let map=out.map;
@@ -529,7 +529,6 @@ pub fn prepare(host:&dyn mod_api::ClientHost,clip:&Blueprint,pose:crate::scene::
         handle
     };
     let mut groups=std::collections::HashMap::new();
-    let mut catalog=crate::catalog::Catalog::new();
     for name in palette {
         let state=host.block_state_id(name);
         let special=crate::special::model(name);
@@ -546,7 +545,7 @@ pub fn prepare(host:&dyn mod_api::ClientHost,clip:&Blueprint,pose:crate::scene::
         let mut approx=name.contains("has_book=true") || name.contains("waterlogged=true");
         let mut parts=Vec::new();
         let mut proxy_boxes=None;
-        if visual.is_none() && let Some(pieces)=catalog.resolve(host,name) {
+        if visual.is_none() && let Some(pieces)=catalog.resolve(name) {
             for piece in pieces {
                 let mut local=copy;
                 let baked=piece.uv.as_deref().and_then(&mut lookup);
@@ -998,6 +997,23 @@ pub fn draw_scene(draw:&mut dyn WorldDrawContext, scene:&Scene, mode:Mode, palet
     if handles {
         if let Mode::Rings(only)=mode {rings(scene,only,lines);}
         else {arrows(scene,lines,quads);}
+    }
+    // Crosses identify unknown imported states without adding a block to the plan.
+    if !placing && display!=Display::Hidden && mode.models()
+        && let Some((v,clip))=view.as_ref() && !clip.unresolved.is_empty() {
+        let (free,_)=edge_budget(draw.usage(),lines.len(),quads.len(),handles);
+        let end=lines.len()+free;
+        for &i in clip.unresolved.keys() {
+            let pos=v.map.point(crate::blueprint::local(clip.span,i));
+            if guide.and_then(|g|g.layer).is_some_and(|y|y!=pos[1]) {continue;}
+            let at:V=std::array::from_fn(|a|scene.min[a]+f64::from(pos[a])+0.5);
+            let rel:V=std::array::from_fn(|a|at[a]-eye[a]);
+            if frustum.is_some_and(|f|f.outside(rel,rel)){continue;}
+            if lines.len()+3>end {report.outlines_partial=true;break;}
+            for axis in 0..3 {
+                lines.push(WorldLine::new(shift(at,axis,-0.37),shift(at,axis,0.37),0xffff5cdd,3.,DEPTH));
+            }
+        }
     }
     // Reserve both foreground pools first; submit the controls last.
     if view.as_ref().is_some_and(|(v,_)|v.error.is_some()){report.incompatible=true;}

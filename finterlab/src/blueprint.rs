@@ -274,6 +274,8 @@ pub struct Blueprint {
     pub skipped_regions:usize,
     pub adjusted_states:usize,
     pub first_unknown:Option<String>,
+    // Client-only visual diagnostics. Zero cells stay zero in placement, wire and materials.
+    pub unresolved:std::collections::BTreeMap<usize,std::sync::Arc<str>>,
 }
 
 fn take<'a>(b:&mut &'a [u8],n:usize)->Result<&'a [u8],Error> {
@@ -288,7 +290,7 @@ impl Blueprint {
     pub fn build(span:Pos,palette:Vec<String>,data:Vec<Cell>,actors:Vec<Actor>,omitted:usize)->Result<Self,Error> {
         Self::build_inner(span,palette,data,actors,omitted,false)
     }
-    fn build_inner(span:Pos,palette:Vec<String>,data:Vec<Cell>,actors:Vec<Actor>,omitted:usize,allow_empty:bool)->Result<Self,Error> {
+    pub(crate) fn build_inner(span:Pos,palette:Vec<String>,data:Vec<Cell>,actors:Vec<Actor>,omitted:usize,allow_empty:bool)->Result<Self,Error> {
         if volume(span)?!=data.len() || palette.len()>Cell::MAX as usize {return Err(LIMIT);}
         let mut used=vec![false;palette.len()+1];
         let mut count=0;
@@ -305,7 +307,7 @@ impl Blueprint {
             }
         }
         Ok(Self{span,palette,data,count,actors,omitted,cargo:CargoMap::new(),ignored:0,
-            skipped_blocks:0,skipped_regions:0,adjusted_states:0,first_unknown:None})
+            skipped_blocks:0,skipped_regions:0,adjusted_states:0,first_unknown:None,unresolved:Default::default()})
     }
 
     // Map external palette IDs only on first use. This also deduplicates
@@ -361,10 +363,16 @@ impl Blueprint {
             });
             map.push(id);
         }
+        let mut labels=HashMap::<usize,std::sync::Arc<str>>::new();
         for (i,cell) in self.data.iter_mut().enumerate() {
             if *cell==0 {continue;}
-            *cell=map[usize::from(*cell)];
+            let original=usize::from(*cell);
+            *cell=map[original];
             if *cell==0 {
+                if self.unresolved.len()<MAX_RECORDS {
+                    let label=labels.entry(original).or_insert_with(||self.palette[original-1].as_str().into());
+                    self.unresolved.insert(i,label.clone());
+                }
                 self.skipped_blocks+=1;
                 self.count-=1;
                 if let Some(c)=self.cargo.remove(&i){self.ignored+=c.units();}
@@ -380,7 +388,11 @@ impl Blueprint {
         let actors=self.actors.iter().map(|a|a.transform(local_pose)).collect::<Result<_,_>>()?;
         let mut data=vec![0;self.data.len()];
         for (pos,m) in self.cells(local_pose) {data[index(size,pos)]=(m+1) as Cell;}
-        let mut out=Self::build(size,states,data,actors,self.omitted)?;
+        let mut out=Self::build_inner(size,states,data,actors,self.omitted,!self.unresolved.is_empty())?;
+        for (&i,name) in &self.unresolved {
+            let p=local_pose.remap(local(self.span,i));
+            out.unresolved.insert(index(size,p),name.clone());
+        }
         out.ignored=self.ignored;
         out.skipped_blocks=self.skipped_blocks;
         out.skipped_regions=self.skipped_regions;
@@ -638,6 +650,20 @@ impl Blueprint {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unresolved_are_diagnostics_only_even_after_rotation() {
+        let mut clip=sample();
+        clip.resolve_import(|n|n.starts_with("minecraft:").then(||(n.into(),false))).unwrap();
+        assert_eq!(clip.count,3);
+        assert_eq!(clip.unresolved[&2].as_ref(),"finter:azul");
+        assert_eq!(clip.data[2],0);
+        let p=Pose::new([0;3],1,true).unwrap().with_span(clip.span);
+        let transformed=clip.oriented(p,clip.palette.clone()).unwrap();
+        let j=index(transformed.span,p.remap(local(clip.span,2)));
+        assert_eq!(transformed.unresolved[&j].as_ref(),"finter:azul");
+        assert_eq!(transformed.data[j],0);
+        assert_eq!(transformed.cells(Pose::new([0;3],0,false).unwrap()).count(),3);
+    }
     fn sample()->Blueprint {
         Blueprint::new([2,1,3],vec!["minecraft:oak_log[axis=z]".into(),"finter:azul".into()],vec![1,0,2,1,0,1]).unwrap()
     }

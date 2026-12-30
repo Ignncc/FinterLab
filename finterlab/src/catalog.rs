@@ -87,22 +87,33 @@ fn select(name:&str,def:&Value)->Option<Vec<Piece>> {
 #[derive(Default)]
 pub struct Catalog {
     definitions:HashMap<String,Option<Value>>,
-    remaining:usize,
+    source:std::sync::Weak<crate::blueprint::Blueprint>,
 }
 impl Catalog {
-    pub fn new()->Self {Self{remaining:8*1024*1024,..Self::default()}}
-    pub fn resolve(&mut self,host:&dyn Host,name:&str)->Option<Vec<Piece>> {
-        let id=name.split('[').next()?;
-        let (namespace,path)=id.split_once(':')?;
-        let def=self.definitions.entry(id.to_owned()).or_insert_with(||{
-            if self.remaining==0 {return None;}
-            let key=Identifier::parse(&format!("{namespace}:blockstates/{path}.json")).ok()?;
-            let data=host.resource(PackType::ClientResources,&key)?;
-            if data.len()>512*1024 || data.len()>self.remaining {return None;}
-            self.remaining-=data.len();
-            serde_json::from_slice(&data).ok()
-        });
-        select(name,def.as_ref()?)
+    pub fn current(&self,clip:&std::sync::Arc<crate::blueprint::Blueprint>)->bool {
+        self.source.as_ptr()==std::sync::Arc::as_ptr(clip)
+    }
+    // Prepare on the client tick, never issue resource reads in a render callback.
+    pub fn load(host:&dyn Host,clip:&std::sync::Arc<crate::blueprint::Blueprint>)->Self {
+        let mut remaining=8*1024*1024;
+        let mut definitions=HashMap::new();
+        for name in &clip.palette {
+            let Some(id)=name.split('[').next() else{continue};
+            if definitions.contains_key(id) {continue;}
+            if remaining==0 || definitions.len()>=4096 {break;}
+            let read=||->Option<Vec<u8>>{
+                let (namespace,path)=id.split_once(':')?;
+                let key=Identifier::parse(&format!("{namespace}:blockstates/{path}.json")).ok()?;
+                host.resource(PackType::ClientResources,&key)
+            };
+            let def=read().filter(|data|data.len()<=512*1024 && data.len()<=remaining)
+                .and_then(|data|{remaining-=data.len();serde_json::from_slice(&data).ok()});
+            definitions.insert(id.to_owned(),def);
+        }
+        Self{definitions,source:std::sync::Arc::downgrade(clip)}
+    }
+    pub fn resolve(&self,name:&str)->Option<Vec<Piece>> {
+        select(name,self.definitions.get(name.split('[').next()?)?.as_ref()?)
     }
 }
 

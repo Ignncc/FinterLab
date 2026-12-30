@@ -299,6 +299,7 @@ pub fn oriented(host:&dyn Host,clip:&Blueprint,p:Pose)->Result<Blueprint,String>
     dedup.skipped_regions=result.skipped_regions;
     dedup.adjusted_states=result.adjusted_states;
     dedup.first_unknown=result.first_unknown;
+    dedup.unresolved=result.unresolved;
     Ok(dedup)
 }
 

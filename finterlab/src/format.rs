@@ -701,6 +701,7 @@ fn lite_resolved(m:&Fields,resolve:&mut Resolver<'_>)->Result<Blueprint> {
     let mut actors=Vec::new();let mut ignored=0;let mut omitted=0;let mut skipped=0;
     let mut adjusted=0;
     let mut first_unknown=None;
+    let mut unresolved=BTreeMap::new();
     let mut uuids=HashSet::new();
     // Older files sometimes lack UUIDs. Count equivalent entities per region
     // (not globally) so a pair of identical mobs in one region is not collapsed.
@@ -713,6 +714,12 @@ fn lite_resolved(m:&Fields,resolve:&mut Resolver<'_>)->Result<Blueprint> {
         skipped+=clip.skipped_blocks;
         let delta: [i32;3]=std::array::from_fn(|i|(low[i]-min[i]) as i32);
         let base=delta;
+        for (i,label) in clip.unresolved {
+            if unresolved.len()>=crate::blueprint::MAX_RECORDS {break;}
+            let q=local(clip.span,i);
+            let j=index(span,std::array::from_fn(|k|q[k]+base[k]));
+            if data[j]==0 {unresolved.entry(j).or_insert(label);}
+        }
         ignored+=clip.ignored;omitted+=clip.omitted;
         for (i,&id) in clip.data.iter().enumerate(){
             if id==0{continue;}
@@ -760,7 +767,9 @@ fn lite_resolved(m:&Fields,resolve:&mut Resolver<'_>)->Result<Blueprint> {
             let prior=prior_counts.entry(key).or_default();*prior=(*prior).max(count);
         }
     }
-    let mut out=Blueprint::build(span,palette,data,actors,omitted)?;
+    unresolved.retain(|&j,_|data[j]==0);
+    let mut out=Blueprint::build_inner(span,palette,data,actors,omitted,!unresolved.is_empty())?;
+    out.unresolved=unresolved;
     out.cargo=cargo;out.ignored=ignored;out.skipped_blocks=skipped;
     out.adjusted_states=adjusted;out.first_unknown=first_unknown;out.skipped_regions=skipped_regions;
     Ok(out)
@@ -795,7 +804,7 @@ pub fn decode_with(input:&[u8],lite:bool,resolve:&mut Resolver<'_>)->Result<Blue
         resolve_version(&mut clip,inner.get("DataVersion"),resolve)?;
         clip
     };
-    if clip.count==0 && clip.actors.is_empty(){return Err("Ningún bloque ni entidad compatible con este registro.");}
+    if clip.count==0 && clip.actors.is_empty() && clip.unresolved.is_empty(){return Err("Ningún bloque ni entidad compatible con este registro.");}
     Ok(clip)
 }
 
@@ -1185,6 +1194,7 @@ mod tests {
         let clip=lite_resolved(&root,&mut |clip,_|clip.resolve_import(|name|
             (!name.contains("future_block")).then(||(name.to_owned(),false)))).unwrap();
         assert_eq!(clip.data,[1,0,0,0,0,2]);
+        assert_eq!(clip.unresolved.keys().copied().collect::<Vec<_>>(),[3]);
         assert_eq!(clip.skipped_blocks,2);
         let pose=crate::scene::Pose::new([0;3],0,false).unwrap();
         assert_eq!(clip.cells(pose).map(|(p,_)|p).collect::<Vec<_>>(),[[0,0,0],[5,0,0]]);

@@ -2,6 +2,11 @@
 
 Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## [0.9.9-beta.4 — Hologramas](docs/0.9.9-beta.4.md) · Candidata
+
+- Catálogo de modelos de 26.3, variantes y modelos compuestos por estado. Losas, escaleras y estantes usan el paquete activo.
+- Siluetas de bloques especiales, reservas por colisión y marcadores de estados desconocidos en la vista previa. Sin cambios de Nightly ni permisos.
+
 ## [0.9.9-beta.3 — Interface Polish](docs/0.9.9-beta.3.md) · Candidata
 
 - Recuadros más oscuros para General, Supervivencia y Creativo en Controles, con agrupación de las filas visibles al filtrar y desplazar.

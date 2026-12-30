@@ -55,8 +55,28 @@ fn template()->Option<Vec<SceneTexturedQuad>> {
     Some(faces)
 }
 
+pub fn mini_box(out:&mut Vec<SceneTexturedQuad>,pos:Pos,b:crate::silhouette::Bounds,color:u32) {
+    if out.len()+6>SCENE_MAX_TEXTURED_QUADS {return;}
+    let [x,y,z,a,h,c]=b.map(|v|v as f32);
+    let uv=[[0.,0.],[0.,1.],[1.,1.],[1.,0.]];
+    for face in [
+        [[a,h,z],[a,y,z],[x,y,z],[x,h,z]],[[x,h,c],[x,y,c],[a,y,c],[a,h,c]],
+        [[x,h,z],[x,y,z],[x,y,c],[x,h,c]],[[a,h,c],[a,y,c],[a,y,z],[a,h,z]],
+        [[x,h,z],[x,h,c],[a,h,c],[a,h,z]],[[x,y,c],[x,y,z],[a,y,z],[a,y,c]],
+    ] {
+        let points=face.map(|p|std::array::from_fn(|i|p[i]+pos[i] as f32));
+        out.push(SceneTexturedQuad::new("minecraft:block/white_concrete",points,uv,color));
+    }
+}
+
 pub fn miniature(out:&mut Vec<SceneTexturedQuad>,pos:Pos,name:&str) {
-    if model(name)!=Some(CHEST){return;}
+    if model(name)!=Some(CHEST){
+        if let Some(visual)=crate::silhouette::visual(name) {
+            if out.len()+6*visual.boxes.len()>SCENE_MAX_TEXTURED_QUADS {return;}
+            for b in visual.boxes {mini_box(out,pos,b,visual.color);}
+        }
+        return;
+    }
     static FACES:OnceLock<Vec<SceneTexturedQuad>>=OnceLock::new();
     let faces=FACES.get_or_init(||template().unwrap_or_default());
     if out.len()+faces.len()>SCENE_MAX_TEXTURED_QUADS {return;}
@@ -85,6 +105,7 @@ impl Chests {
             // Some GUI atlases omit entity sprites. Keep the same depth and
             // silhouette using block sprites; build the substitute only once.
             let faces=self.fallback.get_or_init(||self.faces.iter().cloned().map(|mut q|{
+                if q.sprite!="minecraft:entity/chest/normal" {return q;}
                 let lock=q.uv.iter().all(|[u,v]|*u<=1.5/16. && *v<=1.25/16.);
                 q.sprite=if lock {"minecraft:block/iron_block"}else{"minecraft:block/oak_planks"}.into();
                 q.uv=[[0.,0.],[0.,1.],[1.,1.],[1.,0.]];

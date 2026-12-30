@@ -113,6 +113,10 @@ impl Sample {
             crate::special::miniature(&mut chests.faces,pos,&clip.palette[m]);
             (before==chests.faces.len()).then(||SceneBlock::new(pos,palette[m],None))
         }).collect();
+        for &i in clip.unresolved.keys().take(1024) {
+            crate::special::mini_box(&mut chests.faces,crate::blueprint::local(clip.span,i),
+                [0.25,0.25,0.25,0.75,0.75,0.75],0xffff5cdd);
+        }
         Ok(Arc::new(Self{name,clip,model:mod_api::Scene::new(blocks),chests}))
     }
 }

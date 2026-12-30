@@ -82,3 +82,40 @@ mod tests {
         assert!(visual("minecraft:spruce_shelf").is_none());
     }
 }
+
+#[cfg(test)]
+#[test]
+fn all_93_vanilla_types_without_json_faces_get_a_visible_shape() {
+    let ids="barrier black_banner black_shulker_box black_wall_banner
+        blue_banner blue_shulker_box blue_wall_banner brown_banner
+        brown_shulker_box brown_wall_banner bubble_column chest
+        conduit copper_chest copper_golem_statue creeper_head
+        creeper_wall_head cyan_banner cyan_shulker_box cyan_wall_banner
+        decorated_pot dragon_head dragon_wall_head end_gateway
+        end_portal ender_chest exposed_copper_chest exposed_copper_golem_statue
+        gray_banner gray_shulker_box gray_wall_banner green_banner
+        green_shulker_box green_wall_banner lava light
+        light_blue_banner light_blue_shulker_box light_blue_wall_banner light_gray_banner
+        light_gray_shulker_box light_gray_wall_banner lime_banner lime_shulker_box
+        lime_wall_banner magenta_banner magenta_shulker_box magenta_wall_banner
+        moving_piston orange_banner orange_shulker_box orange_wall_banner
+        oxidized_copper_chest oxidized_copper_golem_statue piglin_head piglin_wall_head
+        pink_banner pink_shulker_box pink_wall_banner player_head
+        player_wall_head purple_banner purple_shulker_box purple_wall_banner
+        red_banner red_shulker_box red_wall_banner shulker_box
+        skeleton_skull skeleton_wall_skull structure_void trapped_chest
+        water waxed_copper_chest waxed_copper_golem_statue waxed_exposed_copper_chest
+        waxed_exposed_copper_golem_statue waxed_oxidized_copper_chest waxed_oxidized_copper_golem_statue waxed_weathered_copper_chest
+        waxed_weathered_copper_golem_statue weathered_copper_chest weathered_copper_golem_statue white_banner
+        white_shulker_box white_wall_banner wither_skeleton_skull wither_skeleton_wall_skull
+        yellow_banner yellow_shulker_box yellow_wall_banner zombie_head
+        zombie_wall_head";
+    assert_eq!(ids.split_whitespace().count(),93);
+    for id in ids.split_whitespace() {
+        let visual=visual(&format!("minecraft:{id}")).unwrap_or_else(||panic!("{id}"));
+        assert!(!visual.boxes.is_empty() && visual.color>>24!=0);
+        for b in visual.boxes {
+            assert!((0..3).all(|i|b[i]>=0. && b[i]<b[i+3] && b[i+3]<=1.),"{id}");
+        }
+    }
+}

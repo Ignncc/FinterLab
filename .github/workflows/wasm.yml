@@ -56,9 +56,9 @@ jobs:
       - name: Build the WASM mod for Horizon
         working-directory: finterlab
         run: cargo horizon-mod build --wasm
-      - name: Check model resolution, silhouettes, import, outline and UI
+      - name: Run the Rust library tests including model coverage
         working-directory: finterlab
-        run: cargo test --locked --lib -- catalog::tests silhouette::tests render::tests::preview_culls render::tests::glass_connections render::tests::special_blocks outline::tests::outline_fix format::tests::mixed_lite format::tests::air_skipped blueprint::tests::unresolved panel::tests::mode_cards_ panel::tests::every_scale_keeps_navigation_fixed_and_controls_inside_the_window panel::tests::navigation_scale_and_tooltips_in_both_languages
+        run: cargo test --locked --lib
       - name: Check with the Horizon SDK
         working-directory: finterlab
         run: cargo horizon-mod check target/horizon-mod/finterlab.hmod
