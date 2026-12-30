@@ -50,8 +50,8 @@ impl Settings {
             SettingSpec::choice("render_mode","setting.finterlab.mode",["setting.finterlab.solid","setting.finterlab.hologram"],0),
             SettingSpec::toggle("face_culling","setting.finterlab.faces",true),
             SettingSpec::toggle("frustum_culling","setting.finterlab.frustum",true),
-            SettingSpec::range("ghost_strength","setting.finterlab.ghost_strength",25.,150.,5.,100.),
-            SettingSpec::range("gizmo_size","setting.finterlab.gizmo_size",60.,140.,10.,100.),
+            SettingSpec::range("ghost_strength","setting.finterlab.ghost_strength",25.,150.,1.,100.),
+            SettingSpec::range("gizmo_size","setting.finterlab.gizmo_size",60.,140.,1.,100.),
         ] {let _=r.register_setting(spec);}
         let _=r.show_setting_when_choice("ghost_strength","render_mode",mod_api::SettingValue::Choice(1));
     }

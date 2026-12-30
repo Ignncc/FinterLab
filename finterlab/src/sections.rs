@@ -104,7 +104,7 @@ impl Geometry<'_> {
     fn face_mask<const MODE:u8>(&self,p:Pos,i:usize,layer:bool)->u8 {
         let id=self.clip.data[i];
         let kind=self.shape(id);
-        if MODE==OUTLINE && kind==Shape::Other {return 0;}
+        if matches!(MODE,OUTLINE|ERRORS) && kind==Shape::Other {return 0;}
         let [w,_,d]=self.clip.span;
         let stride=[1,w as usize*d as usize,w as usize];
         let mut mask=0;
@@ -119,18 +119,19 @@ impl Geometry<'_> {
             if !self.present::<MODE>(j){continue;}
             let neighbour=self.clip.data[j];
             let other=self.shape(neighbour);
-            if other==Shape::Full || (MODE==OUTLINE && other==Shape::Glass) ||
+            if other==Shape::Full || (matches!(MODE,OUTLINE|ERRORS) && other==Shape::Glass) ||
                 (kind==Shape::Glass && neighbour==id) {mask|=1<<face;}
         }
         mask
     }
-    pub fn outline_mask(&self,p:Pos,i:usize,layer:bool)->u8 {
-        self.face_mask::<OUTLINE>(p,i,layer)
+    pub fn outline_mask(&self,p:Pos,i:usize,layer:bool,errors:bool)->u8 {
+        if errors {self.face_mask::<ERRORS>(p,i,layer)}else{self.face_mask::<OUTLINE>(p,i,layer)}
     }
-    pub fn occludes(&self,p:Pos,y:Option<i32>)->bool {
+    pub fn occludes(&self,p:Pos,y:Option<i32>,errors:bool)->bool {
         if y.is_some_and(|row|row!=p[1]) {return false;}
         let i=index(self.clip.span,p);
-        self.present::<OUTLINE>(i) && self.shape(self.clip.data[i])!=Shape::Other
+        let visible=if errors {self.present::<ERRORS>(i)}else{self.present::<OUTLINE>(i)};
+        visible && self.shape(self.clip.data[i])!=Shape::Other
     }
     #[cfg(test)]
     pub fn test_mask(&self,p:Pos)->u8 {

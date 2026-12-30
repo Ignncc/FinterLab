@@ -5,15 +5,16 @@ use mod_api::{ClientHost,SettingSpec,StateCollision,WorldDepth,WorldLine};
 use std::collections::HashMap;
 
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
-pub enum Display { #[default] Hologram, Outline, Combined }
+pub enum Display { #[default] Hologram, Outline, Combined, Hidden }
 impl Display {
-    pub fn models(self)->bool {self!=Self::Outline}
-    pub fn outlines(self)->bool {self!=Self::Hologram}
+    pub fn models(self)->bool {matches!(self,Self::Hologram|Self::Combined)}
+    pub fn outlines(self)->bool {matches!(self,Self::Outline|Self::Combined)}
     pub fn label(self,lang:Language)->&'static str {
         match self {
             Self::Hologram=>lang.text("Holograma","Hologram"),
             Self::Outline=>"Outline",
             Self::Combined=>lang.text("Combinado","Combined"),
+            Self::Hidden=>lang.text("Oculto","Hidden"),
         }
     }
 }
@@ -44,7 +45,7 @@ impl Default for Options {
 }
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Change { Cycle, Color(usize), Width(i8), Opacity(i8), Through, Errors, Focus, Advance, Reset }
+pub enum Change { Cycle, Models, Lines, Rgb(usize,u32), Color(usize), Width(i8), Opacity(i8), Through, Errors, Focus, Advance, Reset }
 
 impl Options {
     // Keep the beta.3 keys and choice order: Horizon uses the default only
@@ -52,7 +53,7 @@ impl Options {
     fn mode_specs()->[SettingSpec;2] {
         let defaults=Self::default().modes;
         std::array::from_fn(|i|SettingSpec::choice(MODES[i],format!("setting.finterlab.{}",MODES[i]),
-            ["setting.finterlab.hologram","setting.finterlab.outline","setting.finterlab.combined"],
+            ["setting.finterlab.hologram","setting.finterlab.outline","setting.finterlab.combined","setting.finterlab.hidden"],
             defaults[i] as usize))
     }
     pub fn register(r:&mut dyn mod_api::Registrar) {
@@ -64,7 +65,7 @@ impl Options {
         for (key,value) in FLAGS.into_iter().zip(Self::default().flags()) {
             let _=r.register_setting(SettingSpec::toggle(key,label(key),value));
         }
-        for (key,min,max,step,value) in [("outline_width",1.,5.,1.,2.),("outline_opacity",10.,100.,10.,100.)] {
+        for (key,min,max,step,value) in [("outline_width",1.,5.,1.,2.),("outline_opacity",10.,100.,1.,100.)] {
             let _=r.register_setting(SettingSpec::range(key,label(key),min,max,step,value));
         }
     }
@@ -74,7 +75,7 @@ impl Options {
         let mut v=Self::default();
         for (i,key) in MODES.into_iter().enumerate() {
             v.modes[i]=match host.setting_choice(key) {
-                Some(0)=>Display::Hologram,Some(1)=>Display::Outline,Some(2)=>Display::Combined,_=>v.modes[i],
+                Some(0)=>Display::Hologram,Some(1)=>Display::Outline,Some(2)=>Display::Combined,Some(3)=>Display::Hidden,_=>v.modes[i],
             };
         }
         for (i,key) in RGB.into_iter().enumerate() {
@@ -93,8 +94,16 @@ impl Options {
         use Change::*;
         match change {
             Cycle=>self.modes[survival as usize]=match self.mode(survival) {
-                Display::Hologram=>Display::Outline,Display::Outline=>Display::Combined,Display::Combined=>Display::Hologram,
+                Display::Hologram=>Display::Outline,Display::Outline=>Display::Combined,Display::Combined|Display::Hidden=>Display::Hologram,
             },
+            Models|Lines=>{
+                let d=self.mode(survival);
+                self.modes[survival as usize]=match (d.models()^(change==Models),d.outlines()^(change==Lines)) {
+                    (false,false)=>Display::Hidden,(true,false)=>Display::Hologram,
+                    (false,true)=>Display::Outline,(true,true)=>Display::Combined,
+                };
+            }
+            Rgb(i,v)=>if let Some(c)=self.colors.get_mut(i){*c=v&0xffffff;},
             Color(i)=>if let Some(c)=self.colors.get_mut(i) {
                 *c=SWATCHES[SWATCHES.iter().position(|v|v==c).map_or(0,|n|(n+1)%SWATCHES.len())];
             }
@@ -442,7 +451,7 @@ impl Cache {
                     if batch.runs.len()+shape.len()>BUILD_CELLS {break;}
                     if opt.through {batch.add(map.point(p),shape,rank);}
                     else {
-                        let mask=geo.outline_mask(p,i,y.is_some());
+                        let mask=geo.outline_mask(p,i,y.is_some(),errors);
                         if mask!=63 {batch.surface(map.point(p),shape,map.world_mask(mask),rank);}
                     }
                     used+=1;
@@ -471,8 +480,9 @@ impl Cache {
         });
         if !rebuild && !opt.through && let Some(old)=self.last {
             let prev=crate::scene::minus(old.camera.eye,old.camera.min);
-            rebuild=eye!=prev && (target.is_some() || selected.is_some() ||
-                self.tiles.values().any(|t|t.runs.iter().any(|r|r.facing(prev)!=r.facing(eye))));
+            // Target and selection use the same face normals as their tiles.
+            rebuild=eye!=prev && self.tiles.values().any(|t|
+                t.runs.iter().any(|r|r.facing(prev)!=r.facing(eye)));
         }
         if rebuild {
             for tile in self.tiles.values(){
@@ -484,7 +494,7 @@ impl Cache {
                     if (errors && rank==0) || (missing && rank!=0) || clip.data[i]==0 {continue;}
                     let p=crate::blueprint::local(clip.span,i);
                     let start=batch.runs.len();
-                    let mask=if opt.through {255}else{map.world_mask(geo.outline_mask(p,i,y.is_some()))};
+                    let mask=if opt.through {255}else{map.world_mask(geo.outline_mask(p,i,y.is_some(),errors))};
                     batch.surface(map.point(p),edges(i),mask,rank+if target==Some(i){6}else{3});
                     let mut j=start;
                     while j<batch.runs.len(){
@@ -506,7 +516,7 @@ impl Cache {
             }
             self.spans.clear();
             self.spans.push((run.lo,run.hi));
-            if !opt.through && !visibility::clip(&geo,map,eye,run,y,&mut self.spans,&mut budget) {
+            if !opt.through && !visibility::clip(&geo,map,eye,run,y,errors,&mut self.spans,&mut budget) {
                 self.partial=true;break;
             }
             for &(lo,hi) in &self.spans {
@@ -652,6 +662,24 @@ mod tests {
         assert!(!g.completed_layer(before));
     }
 
+    #[test]
+    fn independent_display_switches_and_error_filter_reveal_an_enclosed_mismatch(){
+        let mut opt=Options::default();
+        for (change,display) in [(Change::Models,Display::Outline),(Change::Lines,Display::Hidden),
+            (Change::Models,Display::Hologram),(Change::Lines,Display::Combined)] {
+            opt=opt.changed(true,change);
+            assert_eq!(opt.mode(true),display);
+            assert_eq!(opt.mode(false),Display::Hologram);
+        }
+        let c=Blueprint::new([3;3],vec!["minecraft:stone".into()],vec![1;27]).unwrap();
+        let mut g=Guide::new(c.into(),[0;3],(0,10)).unwrap();
+        g.scan(|p,_|if p==[1;3]{Mark::Wrong}else{Mark::Missing});
+        let mut cache=Cache::default();
+        assert!(stage(&mut cache,&g,opt).iter().all(|l|l.color&0xffffff==COLORS[0]));
+        let errors=stage(&mut cache,&g,opt.changed(true,Change::Errors));
+        assert_eq!(errors.len(),9);
+        assert!(errors.iter().all(|l|l.color&0xffffff==COLORS[2]));
+    }
     #[test]
     fn surface_tracks_boundaries_inside_camera_filters_and_layers(){
         let span=[34,5,5];

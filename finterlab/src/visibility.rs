@@ -18,7 +18,7 @@ fn subtract(spans:&mut Vec<(i64,i64)>,a:i64,b:i64) {
     }
 }
 
-pub(super) fn clip(geo:&Geometry,map:Mapping,eye:[f64;3],run:Run,layer:Option<i32>,
+pub(super) fn clip(geo:&Geometry,map:Mapping,eye:[f64;3],run:Run,layer:Option<i32>,errors:bool,
                    spans:&mut Vec<(i64,i64)>,budget:&mut usize)->bool {
     let Lane{axis:a,u,v}=run.lane;
     let span=map.world_span(geo.clip.span);
@@ -53,7 +53,7 @@ pub(super) fn clip(geo:&Geometry,map:Mapping,eye:[f64;3],run:Run,layer:Option<i3
             if *budget==0 {return false;}
             *budget-=1;
             cell[a]=x;
-            if !geo.occludes(map.source(cell),layer){continue;}
+            if !geo.occludes(map.source(cell),layer,errors){continue;}
             // Project the near and far ends of the voxel back to the edge.
             let project=|x:i32,s:f64|e+(f64::from(x)-e)/(1.-s).max(1e-12);
             let left=project(x,t).min(project(x,end));
