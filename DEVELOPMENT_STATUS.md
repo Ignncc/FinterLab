@@ -1,4 +1,11 @@
-# FinterLab · continuidad de 0.9.9-beta.2.1
+# FinterLab · continuidad de 0.9.9-beta.3
+
+## Interface Polish · 30 de diciembre de 2026
+
+- Usuario confirma funcionamiento global de beta.2.1 en Horizon, solicita recuadros oscuros y autoriza iniciar beta.3. Base remota comprobada: `afacb6aaf33667e2ba11f6262c4b0f2c8aae75b3`. No se informa un desglose individual de las cinco pruebas anteriores.
+- Recuadros pasivos en los grupos visibles de Controles y en las acciones contextuales de Construcción, Proyecto, Guía y capas y Smart Outline. Conservados registro de atajos, coordenadas de clic, escala, renderizado, HUD, materiales y SDK `c666da0`.
+- Pruebas dirigidas nuevas para agrupación filtrada/desplazada y páginas de contexto. Pendientes de GitHub Actions: compilación, pruebas de interfaz, `universal_plan`, SDK e integridad del paquete. No publicar hasta verificar ambos trabajos y el artefacto.
+- [Guía de pruebas](docs/0.9.9-beta.3.md). Beta.4 (compatibilidad visual de bloques) queda planificada, sin implementar; mantener `main` y `v0.9.8` Latest intactos.
 
 ## Interface Overhaul & Outline Fixes · 30 de diciembre de 2026
 
@@ -8,7 +15,7 @@
 - El usuario descartó Classic Vanilla y señaló cambios de tamaño, ayudas alejadas del cursor y geometría indebida al entrar en el holograma. Autorización limitada a beta.2.1. Se mantiene `main` en `bee823e`, con `v0.9.8` estable y Latest.
 - Base `v0.9.9-beta.2` (`0dad4fe`), rama sincronizada inicialmente en `57f0400`. Secuencia: `bc215c5` banco comparativo, `2e58403` visibilidad, `cb2f33f` filtros y vistas, `aa41b05` controles, `e8a7cec` HUD, `621a643` interfaz y `4f49a0e` candidata.
 - [Guía de interfaz, inventario de acciones y pruebas](docs/0.9.9-beta.2.1.md) · [Matriz y resultados](docs/validacion-0.9.9-beta.2.1.md) · [Diagnóstico del contorno](docs/rendering.md). Codespaces: `cargo check --locked --tests`, 268 pruebas de biblioteca con el cubo externo, 61 aisladas y 94 del verificador. Pasaron `tools/verify_plans.py` y las ocho poses y reexportación de cada uno de los tres planos históricos. Estas comprobaciones excepcionales responden a la petición de beta.2.1.
-- El cliente real sigue pendiente. Recoger la aprobación de interfaz y las respuestas sobre el HUD, atajos, cámaras, colocación y restauración antes de considerar otra versión. No iniciar beta.3 ni su auditoría.
+- En esta entrega faltaba la validación manual; el usuario confirmó posteriormente que funciona bien, sin desglose individual, y autorizó beta.3 (ver sección anterior).
 
 ## Vanilla UI & Rendering Fixes · 30 de diciembre de 2026
 

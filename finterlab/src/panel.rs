@@ -17,6 +17,8 @@ pub const TILE:u32=0xff333333;
 pub const EDGE:u32=0xff454545;
 const DARK:u32=0xff181818;
 const PANEL:u32=0xff282828;
+const MODE_CARD_BG:u32=0xff1c1c1c;
+const MODE_CARD_EDGE:u32=0xff383838;
 pub const BLUE:u32=0xff5794d0;
 const HOVER:u32=0xff414a53;
 const ACTIVE:u32=0xff2b4864;
@@ -70,6 +72,11 @@ impl Ui<'_> {
     fn recess(&mut self,[x,y,w,h]:Rect,color:u32){
         self.fill([x,y,w,h],EDGE);
         self.fill([x+1.,y+1.,w-2.,h-2.],color);
+    }
+    // A non-interactive backdrop: never register a hit target for a group.
+    fn mode_card(&mut self,[x,y,w,h]:Rect){
+        self.fill([x,y,w,h],MODE_CARD_EDGE);
+        self.fill([x+1.,y+1.,w-2.,h-2.],MODE_CARD_BG);
     }
     fn glyph(&mut self,x:f32,y:f32,rows:[u8;5],color:u32){
         for (row,bits) in rows.into_iter().enumerate(){
@@ -396,17 +403,23 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         rows=((body-21.)/20.).floor() as usize;
         let first=p.key_offset.min(count.saturating_sub(rows));
         let groups=["General",tr("Supervivencia","Survival"),tr("Creativo","Creative")];
-        let mut prev=None;
-        for (i,key) in p.key_list().skip(first).take(rows).enumerate(){
+        // At most eleven actions. Group the visible slice so a header and
+        // backdrop are repeated even when scrolling starts inside a mode.
+        let visible:Vec<_>=p.key_list().skip(first).take(rows).collect();
+        let mut i=0;
+        for group in visible.chunk_by(|a,b|a.group()==b.group()) {
             let row=top+i as f32*20.;
-            let group=key.group();
-            let conflict=p.bindings.as_ref().and_then(|b|b.warning_for_action(key,p.lang)).is_some();
-            if prev!=Some(group){u.label(groups[group],[left,row,79.,18.],BLUE,false);}
-            prev=Some(group);
-            u.label(key.title(p.lang),[left+80.,row,w-229.,18.],if conflict {GOLD}else{PAPER},false);
-            u.key_button(p,key,[right-137.,row,85.,18.]);
-            u.button([right-50.,row,19.,18.],"×",Assign(key,false),TILE);
-            u.button([right-29.,row,20.,18.],"↺",Assign(key,true),TILE);
+            u.mode_card([left-3.,row-1.,w-12.,group.len() as f32*20.-1.]);
+            u.label(groups[group[0].group()],[left,row,79.,18.],BLUE,false);
+            for &key in group {
+                let row=top+i as f32*20.;
+                let conflict=p.bindings.as_ref().and_then(|b|b.warning_for_action(key,p.lang)).is_some();
+                u.label(key.title(p.lang),[left+80.,row,w-229.,18.],if conflict {GOLD}else{PAPER},false);
+                u.key_button(p,key,[right-137.,row,85.,18.]);
+                u.button([right-50.,row,19.,18.],"×",Assign(key,false),TILE);
+                u.button([right-29.,row,20.,18.],"↺",Assign(key,true),TILE);
+                i+=1;
+            }
         }
         u.label(&format!("{} / {}",count,crate::shortcuts::COUNT),[left,bottom-19.,lw,18.],MUTED,false);
         u.button([right-52.,bottom-19.,20.,18.],"<",Scroll(-(rows as i32)),TILE);
@@ -480,6 +493,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         u.targets.extend([(area,DragArea),(preview,DragHud)]);
         hint=tr("Ejemplo · Escala del HUD y del menú independientes.","Example · HUD and menu scale independently.").into();
     } else if p.page==Page::Building && p.survival && p.confirm.is_none() {
+        u.mode_card([left-3.,y+30.,w-12.,bottom-y-29.]);
         u.label(tr("Supervivencia · Smart","Survival · Smart"),[left,y+33.,w-112.,17.],PAPER,false);
         u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Tab(Page::Project),TILE);
         u.switch([left,top,w-18.,20.],"Smart Placement",p.smart,ToggleSmart);
@@ -506,6 +520,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         }
         hint=format!("{key} · {}",tr("Manual: solo barra. 1–9: reposición automática.","Manual: hotbar only. 1–9: automatic refill."));
     } else if p.page==Page::Building && p.confirm.is_none() {
+        u.mode_card([left-3.,y+30.,w-12.,bottom-y-29.]);
         u.label(tr("Creativo · Servidor local","Creative · Local server"),[left,y+32.,w-18.,18.],PAPER,false);
         if p.busy {
             u.button([left,top,w-18.,22.],tr("Cancelar operación","Cancel operation"),StopBuild,BLUE);
@@ -529,6 +544,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
         u.button([right-92.,y+33.,83.,17.],tr("Volver","Back"),Tab(Page::Guide),TILE);
         let mode=v.mode(p.survival).label(p.lang);
         let context=if p.survival {tr("Supervivencia","Survival")}else{tr("Creativo","Creative")};
+        u.mode_card([left-3.,top-2.,lw+6.,bh+4.]);
         u.button([left,top,lw,bh],&format!("{context} · {mode}"),Outline(C::Cycle),BLUE);
         for (i,label) in [tr("Pendiente","Pending"),tr("Orientación","Orientation"),tr("Material","Material")].into_iter().enumerate() {
             let row=top+step*(1+i) as f32;
@@ -718,6 +734,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
             u.button([rx,top+step,rw,bh],tr("Editar guía","Edit guide"),Tab(Page::Guide),TILE);
             u.button([rx,top+step*2.,bw,bh],"Gizmo",Move,TILE);
             u.button([rx+bw+3.,top+step*2.,bw,bh],"Rings",Rings,TILE);
+            u.mode_card([rx-3.,top+step*3.-2.,rw+6.,step+bh+4.]);
             if p.survival {
                 u.button([rx,top+step*3.,rw,bh],if p.smart {tr("Smart · Sí","Smart · On")}else{tr("Smart · No","Smart · Off")},ToggleSmart,if p.smart{ACTIVE}else{TILE});
                 u.button([rx,top+step*4.,rw,bh],if pinned {tr("Materiales","Materials")}else{tr("Fijar guía","Pin guide")},if pinned{Tab(Page::Materials)}else{Guide},TILE);
@@ -770,6 +787,7 @@ pub fn paint(d:&mut dyn DrawContext,mouse:[f32;2],p:&Panel,
                 (tr("Girar 90°","Turn 90°"),Rotate),(tr("Espejo X","Mirror X"),Flip)].into_iter().enumerate() {
                 u.button([rx+(i%2) as f32*(bw+4.),top+(i/2) as f32*step,bw,bh],name,action,TILE);
             }
+            u.mode_card([rx-3.,top+2.*step-2.,rw+6.,bottom-(top+2.*step)+4.]);
             if p.survival {
                 if p.progress.is_some() {
                     u.button([rx,top+2.*step,bw,bh],tr("Bajar","Down"),Layer(-1),TILE);
@@ -847,6 +865,82 @@ mod tests {
             assert!(v.scale.is_finite() && v.scale>0.);
             self.1+=1;
             Ok(())
+        }
+    }
+
+    struct ModeDraw {
+        inner:TestDraw,
+        cards:Vec<Rect>,
+    }
+    impl DrawContext for ModeDraw {
+        fn size(&self)->[f32;2]{self.inner.size()}
+        fn fill(&mut self,r:Rect,c:u32){
+            self.inner.fill(r,c);
+            if c==MODE_CARD_EDGE {self.cards.push(r);}
+        }
+        fn fill_gradient(&mut self,r:Rect,c:u32,_:u32){self.fill(r,c);}
+        fn quad(&mut self,v:[[f32;2];4],c:u32){self.inner.quad(v,c);}
+        fn text_width(&self,s:&str)->f32{self.inner.text_width(s)}
+        fn text(&mut self,s:&str,at:[f32;2],c:u32,b:bool){self.inner.text(s,at,c,b);}
+        fn text_scaled(&mut self,s:&str,at:[f32;2],c:u32,b:bool,scale:f32){
+            self.inner.text_scaled(s,at,c,b,scale);
+        }
+    }
+
+    #[test]
+    fn mode_cards_track_filtered_and_scrolled_controls_without_new_targets(){
+        for lang in [Language::Spanish,Language::English] {
+            for size in [[292.,204.],[480.,270.],[960.,540.]] {
+                for menu in [60,100,140] {
+                    for (right,icons) in [(false,false),(true,true)] {
+                        for (query,offset) in [("",0),("",3),("",usize::MAX),("smart",0),("no such action",0)] {
+                            let mut p=Panel::default();
+                            p.page=Page::Controls;p.lang=lang;p.prefs.menu=menu;
+                            p.prefs.right=right;p.prefs.icons=icons;
+                            p.key_query=query.into();p.key_offset=offset;
+                            let mut d=ModeDraw{inner:TestDraw(size,0),cards:vec![]};
+                            let (targets,rows,_)=paint(&mut d,[0.;2],&p,|_,_,_,_|false);
+                            let count=p.key_list().count();
+                            let visible:Vec<_>=p.key_list().skip(offset.min(count.saturating_sub(rows))).take(rows).collect();
+                            let groups:Vec<_>=visible.chunk_by(|a,b|a.group()==b.group()).collect();
+                            assert_eq!(d.cards.len(),groups.len());
+                            assert!(d.cards.windows(2).all(|rs|rs[0][1]+rs[0][3]<=rs[1][1]+0.001));
+                            for (group,card) in groups.into_iter().zip(d.cards.iter()) {
+                                for &key in group {
+                                    for cmd in [Capture(key),Assign(key,false),Assign(key,true)] {
+                                        let [x,y,w,h]=targets.iter().find(|(_,a)|*a==cmd).unwrap().0;
+                                        assert!(x>=card[0] && y>=card[1] && x+w<=card[0]+card[2]+0.001 &&
+                                            y+h<=card[1]+card[3]+0.001);
+                                    }
+                                }
+                            }
+                            assert_eq!(targets.iter().filter(|(_,a)|matches!(a,Capture(_))).count(),visible.len());
+                            assert!(targets.iter().all(|(r,_)|!d.cards.contains(r)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mode_cards_are_present_in_context_pages_at_both_game_modes(){
+        for survival in [false,true] {
+            for menu in [60,100,140] {
+                for size in [[292.,204.],[480.,270.],[960.,540.]] {
+                    let mut p=Panel::default();
+                    p.prefs.menu=menu;p.survival=survival;
+                    p.live=crate::scene::Pose::new([2,44,22],1,true);
+                    if survival {p.progress=Some("Y 44".into());}
+                    for page in [Page::Building,Page::Project,Page::Guide,Page::Outline] {
+                        p.page=page;
+                        let mut d=ModeDraw{inner:TestDraw(size,0),cards:vec![]};
+                        let (targets,_,_)=paint(&mut d,[0.;2],&p,|_,_,_,_|false);
+                        assert_eq!(d.cards.len(),1,"{page:?} {survival}");
+                        assert!(targets.iter().all(|(r,_)|!d.cards.contains(r)));
+                    }
+                }
+            }
         }
     }
 

@@ -11,14 +11,23 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
 2. En `Ignncc/FinterLab`, **`main`** es la rama predeterminada y contiene
    la estable `v0.9.8`. Conservar `beta/0.9.8-smart-building` como histórica.
    **`beta/0.9.9-polish`** parte de `main` para Interface & Experience.
-   La autorización de Interface & Experience cubre hasta `v0.9.9-beta.2.1`.
-   Esperar resultados y autorización para avanzar. No mover etiquetas ni
+   La autorización de Interface & Experience cubre la beta.3 (Interface Polish).
+   Esperar los resultados y nueva autorización antes de beta.4. No mover etiquetas ni
    integrar betas en `main` por rutina.
 3. Leer [estado y pasos reproducibles](DEVELOPMENT_STATUS.md), luego
    [renderizado](docs/rendering.md) o [guías e importación](wiki.md) según
    la tarea. [ROADMAP](ROADMAP.md) separa propuestas y trabajo implementado.
    Si la rama avanzó, comprobar el código y las versiones antes de asumir
    que siguen vigentes las cifras de este documento.
+
+### Interface Polish · beta.3
+
+- Candidata desde `afacb6a` de `beta/0.9.9-polish`. Agrupar visualmente General,
+  Supervivencia y Creativo, sin cambiar el registro ni las zonas de interacción.
+- Validar las pruebas dirigidas de `panel::tests`, `universal_plan`,
+  compilación WASM y SDK más `ci/check.py` antes de publicar.
+- [Guía de la beta](docs/0.9.9-beta.3.md). No afirmar compatibilidad universal
+  de bloques ni modificar el renderizado en esta entrega.
 
 ### Interface Overhaul & Outline Fixes · 30 de diciembre de 2026
 
@@ -37,8 +46,9 @@ Estas instrucciones aplican a todo el repositorio de FinterLab (`/workspaces/Fin
   y `visibility.rs` recorta los tramos frente a celdas completas en la vista
   normal. La opción de atravesar sigue siendo explícita. Conservar la prueba
   de habitación hueca y el recorte de dos paredes. [Validación y límites](docs/validacion-0.9.9-beta.2.1.md).
-- Esperar la aprobación de interfaz y las cinco pruebas de Horizon. No iniciar
-  beta.3, la auditoría de bloques ni la estable. Mantener v0.9.8 como Latest.
+- El usuario confirmó funcionamiento de beta.2.1 sin desglose por caso y pidió
+  recuadros oscuros; autorizó iniciar beta.3. No iniciar la auditoría de bloques
+  de beta.4 ni la estable; mantener v0.9.8 como Latest.
 
 ### Vanilla UI & Rendering Fixes · 30 de diciembre de 2026
 

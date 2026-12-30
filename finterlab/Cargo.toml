@@ -1,6 +1,6 @@
 [package]
 name = "mod-finterlab"
-version = "0.9.9-beta.2.1"
+version = "0.9.9-beta.3"
 edition = "2024"
 authors = ["Ignncc"]
 publish = false

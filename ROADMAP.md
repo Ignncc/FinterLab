@@ -10,7 +10,13 @@ Objetivo: construcción manual asistida en supervivencia. El servidor integrado 
 
 [Beta.2](docs/0.9.9-beta.2.md): giros compatibles, contornos de superficie, ayudas y conflictos de teclas. El usuario rechazó Classic Vanilla e informó de problemas de tamaño, posición de ayudas y visibilidad interior.
 
-[Beta.2.1](docs/0.9.9-beta.2.1.md): interfaz técnica de tamaño constante, HUD horizontal, gestión de atajos y recorte de contornos para la cámara activa. [Matriz y comparación](docs/validacion-0.9.9-beta.2.1.md). Esperar aprobación de la interfaz y resultados de Horizon antes de avanzar. La auditoría de beta.3 queda pendiente de autorización.
+[Beta.2.1](docs/0.9.9-beta.2.1.md): interfaz técnica de tamaño constante, HUD horizontal, gestión de atajos y recorte de contornos para la cámara activa. [Matriz y comparación](docs/validacion-0.9.9-beta.2.1.md). El usuario confirmó que funciona correctamente y pidió recuadros más oscuros en las secciones de modo de juego.
+
+[Beta.3 · Interface Polish](docs/0.9.9-beta.3.md): candidata centrada en agrupación visual; mantener atajos, navegación, HUD, materiales y geometría existente. Validación de Actions y del cliente pendiente.
+
+**Beta.4 · Universal Block Rendering (planificada):** auditar el acceso del SDK a los modelos y estados reales, detectar cubos genéricos y geometría ausente (atriles, cofres, bloques conectados, puertas, trampillas, escaleras, losas, transparentes y entidades de bloque). Compartir la resolución entre holograma, Outline y vista previa cuando la API lo permita; preservar máscaras, conexiones y límites. No prometer un modelo universal hasta comprobar el SDK fijado.
+
+**Beta.5:** compatibilidad, estabilidad y correcciones finales. **RC.1:** regresión completa y evaluación en Horizon. **0.9.9:** publicación estable solo tras autorización.
 
 ## 0.9.8 · Smart Building
 

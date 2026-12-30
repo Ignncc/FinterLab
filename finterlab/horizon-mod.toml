@@ -1,6 +1,6 @@
 id = "finterlab"
 name = "FinterLab"
-version = "0.9.9-beta.2.1"
+version = "0.9.9-beta.3"
 description = "Interfaz técnica, guía de construcción, Smart Outline, materiales, HUD y controles personalizables."
 authors = ["Ignncc"]
 api = "0.2"

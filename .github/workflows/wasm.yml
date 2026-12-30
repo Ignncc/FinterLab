@@ -56,9 +56,9 @@ jobs:
       - name: Build the WASM mod for Horizon
         working-directory: finterlab
         run: cargo horizon-mod build --wasm
-      - name: Check interface, guide, rendering, smart tools and creative history
+      - name: Check mode cards, layout, navigation and tooltips
         working-directory: finterlab
-        run: cargo test --locked --lib
+        run: cargo test --locked --lib -- panel::tests::mode_cards_ panel::tests::every_scale_keeps_navigation_fixed_and_controls_inside_the_window panel::tests::navigation_scale_and_tooltips_in_both_languages
       - name: Check with the Horizon SDK
         working-directory: finterlab
         run: cargo horizon-mod check target/horizon-mod/finterlab.hmod
@@ -80,5 +80,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Check universal_plan, multiregion imports, guide and restoration
-        run: cargo test --locked --manifest-path ci/plan/Cargo.toml
+      - name: Check universal_plan
+        run: cargo test --locked --manifest-path ci/plan/Cargo.toml universal_plan

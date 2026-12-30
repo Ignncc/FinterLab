@@ -2,6 +2,12 @@
 
 Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## [0.9.9-beta.3 — Interface Polish](docs/0.9.9-beta.3.md) · Candidata
+
+- Recuadros más oscuros para General, Supervivencia y Creativo en Controles, con agrupación de las filas visibles al filtrar y desplazar.
+- El mismo fondo distingue las acciones contextuales de Construcción, Proyecto, Guía y capas y el selector del modo Smart Outline. Se preservan las posiciones y las zonas de clic.
+- Sin cambios de HUD, materiales, render 3D, permisos, dependencias ni Nightly. La compatibilidad de bloques se reserva para beta.4.
+
 ## [0.9.9-beta.2.1 — Interface Overhaul & Outline Fixes](docs/0.9.9-beta.2.1.md) · 30 de diciembre de 2026
 
 - F8 abre Builds. Ventana oscura de tamaño constante, barra configurable, campos numéricos con arrastre y teclado, RGB/hexadecimal y ayudas junto al puntero.
