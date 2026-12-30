@@ -362,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "mod-finterlab"
-version = "0.9.9-beta.2"
+version = "0.9.9-beta.2.1"
 dependencies = [
  "cesu8",
  "flate2",

@@ -1,25 +1,29 @@
-# FinterLab 0.9.9-beta.2 — Vanilla UI & Rendering Fixes
+# FinterLab 0.9.9-beta.2.1 — Interface Overhaul & Outline Fixes
 
 **Beta de prueba** para Minecraft Horizon Nightly `c666da0` · API 0.2 · WASM · Mundo local de un jugador.
 
-[Descargar el mod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.9-beta.2/finterlab-0.9.9-beta.2.hmod) · [Tutorial 0.9.8 en español](https://github.com/Ignncc/FinterLab/blob/v0.9.8/docs/tutorial-es.md) · [0.9.8 English tutorial](https://github.com/Ignncc/FinterLab/blob/v0.9.8/docs/tutorial-en.md) · [Pruebas de la beta](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.9-beta.2) · [Estable 0.9.8](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8)
+[Descargar el mod](https://github.com/Ignncc/FinterLab/releases/download/v0.9.9-beta.2.1/finterlab-0.9.9-beta.2.1.hmod) · [Tutorial 0.9.8 en español](https://github.com/Ignncc/FinterLab/blob/v0.9.8/docs/tutorial-es.md) · [0.9.8 English tutorial](https://github.com/Ignncc/FinterLab/blob/v0.9.8/docs/tutorial-en.md) · [Pruebas de la beta](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.9-beta.2.1) · [Estable 0.9.8](https://github.com/Ignncc/FinterLab/releases/tag/v0.9.8)
 
 FinterLab proyecta un plano sobre el terreno. En **supervivencia**, construyes con tus materiales y la guía comprueba cada bloque. En **creativo**, puedes colocar la estructura completa y deshacerla en un paso.
 
 ## Instalación y primer plano
 
-1. Cierra Horizon. En `horizon-mods/` de la instancia, sustituye la versión anterior por `finterlab-0.9.9-beta.2.hmod` sin descomprimir. Conserva tus planos, ajustes y guías.
+1. Cierra Horizon. En `horizon-mods/` de la instancia, sustituye la versión anterior por `finterlab-0.9.9-beta.2.1.hmod` sin descomprimir. Conserva tus planos, ajustes y guías.
 2. Para una instalación manual, comprueba que `horizon-mods.txt`, junto a `options.txt`, contenga una única línea `mod.finterlab:true` para este mod. Conserva las entradas de los demás mods.
-3. Abre una copia de un mundo local. Pulsa **F8 → Builds → Importar...**, copia [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.9-beta.2/FinterLab-Test.schem) y pulsa **Actualizar**. Selecciona el archivo y pulsa **Cargar plano**.
+3. Abre una copia de un mundo local. Pulsa **F8 → Builds → Importar...**, copia [FinterLab-Test.schem](https://github.com/Ignncc/FinterLab/releases/download/v0.9.9-beta.2.1/FinterLab-Test.schem) y pulsa **Actualizar**. Selecciona el archivo y pulsa **Cargar plano**.
 4. Usa **V** para mover y **R** para girar con el botón central. Suelta el botón. **Enter fija la guía en supervivencia y coloca bloques reales directamente en creativo.**
 
 En supervivencia, **J** activa Smart Placement y **O** cambia la vista. En creativo, **Superponer** empieza activo: usa **F8 → Construcción → Comprobar** antes de elegir **Colocar... → Confirmar**. [Controles de creativo](#controles-de-creativo) · [Construir en supervivencia](#construir-en-supervivencia) · [Archivos](#abrir-tus-archivos) · [Comandos](#controles).
 
-## Classic Vanilla
+## Menú técnico de FinterLab
 
-F8 abre **Proyecto**. La barra lateral da acceso a Proyecto, Builds, Guía y capas, Construcción, Materiales, HUD, Controles y Ajustes. Si aún no hay plano, **Importar...** abre la carpeta y te lleva a Builds. Las miniaturas se preparan al seleccionar un plano.
+F8 abre **Builds** inicialmente. La barra sigue el orden **Builds → Proyecto → Construcción → Materiales → Guía y capas → HUD → Controles → Ajustes**. En **Ajustes** puedes moverla al otro lado, dejar solo iconos, reordenar las pestañas y elegir cuál abrir. Recordar última tiene prioridad sobre esa elección. La ventana mantiene su posición al navegar. Usa la rueda dentro de las listas. En **Proyecto**, pulsa **Miniatura** para ampliar y girar la vista del plano activo.
 
-En **HUD** puedes arrastrar la vista de ejemplo y ajustar las escalas del menú y del HUD por separado (60–140 %). El valor se aplica al soltar el deslizador. Si el menú no cabe, se reduce para mantener los controles a la vista. Deja el puntero unos 350 ms sobre un control para ver su ayuda en español o inglés.
+En **Guía y capas**, arrastra un número horizontalmente o pulsa, escribe y confirma con Enter. Esc cancela. La fila superior XYZ fija coordenadas absolutas; la inferior aplica giros relativos en pasos de 90°. Cambiar la posición o el giro libera la guía: vuelve a fijarla al terminar. Se mantienen las comprobaciones de orientación antes de colocar.
+
+El **HUD** empieza arriba, centrado. La primera fila muestra el estado del plano; la segunda, las teclas activas que caben según el contexto. Arrastra la vista de ejemplo y ajusta por separado las escalas del menú y del HUD (60–140 %), el fondo y los siete grupos de datos. El deslizador aplica el valor al soltar. Si el menú no cabe, se reduce para mantener los controles a la vista. Deja el puntero unos 350 ms sobre un control para ver su ayuda en español o inglés.
+
+En **Controles**, busca una acción o combinación y pulsa la tecla que aparece en su fila para reasignarla. Puedes usar Ctrl, Alt y Mayús. **×** elimina la asignación; **↺** restaura esa acción. **Restaurar todo** afecta a los atajos de FinterLab. Los cambios quedan en Horizon.
 
 Si aparece un conflicto, revisa **Guía y capas** o **Controles**. El aviso identifica las acciones de FinterLab que comparten tecla o la asignación externa comunicada por Horizon. Una combinación en conflicto queda inactiva hasta que la cambies. Usa `/flab` para recuperar el menú si F8 está ocupado.
 
@@ -31,7 +35,7 @@ Con la guía fijada en supervivencia, abre **F8 → Materiales**. Cada fila mues
 | --- | --- | --- | --- | --- |
 | Requisito del plano o capa | Trabajo pendiente, incluidas correcciones | Barra y mochila (36 ranuras) | Por conseguir tras descontar piezas reutilizables e inventario | Desglose de Falta |
 
-- Verde: suficiente. Amarillo: parcial. Rojo: sin existencias. Lila: completo. **Corregir** indica que hay trabajo pendiente con las piezas ya presentes. Gris y guiones indican datos no disponibles o bloques sin objeto conocido de supervivencia.
+- Verde: suficiente. Amarillo: parcial. Rojo: sin existencias. Azul: completo. **Corregir** indica que hay trabajo pendiente con las piezas ya presentes. Gris y guiones indican datos no disponibles o bloques sin objeto conocido de supervivencia. Sin ajustes previos se ordena por nombre, A–Z.
 - **Stacks + sueltos** usa el máximo de cada objeto. Para 150 por conseguir y capacidad 64, se lee `2 + 22`. Si se desconoce la capacidad se muestra un guion. Pasa el ratón sobre la fila para consultar la capacidad y las unidades colocadas. La preferencia antigua de pilas se conserva en disco; ahora ambas cantidades se ven juntas.
 - Busca por nombre traducido o identificador. **Todos** alterna faltantes, pendientes, suficientes y completos. Ordena por faltante, nombre A–Z o Z–A, pendiente o total. **Plano / Y** cambia el alcance si hay capa activa. Se guardan estas opciones y la consulta en `horizon-mod-data/finterlab/materials-v1.json`. Pulsa **×** junto a la búsqueda para limpiarla.
 - **TSV** guarda todas las páginas filtradas en `horizon-mod-data/finterlab/FinterLab-materials.tsv`, en unidades y con el límite de pila. Cada exportación sustituye la anterior. El SDK WASM no tiene acceso al portapapeles del sistema.
@@ -43,9 +47,9 @@ Con la guía fijada en supervivencia, abre **F8 → Materiales**. Cada fila mues
 1. Abre el plano en **F8 → Builds → Cargar plano**. En supervivencia, fija la guía para comparar el holograma con los bloques reales.
 2. Pulsa **O** para alternar **Combinado**, **Holograma** y **Outline**. Sin elección guardada, supervivencia empieza en Combinado y creativo en Holograma. Puedes reasignar O en Controles → FinterLab o cambiar la vista en **F8 → Guía y capas → Smart Outline**.
 3. En Combinado ves las texturas del holograma y los contornos a la vez. Con la guía fijada, azul indica pendiente o sin verificar, amarillo orientación incorrecta y rojo material o cantidad incorrectos. Al verificar el bloque correcto desaparecen tanto el holograma como el contorno. Ambos vuelven al detectar que falta, salvo si activaste el filtro «Incorrectos». El HUD muestra progreso, pendientes y errores de la vista activa. **Inicio** vuelve a todas las capas. El avance opcional solo actúa al completar una capa seleccionada.
-4. En Smart Outline pulsa las muestras para cambiar de color o elige RGB libre en los ajustes de mods de Horizon. Ajusta grosor, opacidad, visión a través de bloques, filtro de errores, resaltado y avance. Restaurar valores recupera también los dos modos iniciales. Sólido/Transparente en Renderizado controla el acabado de los modelos.
+4. En Smart Outline pulsa una muestra para editar R, G y B (0–255) o `#RRGGBB`. Ajusta grosor, opacidad, visión a través de bloques, filtros, resaltado y avance. Restaurar valores recupera los dos modos iniciales. Sólido/Transparente en Renderizado controla el acabado de los modelos. **Guía y capas** permite activar el holograma y Outline por separado. Si apagas ambos, pulsa O para recuperar el holograma.
 
-El contorno normal elimina líneas enterradas entre cubos pendientes iguales. Conserva las superficies, los cambios de material y los errores. Activa la visión a través de bloques para inspeccionar también la rejilla interior. Esta opción puede consumir más líneas. Las transparencias del motor pueden dejar ver aristas del fondo.
+En la vista normal se dibuja la superficie orientada hacia la cámara y se recortan las líneas detrás de cubos completos. En una habitación se ven las paredes interiores; en mitad de un volumen macizo puede no quedar ninguna superficie visible. Las formas parciales no ocultan otros bloques como si fueran cubos llenos. **A través de bloques** permite inspeccionar expresamente la rejilla interior y puede consumir más líneas.
 
 **Vista parcial o reducida / Partial preview.** Horizon comparte los recursos de dibujo entre mods. FinterLab une aristas continuas y aprovecha las caras disponibles, pero pueden faltar detalles en pantalla. Acércate o aísla una capa. El recuento global, la colocación y la exportación usan el plano importado completo. Consulta `/flab status` para distinguir las omisiones de importación de los límites de dibujo.
 
@@ -248,14 +252,14 @@ La copia guarda los materiales en una paleta. Las variantes con el mismo modelo 
 2. Copia allí tus archivos `.schem`, `.schematic` o `.litematic` con sus propios nombres. Puedes organizarlos en subcarpetas. Regresa al juego y pulsa **Actualizar**. Los planos anteriores, incluidos los archivos `slot-1.schem` y similares, aparecen en la misma lista.
 3. Busca por nombre o filtra por formato. La rueda pasa de página sobre la lista. Haz clic en una carpeta para entrar o usa **<** junto al nombre para subir un nivel.
 4. Selecciona un archivo para ver la miniatura, el tamaño y la cantidad de bloques. Usa las flechas laterales o la rueda sobre la miniatura para verla desde ocho ángulos. Esto solo mueve la cámara de la ficha.
-5. Pulsa **Cargar plano** para activar el holograma. Arrastra una flecha con el botón central para moverlo. Con **F8 → Guía y capas → Anillos**, un clic central sobre el aro resaltado gira 90°.
+5. Pulsa **Cargar plano** para activar el holograma. Arrastra una flecha con el botón central para moverlo. Con **F8 → Guía y capas → Rings**, un clic central sobre el aro resaltado gira 90°.
 6. Vuelve a **Construcción** para **Comprobar**. Una vez que te guste la posición, elige **Colocar...** y luego **Confirmar**. Esc cierra la confirmación previa. Durante la operación usa `/flab cancel`. El menú también incluye **Deshacer** y **Rehacer**.
 
 ### Guardar tu propio plano
 
 Con una copia activa, ve a **Proyecto**, escribe un nombre y pulsa **Guardar**. Se guarda un archivo Sponge v3 con la orientación de los bloques en la carpeta que estés explorando. Si el nombre ya existe, elige otro. El botón **Importar...** abre siempre la raíz de FinterLab. Puedes compartir el archivo desde el explorador o cargarlo en otro mundo de la instancia.
 
-F8 abre **Proyecto**. Desde ahí se puede consultar la miniatura y confirmar la retirada de la guía. Vuelve a **Builds** desde la barra lateral. `/flab help` muestra los comandos de texto.
+F8 abre **Builds** de forma predeterminada. Usa **Proyecto** para consultar la miniatura y confirmar la retirada de la guía. `/flab help` muestra los comandos de texto.
 
 ## Tu primera copia
 

@@ -2,6 +2,13 @@
 
 Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## [0.9.9-beta.2.1 — Interface Overhaul & Outline Fixes](docs/0.9.9-beta.2.1.md) · 30 de diciembre de 2026
+
+- F8 abre Builds. Ventana oscura de tamaño constante, barra configurable, campos numéricos con arrastre y teclado, RGB/hexadecimal y ayudas junto al puntero.
+- HUD horizontal con atajos efectivos, posición, escalas, fondo y datos independientes. Controles se genera desde el registro y permite buscar, borrar o restaurar una asignación.
+- Materiales comienza en A–Z si no hay una preferencia guardada. Guía y capas permite editar las coordenadas, girar por ejes y alternar los modelos y las líneas por separado.
+- Outline comparte las máscaras de caras, conserva normales, elimina aristas posteriores y recorta tramos ocultos por celdas completas. Se retira la caja artificial de la cámara interior.
+
 ## [0.9.9-beta.2 — Vanilla UI & Rendering Fixes](docs/0.9.9-beta.2.md) · 30 de diciembre de 2026
 
 - Classic Vanilla: botones de Horizon, ranuras e iconos del paquete activo, ocho apartados y deslizadores. Las ayudas ES/EN se ajustan a la ventana y evitan el control señalado.
