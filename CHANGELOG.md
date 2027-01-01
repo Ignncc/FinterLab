@@ -2,6 +2,11 @@
 
 Las versiones publicadas y sus archivos están en [GitHub Releases](https://github.com/Ignncc/FinterLab/releases).
 
+## [0.9.9-beta.4.2 — Horizon Nightly del 1 de enero](docs/0.9.9-beta.4.2.md) · Candidata
+
+- Compilador y SDK fijados a `0632bb9` para Minecraft 26.4.1.
+- 64 modelos adicionales y 135 rotaciones con bloqueo UV para los 25 bloques nuevos de 26.4.
+
 ## [0.9.9-beta.4.1 — Vista previa e importación](docs/0.9.9-beta.4.1.md) · Candidata
 
 - Escenas contiguas en Builds y Proyecto, ordenadas según la cámara. Las miniaturas grandes indican cuándo se agrupan celdas.

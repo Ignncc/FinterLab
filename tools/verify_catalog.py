@@ -1,6 +1,6 @@
-"""Compare model registrations against 26.3 definitions without launching Horizon.
+"""Compare model registrations against 26.4.1 definitions without launching Horizon.
 
-Run python3 tools/verify_catalog.py /path/to/26.3-summary after gen_catalog.py.
+Run python3 tools/verify_catalog.py /path/to/26.4.1-summary after gen_catalog.py.
 This checks file identifiers and rotations. It cannot verify renderer output.
 """
 from pathlib import Path
@@ -9,7 +9,7 @@ root=Path(sys.argv[1])
 def read(p):return json.loads((root/p).read_text())
 blocks=read('blocks/data.json')
 defs=read('assets/block_definition/data.json')
-assert read('version.json')['data_version']==5023
+assert read('version.json')['data_version']==5141
 index={}
 for line in Path('finterlab/src/model_index.rs').read_text().splitlines()[2:-1]:
     path,*mask=line.split()
@@ -59,8 +59,10 @@ for name,(props,_) in blocks.items():
         else:
             summary['fallback']+=1
             allfallback.add(name)
-assert summary == {'model':34346, 'special':1307, 'empty_variants':67},summary
+assert len(blocks) - 3 == 1308 and sum(summary.values()) == 37837
+assert sum(mask.bit_count() for mask in index.values()) == 2651
+assert summary == {'model':36453, 'special':1307, 'empty_variants':77},summary
 assert all(k.endswith('_wall') or k=='pitcher_crop' for k in allfallback)
-assert len(silhouettes)==93 and len(index)==2540
+assert len(silhouettes)==93 and len(index)==2604
 print(summary, len(allfallback), 'types with empty variants',len(index),'registered models',sum(m.bit_count() for m in index.values()),'rotated forms')
 print('Pack definition bytes (unminified summary)',sum(len(json.dumps(b,indent=2)) for b in defs.values()))

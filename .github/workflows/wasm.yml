@@ -1,4 +1,4 @@
-name: FinterLab · WASM c666da0
+name: FinterLab · WASM 0632bb9
 on:
   workflow_dispatch:
   push:
@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  HORIZON: c666da0ce8ba97d5542e9d321d40f9df10455e29
+  HORIZON: 0632bb989214233e82dcd837950a521c15d97d02
 jobs:
   build:
     runs-on: ubuntu-latest

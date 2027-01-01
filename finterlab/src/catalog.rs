@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn registration_covers_families_and_uv_forms() {
         let names:std::collections::HashSet<_>=names().collect();
-        assert_eq!(names.len(),2540);
+        assert_eq!(names.len(),2604);
         for id in ["polished_deepslate_stairs_inner","mossy_stone_brick_stairs","spruce_shelf_unpowered",
             "dark_oak_shelf_right","polished_deepslate_slab_top","iron_bars_post","hopper","wall_torch"] {
             assert!(names.contains(&format!("minecraft:block/{id}")),"{id}");
@@ -132,6 +132,22 @@ mod tests {
         let mut forms=Vec::new();
         register(&mut forms);
         assert!(forms.iter().any(|f|f.id()==locked("oak_stairs",11)));
+    }
+    #[test]
+    fn winter_blocks_and_rotations_are_registered() {
+        let index:HashMap<_,_>=entries().collect();
+        for family in ["calcite","polished_calcite","polished_calcite_brick","packed_ice_brick","snow_brick"] {
+            for suffix in ["slab","slab_top","stairs","stairs_inner","stairs_outer","wall_post","wall_side","wall_side_tall"] {
+                let key=format!("{family}_{suffix}");
+                let mask=if suffix.starts_with("stairs"){0xf0e}else if suffix.starts_with("wall_side"){0xe}else{0};
+                assert_eq!(index.get(key.as_str()),Some(&mask),"{key}");
+            }
+        }
+        for key in ["brittle_ice_0","brittle_ice_3","calcite_pillar_horizontal","chiseled_packed_ice",
+            "chiseled_soulshale","ice_crystal","icicle_base_tip_merge","icicle_tip","polished_calcite_slab_double"] {
+            assert!(index.contains_key(key),"{key}");
+        }
+        assert_eq!(index.values().map(|m|m.count_ones()).sum::<u32>(),2651);
     }
     #[test]
     fn actual_properties_select_oriented_parts() {

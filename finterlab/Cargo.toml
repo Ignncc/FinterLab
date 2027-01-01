@@ -1,6 +1,6 @@
 [package]
 name = "mod-finterlab"
-version = "0.9.9-beta.4.1"
+version = "0.9.9-beta.4.2"
 edition = "2024"
 authors = ["Ignncc"]
 publish = false
@@ -12,4 +12,4 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
 
 [package.metadata.horizon]
-sdk = "c666da0ce8ba97d5542e9d321d40f9df10455e29"
+sdk = "0632bb989214233e82dcd837950a521c15d97d02"

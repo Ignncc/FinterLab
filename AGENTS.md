@@ -271,7 +271,7 @@ Rust 2024, mod WASM con cliente y servidor integrado. Archivos en `finterlab/src
 
 ## Restricciones de Horizon
 
-- Nightly `c666da0ce8ba97d5542e9d321d40f9df10455e29`, API `0.2`, `side = "both"`,
+- Nightly `0632bb989214233e82dcd837950a521c15d97d02`, API `0.2`, `side = "both"`,
   única capacidad `registries`. Contrastar `finterlab/Cargo.toml`,
   `finterlab/horizon-mod.toml`, `HORIZON` del workflow y `ci/check.py`.
   No introducir código nativo, llamadas internas, ejecución de comandos del
