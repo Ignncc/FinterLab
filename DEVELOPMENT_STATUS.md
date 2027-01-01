@@ -1,4 +1,11 @@
-# FinterLab · continuidad de 0.9.9-beta.4.1
+# FinterLab · continuidad de 0.9.9-beta.4.2
+
+## Horizon Nightly 0632bb9 · 1 de enero de 2027
+
+- [Candidata y guía](docs/0.9.9-beta.4.2.md) en `beta/0.9.9-polish` para Minecraft 26.4.1. Se fijaron el SDK, la herramienta de compilación y la dependencia de Windows de horizon-core. Main y las etiquetas se mantienen sin cambios.
+- [Actions 53159313338](https://github.com/Ignncc/FinterLab/actions/runs/53159313338) en `bfa4d2e31dcef258956bc51354902cd38ac3787d` completó build, plan-checker, SDK y ci/check.py. Pasaron 283 pruebas de biblioteca. Se excluyó large_outline_cube_24, que usa el plano externo de Codespaces.
+- Artefacto 18410146281, `finterlab-0.9.9-beta.4.2.hmod` de 2.640.497 bytes. SHA-256 `4ce1dadab1767122b8c8067b975d4f55a9466d4ef54d09dabd879348a2596cb5`. Tras descargarlo, se verificaron el ZIP, el SDK declarado, las fuentes y el módulo. Coincide byte a byte con el .hmod de Actions 53158963104.
+- El catálogo de 26.4.1 cubre las rutas de los 25 bloques nuevos. De sus 2.115 estados, 2.105 tienen modelo y 10 de muros vacíos usan reserva en F8. Los cuatro estados del tocadiscos tienen modelo. Pendientes la prueba en Horizon y la publicación en Releases.
 
 ## Vista previa e importación · 30 de diciembre de 2026
 
